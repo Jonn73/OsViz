@@ -1,4 +1,4 @@
-"""Turn a backend topology into diagram nodes, columns and edges for rendering."""
+"""Turn a backend topology into diagram nodes, tiers and edges for rendering."""
 
 import json
 
@@ -94,6 +94,8 @@ def node(kind, kind_label, data, title, subtitle="", facts=(), sections=(), link
         "facts": [{"key": k, "value": fmt(v)[0]} for k, v in facts],
         "sections": list(sections),
         "links": list(links),
+        "expand": None,
+        "member_dots": [],
     }
 
 
@@ -232,7 +234,7 @@ def build(topology, horizon_url=None):
         ],
     )
 
-    # Order pools by first reference so diagram lines stay roughly horizontal.
+    # Order pools by first reference so listeners sit roughly above their pools.
     pool_order = []
 
     def ref_pool(pid):
@@ -351,7 +353,16 @@ def build(topology, horizon_url=None):
             edges.append({"from": pn["dom_id"], "to": mn["dom_id"], "kind": "member",
                           "status": mn["status"], "label": mn["subtitle"]})
 
-        groups.append({"pool": pn, "healthmonitor": hm_node, "members": member_nodes})
+        # Members are drawn only once their pool is selected, so the pool card
+        # carries the expander and a dot per member to keep failures visible.
+        children_id = f"{pn['dom_id']}--children"
+        pn["expand"] = {"target": children_id, "label": f"Members ({len(member_nodes)})"}
+        pn["member_dots"] = [
+            {"status": mn["status"], "label": f"{mn['title']}: {mn['operating_status'] or 'unknown'}"}
+            for mn in member_nodes
+        ]
+        groups.append({"pool": pn, "healthmonitor": hm_node, "members": member_nodes,
+                       "children_id": children_id})
 
     return {
         "id": lb["id"],

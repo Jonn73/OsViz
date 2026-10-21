@@ -93,3 +93,47 @@ def test_not_found():
     r = create_app(_Empty()).test_client().get("/?q=192.0.2.99")
     assert r.status_code == 404
     assert "No Octavia load balancer" in r.get_data(as_text=True)
+
+
+def test_layout_is_top_down(client):
+    import re
+
+    html = client.get("/?q=192.0.2.10").get_data(as_text=True)
+    tiers = [html.index(f'class="tier tier-{t}"') for t in ("lb", "listeners", "pools", "members")]
+    assert tiers == sorted(tiers)
+    assert 'class="col' not in html
+
+    # All pools share one tier; no member or health monitor cards are in it.
+    pools_tier = html[tiers[2]:tiers[3]]
+    assert re.findall(r'class="node node-pool[^"]*" id="([^"]+)"', pools_tier) == [
+        "pool-p0000001-0000-4000-8000-000000000001",
+        "pool-p0000002-0000-4000-8000-000000000002",
+        "pool-p0000003-0000-4000-8000-000000000003",
+    ]
+    assert 'class="node node-member' not in pools_tier and 'class="node node-hm' not in pools_tier
+
+    # Each pool card has an expander pointing at its own children group in the members tier.
+    expanders = re.findall(r'class="expander" data-children="([^"]+)"[^>]*>([^<]+)<', pools_tier)
+    assert [label for _, label in expanders] == ["Members (3)", "Members (3)", "Members (1)"]
+    members_tier = html[tiers[3]:]
+    for target, _ in expanders:
+        group = members_tier.split(f'id="{target}"', 1)[1].split('class="cluster pool-children"', 1)[0]
+        pool_id = target.removesuffix("--children")
+        assert f'data-pool="{pool_id}"' in members_tier
+        assert "member-" in group
+    assert html.count('class="mdot st-') == 7
+    assert 'class="mdot st-bad" title="web-03: ERROR"' in html
+
+
+def test_details_render_for_floating_panel(client):
+    html = client.get("/?q=192.0.2.10").get_data(as_text=True)
+    assert html.count('id="detail-panel"') == 1
+    assert 'class="panel-tabs"' in html and 'class="panel-body"' in html
+    # Every section link points at a hidden section that exists for the panel to copy.
+    import re
+
+    targets = re.findall(r'class="toggle" data-target="([^"]+)"', html)
+    assert targets and len(targets) == len(set(targets))
+    for t in targets:
+        assert f'<div class="section" id="{t}" hidden>' in html
+    assert "Show all members" in html and "Expand all" not in html

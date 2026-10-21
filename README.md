@@ -5,15 +5,37 @@ OpenStack SDK to look up an Octavia load balancer by IP address or DNS name and
 draw its topology:
 
 ```
-Load balancer ──▶ Listeners ──▶ Pools ──▶ Health monitor
-                       │   (default /    └─▶ Members
-                       └── L7 redirect)
+                 Load balancer
+                ┌──────┴──────┐
+           Listener        Listener
+            │     ╎ L7 redirect │
+          Pool ●●○        Pool ●●●        Pool ●       ← all pools on one level
+            │  (click a pool to expand)
+   ┌─ web-pool ─────────┐
+   │  HM   M1   M2   M3 │                              ← members of selected pools
+   └────────────────────┘
 ```
 
-Every card shows operating and provisioning status in colour and has links
-that expand more information:
+The diagram reads from top to bottom. All pools sit on one level. Each pool
+card shows a coloured dot per member and a **Members (n)** link. Clicking the
+pool, or the link, shows that pool's health monitor and members in the tier
+below, and several pools can be open at once. **Show all members** and
+**Hide all members** open or close every pool. Without JavaScript, all
+members are shown.
 
-| Card           | Expandable sections                                    |
+Every card shows operating and provisioning status in colour and has links
+to more information. Clicking one opens a **floating details panel** over the
+diagram, so the cards and the layout stay put. The panel:
+
+* takes most of the right-hand side of the window by default; drag its
+  header to move it and its corner to resize it
+* has a tab for each of that card's sections (arrow keys switch tabs)
+* closes with × or Esc, or by clicking the same link again
+* fills the screen on phones
+* updates the URL (e.g. `#member-<id>--instance`). Opening that link shows the
+  same panel and opens the member's pool if needed.
+
+| Card           | Detail sections                                        |
 |----------------|--------------------------------------------------------|
 | Load balancer  | Details, Statistics, Floating IPs, Amphorae            |
 | Listener       | Details, Statistics, L7 policies (with their rules)    |
@@ -59,7 +81,7 @@ octavia_viz/__init__.py     Flask app, routes, configuration
 octavia_viz/resolve.py      input validation and DNS resolution
 octavia_viz/backend.py      OpenStack SDK queries → plain dicts
 octavia_viz/apilog.py       debug logging of OpenStack API requests
-octavia_viz/viewmodel.py    topology → diagram cards, columns and edges
+octavia_viz/viewmodel.py    topology → diagram cards, tiers and edges
 octavia_viz/mock.py         demo data (OCTAVIA_VIZ_MOCK=1)
 octavia_viz/templates/      Jinja templates
 octavia_viz/static/         CSS and the JS that draws connector lines

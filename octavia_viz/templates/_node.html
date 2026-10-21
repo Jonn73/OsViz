@@ -15,7 +15,15 @@
     {% for f in n.facts %}<dt>{{ f.key }}</dt><dd>{{ f.value }}</dd>{% endfor %}
   </dl>
   {% endif %}
+  {% if n.member_dots %}
+  <div class="member-dots" aria-label="Member status">
+    {% for m in n.member_dots %}<span class="mdot st-{{ m.status }}" title="{{ m.label }}"></span>{% endfor %}
+  </div>
+  {% endif %}
   <nav class="node-links">
+    {% if n.expand %}
+    <a href="#{{ n.expand.target }}" class="expander" data-children="{{ n.expand.target }}" aria-controls="{{ n.expand.target }}" aria-expanded="false">{{ n.expand.label }}</a>
+    {% endif %}
     {% for s in n.sections %}
     <a href="#{{ s.dom_id }}" class="toggle" data-target="{{ s.dom_id }}" aria-controls="{{ s.dom_id }}" aria-expanded="false">{{ s.label }}</a>
     {% endfor %}

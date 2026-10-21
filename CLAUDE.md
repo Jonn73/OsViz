@@ -50,18 +50,31 @@ plain dicts:
   403 shows as one warning, not one per member.
 - `mock.py`: `MockBackend` returns a static topology with the same shape. **Keep it in sync whenever
   the backend's output shape changes**, because tests and demo mode depend on it.
-- `viewmodel.py`: `build(topology)` produces cards (`node()`), four columns (lb, listeners, pools,
-  and one group per pool holding the health monitor and members) and an `edges` list. Edge kinds are
-  `listener`, `default`, `l7`, `direct` (pool not used by any listener), `monitor` and `member`. Pools
-  are ordered by first reference so lines stay roughly horizontal. Card DOM ids are
-  `{kind}-{resource id}`, and section ids are `{dom_id}--{section id}`. Nodes can also carry external
-  `links` (the Horizon instance link, from `OCTAVIA_VIZ_HORIZON_URL` → `build(topology, horizon_url)`). These double as deep-link
-  anchors (`#pool-<id>--details`).
-- `templates/_node.html` (`card` macro) renders every card and its toggle links. `index.html` lays out
-  the columns and embeds the edges as JSON in `<script class="edge-data">`.
-- `static/diagram.js` draws the SVG bezier connectors between card headers (`ANCHOR_Y`), redraws on
-  resize or toggle via `ResizeObserver`, and handles expand/collapse, hover highlighting and hash deep
-  links. CSS classes `st-{ok,warn,bad,pending,info,off}` come from `viewmodel.status_class()`.
+- `viewmodel.py`: `build(topology)` produces cards (`node()`), the lb and listener nodes, one `groups`
+  entry per pool (pool, health monitor, members) and an `edges` list. Edge kinds are `listener`,
+  `default`, `l7`, `direct` (pool not used by any listener), `monitor` and `member`. Pools are ordered
+  by first reference so listeners sit roughly above their pools. Card DOM ids are
+  `{kind}-{resource id}`, and section ids are `{dom_id}--{section id}`. These double as deep-link
+  anchors (`#pool-<id>--details`). Nodes can also carry external `links` (the Horizon instance link,
+  from `OCTAVIA_VIZ_HORIZON_URL` → `build(topology, horizon_url)`).
+- `templates/_node.html` (`card` macro) renders every card, its section links (`.toggle`), and its
+  sections, which are always hidden in the card (`.node .section { display: none }`). The single
+  `#detail-panel` in `index.html` shows a copy of the chosen section, with a tab per section of that
+  card. `index.html` lays out
+  the diagram top to bottom in four `.tier`s: lb, listeners, pools (all on one row) and members. The
+  members tier holds one `.pool-children` cluster per pool (`id = groups[i].children_id`), hidden
+  until selected. Pool nodes carry `expand` (the "Members (n)" expander) and `member_dots`. The edges
+  are embedded as JSON in `<script class="edge-data">`. A `<head>` script adds `html.js`, and the CSS
+  hides unopened `.pool-children` only under `.js`, so the page still works without JavaScript.
+- `static/diagram.js` draws SVG bezier connectors from the bottom-centre of the parent card to the
+  top-centre of the child, skipping edges whose ends are hidden (`getClientRects()` is empty). `fanOut()`
+  spreads the end points when several lines meet one card. `setChildren()` opens and closes a pool's
+  members, either from the expander or a click anywhere on the pool card. `openPanel()` and
+  `closePanel()` drive the floating panel: they clone the hidden section and the card's badges,
+  build the tabs, mark the card `.active`, and keep `location.hash` in sync via `replaceState`. The
+  panel can be dragged by its header and resized with CSS `resize`, and closes with Esc. The JS
+  redraws lines on resize via `ResizeObserver`, and handles hover highlighting and hash deep links. Tiers are `pointer-events: none`, with cards re-enabled, so line tooltips work
+  behind the transparent tier areas. CSS classes `st-{ok,warn,bad,pending,info,off}` come from `viewmodel.status_class()`.
   Provisioning `ERROR` or `PENDING_*` takes precedence over operating status.
 - `apilog.py`: when `OCTAVIA_VIZ_DEBUG` is set, wraps `send()` on the `requests.Session` under the SDK's
   keystoneauth session (`conn.config.get_session().session`). This logs every HTTP call, including
