@@ -7,7 +7,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from octavia_viz import apilog
+from osviz import apilog
 
 ks_session = pytest.importorskip("keystoneauth1.session")
 
@@ -56,16 +56,16 @@ def test_logs_requests_and_failures(server, conn, caplog):
     fake_conn, session = conn
     apilog.instrument(fake_conn)
     apilog.instrument(fake_conn)  # idempotent: must not double-log
-    caplog.set_level(logging.INFO, logger="octavia_viz.api")
+    caplog.set_level(logging.INFO, logger="osviz.api")
 
     apilog.start_lookup()
     session.get(f"{server}/v2/lbaas/loadbalancers?vip_address=10.0.0.5", authenticated=False)
     session.get(f"{server}/broken", authenticated=False, raise_exc=False)
     with pytest.raises(Exception):
         session.get(f"http://127.0.0.1:{_free_port()}/v3", authenticated=False)
-    apilog.end_lookup(["10.0.0.5"], 0)
+    apilog.end_lookup("10.0.0.5", "0 load balancer(s)")
 
-    msgs = [(r.levelname, r.getMessage()) for r in caplog.records if r.name == "octavia_viz.api"]
+    msgs = [(r.levelname, r.getMessage()) for r in caplog.records if r.name == "osviz.api"]
     assert len(msgs) == 4, msgs
     assert msgs[0][0] == "INFO"
     assert "GET " in msgs[0][1] and "vip_address=10.0.0.5 -> 200" in msgs[0][1] and "[req-1234]" in msgs[0][1]
@@ -77,7 +77,9 @@ def test_logs_requests_and_failures(server, conn, caplog):
 def test_backend_without_debug_does_not_instrument():
     from octavia_viz.backend import OpenStackBackend
 
-    b = OpenStackBackend(debug=None)
-    b._conn = SimpleNamespace(load_balancer=SimpleNamespace(load_balancers=lambda **q: []),
-                              network=SimpleNamespace(ips=lambda **q: []))
+    from .conftest import FakeClient
+
+    conn = SimpleNamespace(load_balancer=SimpleNamespace(load_balancers=lambda **q: []),
+                           network=SimpleNamespace(ips=lambda **q: []))
+    b = OpenStackBackend(FakeClient(conn))
     assert b.lookup(["10.0.0.5"]) == []

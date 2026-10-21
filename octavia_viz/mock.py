@@ -1,6 +1,6 @@
 """Static demo data with the same shape as :class:`OpenStackBackend` output.
 
-Enabled with ``OCTAVIA_VIZ_MOCK=1`` so the UI can be developed and checked
+Enabled with ``OSVIZ_MOCK=1`` so the UI can be developed and checked
 without access to an OpenStack cloud. Any address returns the same load
 balancer, with that address as its VIP.
 """

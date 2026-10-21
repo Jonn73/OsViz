@@ -1,0 +1,11 @@
+{# Suite navigation, included at the top of the portal and every tool page. #}
+<nav class="suite-nav" aria-label="OpenStack Visualiser tools">
+  <a class="suite-home" href="{{ url_for('portal') }}"{% if request.endpoint == 'portal' %} aria-current="page"{% endif %}>OpenStack Visualiser</a>
+  {% for t in osviz_tools %}
+  <a href="{{ url_for(t.slug ~ '.index') }}"{% if request.blueprint == t.slug %} aria-current="page"{% endif %}>{{ t.nav }}</a>
+  {% endfor %}
+  <span class="suite-cloud">
+    {% if osviz_mock %}<span class="demo">Demo data</span>
+    {% else %}Cloud <strong>{{ osviz_cloud }}</strong>{% if osviz_region %} · {{ osviz_region }}{% endif %}{% endif %}
+  </span>
+</nav>

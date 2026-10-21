@@ -2,8 +2,11 @@ from types import SimpleNamespace as NS
 
 import pytest
 
-from octavia_viz import create_app, viewmodel
+from octavia_viz import viewmodel
 from octavia_viz.mock import MockBackend
+from osviz import create_app
+
+from .conftest import FakeClient
 
 port_mod = pytest.importorskip("openstack.network.v2.port")
 server_mod = pytest.importorskip("openstack.compute.v2.server")
@@ -37,8 +40,7 @@ def _backend(ports, servers=None, port_exc=None, server_exc=None):
             raise server_exc
         return (servers or {})[sid]
 
-    b = OpenStackBackend()
-    b._conn = NS(network=NS(ports=list_ports), compute=NS(get_server=get_server))
+    b = OpenStackBackend(FakeClient(NS(network=NS(ports=list_ports), compute=NS(get_server=get_server))))
     return b, calls
 
 
@@ -132,8 +134,8 @@ def test_horizon_links():
 
 
 def test_page_renders_instance_links(monkeypatch):
-    monkeypatch.setenv("OCTAVIA_VIZ_HORIZON_URL", "https://horizon.example.com")
-    html = create_app(MockBackend()).test_client().get("/?q=192.0.2.10").get_data(as_text=True)
+    monkeypatch.setenv("OSVIZ_HORIZON_URL", "https://horizon.example.com")
+    html = create_app(backends={"octavia": MockBackend()}, tools=["octavia"]).test_client().get("/octavia/?q=192.0.2.10").get_data(as_text=True)
     assert html.count(">Instance</a>") == 7
     assert 'href="https://horizon.example.com/project/instances/' in html
     assert "compute-01.example.com" in html

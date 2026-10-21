@@ -1,6 +1,6 @@
 """Debug logging of every HTTP request the OpenStack SDK makes.
 
-Enabled with ``OCTAVIA_VIZ_DEBUG``:
+Enabled for the whole suite with ``OSVIZ_DEBUG``:
 
 ``1`` (or ``true``/``yes``/``api``)
     One line per request (method, URL, status, duration and request ID),
@@ -21,7 +21,7 @@ import threading
 import time
 from urllib.parse import urlsplit
 
-log = logging.getLogger("octavia_viz.api")
+log = logging.getLogger("osviz.api")
 
 OFF, API, HTTP = None, "api", "http"
 _REQUEST_ID_HEADERS = ("x-openstack-request-id", "x-compute-request-id", "openstack-request-id")
@@ -107,12 +107,13 @@ def start_lookup():
     _tally.started = time.monotonic()
 
 
-def end_lookup(addresses, found):
+def end_lookup(subject, summary):
+    """Log one line for the lookup, e.g. ``Lookup 203.0.113.9: 1 load balancer(s), ...``."""
     if not hasattr(_tally, "started"):
         return
     wall = (time.monotonic() - _tally.started) * 1000
-    log.info("Lookup %s: %d load balancer(s), %d API request(s), %.0f ms in API, %.0f ms total",
-             ", ".join(addresses), found, _tally.calls, _tally.ms, wall)
+    log.info("Lookup %s: %s, %d API request(s), %.0f ms in API, %.0f ms total",
+             subject, summary, _tally.calls, _tally.ms, wall)
     del _tally.started
 
 

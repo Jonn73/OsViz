@@ -1,52 +1,5 @@
-:root {
-  --bg: #f5f6f8;
-  --surface: #ffffff;
-  --surface-2: #f0f2f5;
-  --text: #1c2330;
-  --muted: #5d6778;
-  --border: #d6dbe3;
-  --accent: #2f6fde;
-  --ok: #1f9d55;
-  --warn: #d68a00;
-  --bad: #d23c3c;
-  --pending: #3a7bd5;
-  --info: #7a8699;
-  --off: #9aa3b0;
-  --edge: #8f9aab;
-  --shadow: 0 1px 2px rgba(20, 30, 50, .08), 0 2px 8px rgba(20, 30, 50, .05);
-  --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  color-scheme: light;
-}
-@media (prefers-color-scheme: dark) {
-  :root {
-    --bg: #12161d;
-    --surface: #1b212b;
-    --surface-2: #232b37;
-    --text: #e3e8ef;
-    --muted: #9aa5b5;
-    --border: #2f3a49;
-    --accent: #6ea0ff;
-    --ok: #3ccf7a;
-    --warn: #f2b13a;
-    --bad: #ff6b6b;
-    --pending: #6ea0ff;
-    --info: #8d99ab;
-    --off: #6b7584;
-    --edge: #5f6b7d;
-    --shadow: 0 1px 2px rgba(0, 0, 0, .4);
-    color-scheme: dark;
-  }
-}
-
-* { box-sizing: border-box; }
-body {
-  margin: 0;
-  background: var(--bg);
-  color: var(--text);
-  font: 14px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
-}
+/* Tool styles; colour tokens and base page styles come from the shared osviz.css. */
 code, pre { font-family: var(--mono); font-size: 12px; }
-a { color: var(--accent); }
 .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
 
 /* Top bar & search */

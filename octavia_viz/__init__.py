@@ -1,46 +1,21 @@
-"""Octavia load balancer visualiser.
+"""Octavia load balancer visualiser tool, mounted at ``/octavia/``.
 
-Configuration (environment variables):
-
-``OS_CLOUD`` / ``OS_*``
-    Standard openstacksdk settings (``clouds.yaml`` entry or env credentials).
-``OCTAVIA_VIZ_CLOUD``
-    Cloud name from ``clouds.yaml``; overrides ``OS_CLOUD``.
-``OCTAVIA_VIZ_REGION``
-    Region name, if the cloud has several.
-``OCTAVIA_VIZ_MOCK``
-    Set to ``1`` to serve built-in demo data instead of querying OpenStack.
-``OCTAVIA_VIZ_HORIZON_URL``
-    Horizon base URL (e.g. ``https://horizon.example.com/dashboard``); adds a
-    link from each pool member to its instance in Horizon.
-``OCTAVIA_VIZ_DEBUG``
-    ``1`` logs every OpenStack API request; ``http`` also logs full
-    request/response headers and bodies (see :mod:`octavia_viz.apilog`).
+Look up a load balancer by VIP, floating IP or DNS name and draw its
+listeners, pools, health monitors and members. Uses the suite's shared
+OpenStack connection; ``OSVIZ_HORIZON_URL`` adds Horizon links to member
+instances (see :mod:`osviz` for configuration).
 """
 
 import logging
-import os
 
-from flask import Flask, jsonify, render_template, request
+from flask import Blueprint, current_app, jsonify, render_template, request
 
-from . import apilog, viewmodel
+from osviz.tools import Tool
+
+from . import viewmodel
 from .resolve import InvalidQuery, ResolutionError, resolve
 
 log = logging.getLogger(__name__)
-
-
-def _make_backend():
-    if os.environ.get("OCTAVIA_VIZ_MOCK", "").lower() in ("1", "true", "yes"):
-        from .mock import MockBackend
-
-        return MockBackend()
-    from .backend import OpenStackBackend
-
-    return OpenStackBackend(
-        cloud=os.environ.get("OCTAVIA_VIZ_CLOUD"),
-        region=os.environ.get("OCTAVIA_VIZ_REGION"),
-        debug=apilog.parse_mode(os.environ.get("OCTAVIA_VIZ_DEBUG")),
-    )
 
 
 def lookup(backend, query):
@@ -76,27 +51,50 @@ def lookup(backend, query):
     return result, 200
 
 
-def create_app(backend=None):
-    app = Flask(__name__)
-    app.config["BACKEND"] = backend or _make_backend()
-    app.config["HORIZON_URL"] = os.environ.get("OCTAVIA_VIZ_HORIZON_URL") or None
+def blueprint(backend):
+    bp = Blueprint("octavia", __name__, template_folder="templates",
+                   static_folder="static", static_url_path="/static")
 
-    @app.get("/")
+    @bp.get("/")
     def index():
         query = request.args.get("q", "").strip()
         if not query:
-            return render_template("index.html", query="", result=None, diagrams=[])
-        result, status = lookup(app.config["BACKEND"], query)
-        diagrams = [viewmodel.build(t, app.config["HORIZON_URL"]) for t in result["topologies"]]
-        return render_template("index.html", query=query, result=result, diagrams=diagrams), status
+            return render_template("octavia/index.html", query="", result=None, diagrams=[])
+        result, status = lookup(backend, query)
+        horizon = current_app.config.get("OSVIZ_HORIZON_URL")
+        diagrams = [viewmodel.build(t, horizon) for t in result["topologies"]]
+        return render_template("octavia/index.html", query=query, result=result,
+                               diagrams=diagrams), status
 
-    @app.get("/api/lookup")
+    @bp.get("/api/lookup")
     def api_lookup():
-        result, status = lookup(app.config["BACKEND"], request.args.get("q", ""))
+        result, status = lookup(backend, request.args.get("q", ""))
         return jsonify(result), status
 
-    @app.get("/healthz")
-    def healthz():
-        return {"status": "ok"}
+    return bp
 
-    return app
+
+def _make_backend(client):
+    from .backend import OpenStackBackend
+
+    return OpenStackBackend(client)
+
+
+def _make_mock():
+    from .mock import MockBackend
+
+    return MockBackend()
+
+
+TOOL = Tool(
+    slug="octavia",
+    title="Octavia load balancers",
+    nav="Load balancers",
+    description="Look up a load balancer by VIP, floating IP or DNS name and see its listeners, "
+                "L7 policies, pools, health monitors and members, down to the instances behind them.",
+    needs="Octavia, Neutron and Nova read access in the projects you look up "
+          "(cloud-wide reader or admin for any project).",
+    make_backend=_make_backend,
+    make_mock=_make_mock,
+    blueprint=blueprint,
+)

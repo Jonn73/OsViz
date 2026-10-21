@@ -1,0 +1,94 @@
+"""OpenStack Visualiser: a portal page plus one tool per sub-path.
+
+``create_app()`` builds one Flask app with one shared OpenStack connection,
+mounts every tool from :mod:`osviz.tools` at ``/<slug>/`` and serves the
+portal at ``/``.
+
+Configuration (environment variables, shared by all tools):
+
+``OS_CLOUD`` / ``OS_*``
+    Standard openstacksdk settings (``clouds.yaml`` entry or env credentials).
+``OSVIZ_CLOUD``
+    Cloud name from ``clouds.yaml``; overrides ``OS_CLOUD``.
+``OSVIZ_REGION``
+    Region name, if the cloud has several.
+``OSVIZ_MOCK``
+    ``1`` serves built-in demo data in every tool instead of querying OpenStack.
+``OSVIZ_DEBUG``
+    ``1`` logs every OpenStack API request; ``http`` also logs full
+    request/response headers and bodies (see :mod:`osviz.apilog`).
+``OSVIZ_TOOLS``
+    Comma-separated tool slugs to enable (default: all), e.g. ``octavia``.
+``OSVIZ_HORIZON_URL``
+    Horizon base URL (e.g. ``https://horizon.example.com/dashboard``); tools
+    link resources to their Horizon pages.
+"""
+
+import logging
+import os
+
+from flask import Flask, redirect, render_template, request, url_for
+
+from . import apilog, tools as tool_registry
+from .client import OpenStackClient
+
+log = logging.getLogger(__name__)
+
+
+def _truthy(value):
+    return (value or "").strip().lower() in ("1", "true", "yes")
+
+
+def create_app(backends=None, mock=None, tools=None):
+    """Build the app.
+
+    ``backends`` maps tool slugs to ready-made backends (tests use this).
+    ``mock`` forces demo data on or off (default: ``OSVIZ_MOCK``). ``tools``
+    restricts the mounted tools to these slugs (default: ``OSVIZ_TOOLS`` or all).
+    """
+    app = Flask(__name__)
+    # Tools' static files are served by Flask (nginx proxies everything), so let
+    # browsers cache them.
+    app.config["SEND_FILE_MAX_AGE_DEFAULT"] = 3600
+    app.config["OSVIZ_HORIZON_URL"] = os.environ.get("OSVIZ_HORIZON_URL") or None
+    backends = dict(backends or {})
+    mock = _truthy(os.environ.get("OSVIZ_MOCK")) if mock is None else mock
+    if tools is None and os.environ.get("OSVIZ_TOOLS"):
+        tools = [t.strip() for t in os.environ["OSVIZ_TOOLS"].split(",") if t.strip()]
+
+    enabled = [t for t in tool_registry.load() if tools is None or t.slug in tools]
+    client = None
+    if not mock and any(t.slug not in backends for t in enabled):
+        client = OpenStackClient(
+            cloud=os.environ.get("OSVIZ_CLOUD"),
+            region=os.environ.get("OSVIZ_REGION"),
+            debug=apilog.parse_mode(os.environ.get("OSVIZ_DEBUG")),
+        )
+
+    for tool in enabled:
+        backend = backends.get(tool.slug)
+        if backend is None:
+            backend = tool.make_mock() if mock else tool.make_backend(client)
+        app.register_blueprint(tool.blueprint(backend), url_prefix=f"/{tool.slug}")
+    app.config["OSVIZ_TOOLS"] = enabled
+    app.config["OSVIZ_CLIENT"] = client
+
+    @app.context_processor
+    def suite_context():
+        cloud, region = client.describe() if client else ("demo data", None)
+        return {"osviz_tools": enabled, "osviz_cloud": cloud, "osviz_region": region,
+                "osviz_mock": mock}
+
+    @app.get("/")
+    def portal():
+        # Release 1-2 served the Octavia tool at "/"; keep old ?q= links working.
+        if request.args.get("q") and any(t.slug == "octavia" for t in enabled):
+            return redirect(url_for("octavia.index", q=request.args["q"]))
+        problem = client.problem() if client else None
+        return render_template("osviz/portal.html", problem=problem)
+
+    @app.get("/healthz")
+    def healthz():
+        return {"status": "ok", "tools": [t.slug for t in enabled]}
+
+    return app

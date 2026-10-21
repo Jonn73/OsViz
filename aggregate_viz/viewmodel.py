@@ -1,0 +1,163 @@
+"""Turn the aggregate inventory into cards and hypervisor tables for rendering.
+
+Aggregates list *compute service hosts*. A hypervisor belongs to an
+aggregate when its ``service.host`` is one of those hosts, so one host (for
+example an Ironic conductor) can carry several hypervisors, and a hypervisor
+can appear in several aggregates. Hypervisors whose host is in no aggregate
+go into the synthetic ``unassigned`` group, which is always shown last.
+"""
+
+from collections import defaultdict
+
+from osviz.display import rows
+
+UNASSIGNED = "unassigned"
+# Keys shown as their own table columns or sections rather than in "All fields".
+_HV_SKIP = frozenset({"servers", "service", "cpu_info"})
+_HV_FIRST = ("hypervisor_hostname", "id", "state", "status")
+
+
+def hv_status(hv):
+    """CSS status class: down is bad, up but disabled is a warning."""
+    state, status = hv.get("state"), hv.get("status")
+    if state == "down":
+        return "bad"
+    if status == "disabled":
+        return "warn"
+    if state == "up" and status == "enabled":
+        return "ok"
+    return "info"
+
+
+def _host(hv):
+    return (hv.get("service") or {}).get("host") or hv.get("hypervisor_hostname")
+
+
+def usage(used, total, unit="", scale=1):
+    """``{text, pct, level}`` for a usage bar, or None when Nova gave no figures."""
+    if used is None or total is None:
+        return None
+    if not total:
+        return {"text": "n/a", "pct": 0, "level": "info"}
+    pct = round(100 * used / total)
+    level = "bad" if pct >= 95 else "warn" if pct >= 85 else "ok"
+    u, t = used / scale, total / scale
+    num = lambda v: f"{v:.0f}" if scale == 1 or v >= 100 else f"{v:.1f}"  # noqa: E731
+    return {"text": f"{num(u)} / {num(t)}{unit} ({pct}%)", "pct": min(pct, 100), "level": level}
+
+
+def _sum(hvs, key):
+    values = [hv.get(key) for hv in hvs]
+    if not values or any(v is None for v in values):
+        return None
+    return sum(values)
+
+
+def _hypervisor_row(hv, group_dom, service, memberships, current):
+    """Table row and detail panel content for one hypervisor within one group."""
+    dom_id = f"{group_dom}--hv-{hv['id']}"
+    servers = hv.get("servers") or []
+    others = [name for name in memberships if name != current]
+    service = service or {}
+    reason = (hv.get("service") or {}).get("disabled_reason") or service.get("disabled_reason")
+    return {
+        "dom_id": dom_id,
+        "name": hv.get("hypervisor_hostname") or hv["id"],
+        "host": _host(hv),
+        "state": hv.get("state"),
+        "status": hv.get("status"),
+        "status_class": hv_status(hv),
+        "disabled_reason": reason,
+        "type": " ".join(str(v) for v in (hv.get("hypervisor_type"), hv.get("hypervisor_version")) if v),
+        "host_ip": hv.get("host_ip"),
+        "zone": service.get("zone"),
+        "vcpu": usage(hv.get("vcpus_used"), hv.get("vcpus")),
+        "ram": usage(hv.get("memory_mb_used"), hv.get("memory_mb"), " GiB", 1024),
+        "disk": usage(hv.get("local_gb_used"), hv.get("local_gb"), " GB"),
+        # running_vms is gone from Nova >= 2.88; the server list still gives a count.
+        "vms": hv.get("running_vms") if hv.get("running_vms") is not None else (
+            len(servers) if "servers" in hv else None),
+        "other_aggregates": others,
+        "search": " ".join(str(v) for v in (hv.get("hypervisor_hostname"), _host(hv), hv.get("host_ip"),
+                                            hv.get("state"), hv.get("status"), *others) if v).lower(),
+        "details": rows(hv, skip=_HV_SKIP, first=_HV_FIRST),
+        "service": rows(service) if service else [],
+        "cpu_info": rows({"cpu_info": hv.get("cpu_info")}) if hv.get("cpu_info") else [],
+        "servers": sorted(servers, key=lambda s: (s.get("name") or "").lower()),
+        "servers_known": "servers" in hv,
+    }
+
+
+def _group(dom_id, name, agg, hvs, missing_hosts, services, memberships, synthetic=False):
+    by_status = defaultdict(int)
+    for hv in hvs:
+        by_status[hv_status(hv)] += 1
+    metadata = (agg or {}).get("metadata") or {}
+    hv_rows = [
+        _hypervisor_row(hv, dom_id, services.get(_host(hv)), memberships.get(_host(hv), []), name)
+        for hv in sorted(hvs, key=lambda h: (h.get("hypervisor_hostname") or "").lower())
+    ]
+    vms = [r["vms"] for r in hv_rows]
+    return {
+        "dom_id": dom_id,
+        "name": name,
+        "synthetic": synthetic,
+        "id": (agg or {}).get("id"),
+        "availability_zone": (agg or {}).get("availability_zone"),
+        "metadata": sorted(metadata.items()),
+        "metadata_rows": [{"key": k, "value": str(v), "pre": False} for k, v in sorted(metadata.items())],
+        "host_count": len((agg or {}).get("hosts") or []) if agg else len({_host(hv) for hv in hvs}),
+        "hypervisor_count": len(hvs),
+        "up": sum(1 for hv in hvs if hv.get("state") == "up"),
+        "disabled": sum(1 for hv in hvs if hv.get("status") == "disabled"),
+        "status_class": ("bad" if by_status["bad"] else "warn" if by_status["warn"]
+                         else "ok" if hvs else "info"),
+        "dots": [{"status": r["status_class"], "label": f"{r['name']}: {r['state']}, {r['status']}"}
+                 for r in hv_rows],
+        "vcpu": usage(_sum(hvs, "vcpus_used"), _sum(hvs, "vcpus")),
+        "ram": usage(_sum(hvs, "memory_mb_used"), _sum(hvs, "memory_mb"), " GiB", 1024),
+        "vms": sum(vms) if vms and None not in vms else None,
+        "hypervisors": hv_rows,
+        "missing_hosts": [{"host": h, "service": services.get(h)} for h in missing_hosts],
+        "details": rows(agg, skip={"hosts", "metadata"}) if agg else [],
+    }
+
+
+def build(inventory):
+    """Return the template context: totals and one group per aggregate plus ``unassigned``."""
+    services = {s.get("host"): s for s in inventory.get("services") or []}
+    hv_by_host = defaultdict(list)
+    for hv in inventory.get("hypervisors") or []:
+        hv_by_host[_host(hv)].append(hv)
+
+    memberships = defaultdict(list)  # host -> aggregate names
+    for agg in inventory.get("aggregates") or []:
+        for host in agg.get("hosts") or []:
+            memberships[host].append(agg.get("name") or str(agg.get("id")))
+
+    groups = []
+    for agg in sorted(inventory.get("aggregates") or [], key=lambda a: (a.get("name") or "").lower()):
+        hosts = agg.get("hosts") or []
+        hvs = [hv for host in hosts for hv in hv_by_host.get(host, [])]
+        missing = [host for host in hosts if host not in hv_by_host]
+        groups.append(_group(f"agg-{agg['id']}", agg.get("name") or str(agg["id"]), agg, hvs,
+                             missing, services, memberships))
+
+    unassigned = [hv for host, hvs in hv_by_host.items() if host not in memberships for hv in hvs]
+    groups.append(_group(f"agg-{UNASSIGNED}", UNASSIGNED, None, unassigned, [], services,
+                         memberships, synthetic=True))
+
+    hypervisors = inventory.get("hypervisors") or []
+    return {
+        "groups": groups,
+        "totals": {
+            "aggregates": len(inventory.get("aggregates") or []),
+            "hypervisors": len(hypervisors),
+            "unassigned": len(unassigned),
+            "down": sum(1 for hv in hypervisors if hv.get("state") == "down"),
+            "disabled": sum(1 for hv in hypervisors if hv.get("status") == "disabled"),
+        },
+        "usage_known": any(hv.get("vcpus") is not None for hv in hypervisors),
+        "microversion": inventory.get("microversion"),
+        "warnings": inventory.get("warnings") or [],
+    }

@@ -1,17 +1,19 @@
-{% from "_node.html" import card %}
+{% from "octavia/_node.html" import card %}
 <!doctype html>
 <html lang="en">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>{% if query %}{{ query }} · {% endif %}Octavia LB Visualiser</title>
-  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+  <title>{% if query %}{{ query }} · {% endif %}Load balancers · OpenStack Visualiser</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='osviz.css') }}">
+  <link rel="stylesheet" href="{{ url_for('octavia.static', filename='style.css') }}">
   <script>document.documentElement.classList.add("js");</script>
 </head>
 <body>
+  {% include "osviz/_nav.html" %}
   <header class="topbar">
-    <h1><a href="{{ url_for('index') }}">Octavia LB Visualiser</a></h1>
-    <form class="search" method="get" action="{{ url_for('index') }}">
+    <h1><a href="{{ url_for('octavia.index') }}">Octavia load balancers</a></h1>
+    <form class="search" method="get" action="{{ url_for('octavia.index') }}">
       <label for="q" class="visually-hidden">IP address or DNS name</label>
       <input id="q" name="q" type="text" value="{{ query }}" placeholder="VIP / floating IP or DNS name, e.g. 203.0.113.25 or www.example.com"
              autocomplete="off" spellcheck="false" required autofocus>
@@ -117,6 +119,6 @@
     <nav class="panel-tabs" role="tablist" aria-label="Sections"></nav>
     <div class="panel-body" role="tabpanel" tabindex="-1"></div>
   </aside>
-  <script src="{{ url_for('static', filename='diagram.js') }}"></script>
+  <script src="{{ url_for('octavia.static', filename='diagram.js') }}"></script>
 </body>
 </html>

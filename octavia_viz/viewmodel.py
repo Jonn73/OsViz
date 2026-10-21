@@ -1,6 +1,7 @@
 """Turn a backend topology into diagram nodes, tiers and edges for rendering."""
 
-import json
+from osviz import display
+from osviz.display import fmt
 
 OPERATING_CLASS = {
     "ONLINE": "ok",
@@ -16,8 +17,6 @@ PROVISIONING_CLASS = {"ACTIVE": "ok", "ERROR": "bad", "DELETED": "off"}
 # Fields drawn as part of the diagram rather than listed in "Details".
 _STRUCTURAL = {"listeners", "pools", "members", "l7policies", "rules", "stats",
                "healthmonitor", "loadbalancers", "default_pool", "backend"}
-_FIRST = ("name", "id", "description")
-_BYTE_KEYS = {"bytes_in", "bytes_out"}
 
 
 def status_class(op, prov):
@@ -28,44 +27,9 @@ def status_class(op, prov):
     return OPERATING_CLASS.get(op or "", "info")
 
 
-def _human_bytes(n):
-    size = float(n)
-    for unit in ("B", "KiB", "MiB", "GiB", "TiB"):
-        if size < 1024 or unit == "TiB":
-            return f"{size:.0f} {unit}" if unit == "B" else f"{size:.1f} {unit}"
-        size /= 1024
-
-
-def fmt(value, key=None):
-    """Return ``(text, preformatted)`` for display."""
-    if value is None or value == "":
-        return "—", False
-    if isinstance(value, bool):
-        return ("true" if value else "false"), False
-    if key in _BYTE_KEYS and isinstance(value, int):
-        return f"{_human_bytes(value)} ({value:,})", False
-    if isinstance(value, int):
-        return f"{value:,}" if abs(value) >= 10000 else str(value), False
-    if isinstance(value, (list, dict)):
-        if not value:
-            return "[]" if isinstance(value, list) else "{}", False
-        if isinstance(value, list) and all(isinstance(v, (str, int, float)) for v in value):
-            return ", ".join(str(v) for v in value), False
-        return json.dumps(value, indent=2, sort_keys=True), True
-    return str(value), False
-
-
 def rows(data, skip=_STRUCTURAL):
-    """Key/value rows for a resource dict, identity fields first."""
-    if not data:
-        return []
-    keys = [k for k in _FIRST if k in data]
-    keys += sorted(k for k in data if k not in _FIRST and k not in skip)
-    out = []
-    for key in keys:
-        text, pre = fmt(data[key], key)
-        out.append({"key": key, "value": text, "pre": pre})
-    return out
+    """Key/value rows for a resource dict, leaving out what the diagram draws."""
+    return display.rows(data, skip=skip)
 
 
 def section(sid, label, items, empty="Nothing to show."):

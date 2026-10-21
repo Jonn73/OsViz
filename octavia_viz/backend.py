@@ -15,71 +15,11 @@ the application never touches SDK objects. The shape of a topology is::
     }
 """
 
-import json
 import logging
-import os
-import threading
 
-from . import apilog
+from osviz.client import Backend, to_plain
 
 log = logging.getLogger(__name__)
-
-
-class ConfigError(RuntimeError):
-    """openstacksdk has no usable cloud configuration."""
-
-
-def config_problem(cloud=None):
-    """Explain why openstacksdk cannot find credentials, or return None.
-
-    When no ``clouds.yaml`` entry is selected, openstacksdk silently falls back
-    to ``OS_*`` environment variables and fails later with the unhelpful
-    "Auth plugin requires parameters which were not given: auth_url". The
-    same happens when the selected file is unreadable, because unreadable
-    files are skipped without warning.
-    """
-    import grp
-    import pwd
-
-    from openstack.config import loader as os_loader
-
-    if os.environ.get("OS_AUTH_URL"):
-        return None  # credentials come straight from OS_* variables
-
-    config = os_loader.OpenStackConfig()
-    wanted = cloud or os.environ.get("OS_CLOUD")
-    # Without a file the loader still reports a placeholder "defaults" cloud.
-    names = ([n for n in config.get_cloud_names() if n != config.envvar_key]
-             if config.config_filename else [])
-    if wanted in names or (not wanted and len(names) == 1):
-        return None
-
-    user = pwd.getpwuid(os.geteuid()).pw_name
-    groups = []
-    for gid in dict.fromkeys([os.getegid(), *os.getgroups()]):
-        try:
-            groups.append(grp.getgrgid(gid).gr_name)
-        except KeyError:
-            groups.append(str(gid))
-    searched = list(dict.fromkeys(getattr(config, "_config_files", os_loader.CONFIG_FILES)))
-    problems = []
-    file_env = os.environ.get("OS_CLIENT_CONFIG_FILE")
-    if file_env and not os.path.exists(file_env):
-        problems.append(f"OS_CLIENT_CONFIG_FILE={file_env} does not exist")
-    unreadable = [p for p in searched if os.path.exists(p) and not os.access(p, os.R_OK)]
-    if unreadable:
-        problems.append(f"{', '.join(unreadable)} is not readable by user {user!r} "
-                        f"(groups: {', '.join(groups)})")
-    if wanted:
-        problems.append(f"cloud {wanted!r} not found")
-    else:
-        problems.append("no cloud selected: set OS_CLOUD (or OCTAVIA_VIZ_CLOUD)")
-    if config.config_filename:
-        problems.append(f"{config.config_filename} defines: {', '.join(names) or 'no clouds'}")
-    else:
-        dirs = dict.fromkeys(os.path.dirname(p) or "." for p in searched)
-        problems.append(f"no readable clouds.yaml in {', '.join(dirs)}")
-    return "OpenStack configuration problem: " + "; ".join(problems)
 
 
 # Server fields that may hold secrets (user_data, adminPass) or only matter
@@ -92,53 +32,8 @@ SERVER_HIDDEN = frozenset({
 _SERVER_OWNERS = ("compute:", "baremetal:")
 
 
-def to_plain(resource):
-    """Convert an SDK resource (or anything) into JSON-safe builtins."""
-    if resource is None:
-        return None
-    if hasattr(resource, "to_dict"):
-        resource = resource.to_dict(computed=False, original_names=True)
-    return json.loads(json.dumps(resource, default=str))
-
-
-class OpenStackBackend:
-    """Queries Octavia and Neutron with a lazily created SDK connection."""
-
-    def __init__(self, cloud=None, region=None, debug=None):
-        self._cloud = cloud
-        self._region = region
-        self._debug = debug
-        apilog.configure(debug)
-        problem = config_problem(cloud)
-        if problem:
-            log.error("%s. Lookups will fail until this is fixed.", problem)
-        self._conn = None
-        self._lock = threading.Lock()
-
-    @property
-    def conn(self):
-        with self._lock:
-            if self._conn is None:
-                import openstack
-
-                problem = config_problem(self._cloud)
-                if problem:
-                    raise ConfigError(problem)
-                kwargs = {}
-                if self._cloud:
-                    kwargs["cloud"] = self._cloud
-                if self._region:
-                    kwargs["region_name"] = self._region
-                self._conn = openstack.connect(**kwargs)
-                if self._debug:
-                    apilog.instrument(self._conn)
-                    apilog.log_connection(self._conn)
-            return self._conn
-
-    def reset(self):
-        """Drop the connection so the next request re-authenticates."""
-        with self._lock:
-            self._conn = None
+class OpenStackBackend(Backend):
+    """Queries Octavia, Neutron and Nova over the suite's shared connection."""
 
     # -- lookup -----------------------------------------------------------
 
@@ -164,18 +59,13 @@ class OpenStackBackend:
     def lookup(self, addresses):
         """Return a topology dict for every load balancer matching any address."""
         topologies, seen = [], set()
-        if self._debug:
-            apilog.start_lookup()
-        try:
+        with self.timed(", ".join(addresses), lambda: f"{len(topologies)} load balancer(s)"):
             for address in addresses:
                 for lb, via in self.find(address):
                     if lb.id in seen:
                         continue
                     seen.add(lb.id)
                     topologies.append(self.topology(lb.id, {"address": address, "via": via}))
-        finally:
-            if self._debug:
-                apilog.end_lookup(addresses, len(topologies))
         return topologies
 
     # -- topology ---------------------------------------------------------

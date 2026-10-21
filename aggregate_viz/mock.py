@@ -1,0 +1,86 @@
+"""Static demo inventory with the same shape as :class:`AggregateBackend` output.
+
+Enabled with ``OSVIZ_MOCK=1``. It covers the cases the UI handles:
+a host in two aggregates, a down hypervisor, a disabled one with a reason,
+an aggregate host with no hypervisor, an empty aggregate, and hypervisors
+that are in no aggregate.
+"""
+
+import copy
+
+_TS = "2026-10-01T09:30:00.000000"
+
+
+def _hv(n, host, state="up", status="enabled", vcpus=64, used=32, ram_gb=512, ram_used_gb=256,
+        disk=1800, disk_used=600, servers=4, reason=None):
+    return {
+        "id": f"7a7a7a7a-0000-4000-8000-{n:012d}",
+        "hypervisor_hostname": f"{host}.example.com",
+        "hypervisor_type": "QEMU", "hypervisor_version": 8002000,
+        "host_ip": f"10.10.0.{n}",
+        "state": state, "status": status,
+        "service": {"host": host, "id": f"5c5c5c5c-0000-4000-8000-{n:012d}", "disabled_reason": reason},
+        "vcpus": vcpus, "vcpus_used": used,
+        "memory_mb": ram_gb * 1024, "memory_mb_used": ram_used_gb * 1024,
+        "free_ram_mb": (ram_gb - ram_used_gb) * 1024,
+        "local_gb": disk, "local_gb_used": disk_used, "free_disk_gb": disk - disk_used,
+        "disk_available_least": disk - disk_used - 50,
+        "running_vms": servers, "current_workload": 0,
+        "cpu_info": {"arch": "x86_64", "model": "Icelake-Server", "vendor": "Intel",
+                     "topology": {"cells": 2, "sockets": 2, "cores": 16, "threads": 2}},
+        "servers": [{"name": f"{host}-vm{i}", "uuid": f"5e5e5e5e-{n:04d}-4000-8000-{i:012d}"}
+                    for i in range(1, servers + 1)],
+    }
+
+
+def _svc(n, host, zone="nova", state="up", status="enabled", reason=None):
+    return {"id": f"5c5c5c5c-0000-4000-8000-{n:012d}", "binary": "nova-compute", "host": host,
+            "zone": zone, "state": state, "status": status, "disabled_reason": reason,
+            "forced_down": False, "updated_at": _TS}
+
+
+_INVENTORY = {
+    "aggregates": [
+        {"id": 1, "uuid": "a9a9a9a9-0000-4000-8000-000000000001", "name": "ssd-hosts",
+         "availability_zone": "nova", "hosts": ["compute-01", "compute-02", "compute-03"],
+         "metadata": {"availability_zone": "nova", "ssd": "true"},
+         "created_at": _TS, "updated_at": None, "deleted": False, "deleted_at": None},
+        {"id": 2, "uuid": "a9a9a9a9-0000-4000-8000-000000000002", "name": "gpu-a100",
+         "availability_zone": "gpu", "hosts": ["gpu-01", "gpu-02", "gpu-99"],
+         "metadata": {"availability_zone": "gpu", "gpu": "a100", "pinned": "true"},
+         "created_at": _TS, "updated_at": _TS, "deleted": False, "deleted_at": None},
+        {"id": 3, "uuid": "a9a9a9a9-0000-4000-8000-000000000003", "name": "maintenance",
+         "availability_zone": None, "hosts": ["compute-03"],
+         "metadata": {"filter_tenant_id": "9c1f0e4b6a2d4f0e8b1a3c5d7e9f1a2b"},
+         "created_at": _TS, "updated_at": _TS, "deleted": False, "deleted_at": None},
+        {"id": 4, "uuid": "a9a9a9a9-0000-4000-8000-000000000004", "name": "new-rack-b",
+         "availability_zone": None, "hosts": [], "metadata": {},
+         "created_at": _TS, "updated_at": None, "deleted": False, "deleted_at": None},
+    ],
+    "hypervisors": [
+        _hv(1, "compute-01", used=58, ram_used_gb=470, servers=12),
+        _hv(2, "compute-02", used=20, ram_used_gb=160, servers=5),
+        _hv(3, "compute-03", status="disabled", used=0, ram_used_gb=0, disk_used=0, servers=0,
+            reason="Memory DIMM replacement, ticket OPS-4412"),
+        _hv(11, "gpu-01", vcpus=128, used=96, ram_gb=1024, ram_used_gb=768, servers=3),
+        _hv(12, "gpu-02", state="down", vcpus=128, used=0, ram_gb=1024, ram_used_gb=0, servers=0),
+        _hv(21, "compute-07", used=8, ram_used_gb=64, servers=2),
+        _hv(22, "compute-08", vcpus=48, used=46, ram_gb=384, ram_used_gb=372, disk_used=1750, servers=9),
+    ],
+    "services": [
+        _svc(1, "compute-01"), _svc(2, "compute-02"),
+        _svc(3, "compute-03", status="disabled", reason="Memory DIMM replacement, ticket OPS-4412"),
+        _svc(11, "gpu-01", zone="gpu"), _svc(12, "gpu-02", zone="gpu", state="down"),
+        _svc(21, "compute-07"), _svc(22, "compute-08"),
+    ],
+    "microversion": "2.87",
+    "warnings": [],
+}
+
+
+class MockBackend:
+    def reset(self):
+        pass
+
+    def inventory(self):
+        return copy.deepcopy(_INVENTORY)

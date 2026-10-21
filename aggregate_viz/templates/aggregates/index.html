@@ -1,0 +1,187 @@
+{% macro bar(u, label) -%}
+  {%- if u -%}
+  <div class="usage" title="{{ label }}: {{ u.text }}">
+    <span class="usage-label">{{ label }}</span>
+    <span class="usage-track"><span class="usage-fill lv-{{ u.level }}" style="width: {{ u.pct }}%"></span></span>
+    <span class="usage-text">{{ u.text }}</span>
+  </div>
+  {%- endif -%}
+{%- endmacro %}
+{% macro kv(rows_) -%}
+  <table class="kv">
+    {% for r in rows_ %}<tr><th>{{ r.key }}</th><td>{% if r.pre %}<pre>{{ r.value }}</pre>{% else %}{{ r.value }}{% endif %}</td></tr>{% endfor %}
+  </table>
+{%- endmacro %}
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Aggregates · OpenStack Visualiser</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='osviz.css') }}">
+  <link rel="stylesheet" href="{{ url_for('aggregates.static', filename='aggregates.css') }}">
+  <script>document.documentElement.classList.add("js");</script>
+</head>
+<body>
+  {% include "osviz/_nav.html" %}
+  <header class="topbar">
+    <h1><a href="{{ url_for('aggregates.index') }}">Host aggregates</a></h1>
+    {% if view %}
+    <p class="totals">
+      <span><strong>{{ view.totals.aggregates }}</strong> aggregates</span>
+      <span><strong>{{ view.totals.hypervisors }}</strong> hypervisors</span>
+      <span><strong>{{ view.totals.unassigned }}</strong> unassigned</span>
+      <span class="{{ 't-bad' if view.totals.down else '' }}"><strong>{{ view.totals.down }}</strong> down</span>
+      <span class="{{ 't-warn' if view.totals.disabled else '' }}"><strong>{{ view.totals.disabled }}</strong> disabled</span>
+    </p>
+    {% endif %}
+    <a class="button ghost" href="{{ url_for('aggregates.index') }}">Refresh</a>
+  </header>
+
+  <main>
+    {% if error %}<div class="alert">{{ error }}</div>{% endif %}
+    {% if view %}
+      {% for w in view.warnings %}<div class="alert alert-soft">{{ w }}</div>{% endfor %}
+      {% if not view.usage_known and view.totals.hypervisors %}
+      <div class="alert alert-soft">Nova did not return vCPU, RAM or disk usage
+        (hypervisor API microversion {{ view.microversion or "unknown" }}), so usage bars are not shown.</div>
+      {% endif %}
+
+      <ul class="legend">
+        <li><span class="dot st-ok"></span>Up &amp; enabled</li>
+        <li><span class="dot st-warn"></span>Disabled</li>
+        <li><span class="dot st-bad"></span>Down</li>
+      </ul>
+      <p class="hint">Select an aggregate to list its hypervisors.</p>
+
+      <div class="agg-grid">
+        {% for g in view.groups %}
+        <article class="agg-card st-{{ g.status_class }}{% if g.synthetic %} synthetic{% endif %}" id="{{ g.dom_id }}"
+                 data-list="{{ g.dom_id }}--list" tabindex="0" role="button" aria-expanded="false" aria-controls="{{ g.dom_id }}--list">
+          <header class="agg-head">
+            <span class="agg-kind">{{ "Default" if g.synthetic else "Aggregate" }}</span>
+            {% if g.availability_zone %}<span class="badge" title="Availability zone">AZ {{ g.availability_zone }}</span>{% endif %}
+          </header>
+          <div class="agg-name">{{ g.name }}</div>
+          {% if g.synthetic %}<div class="agg-sub">Hypervisors not in any aggregate</div>{% endif %}
+          <dl class="facts">
+            {% if not g.synthetic %}<dt>Hosts</dt><dd>{{ g.host_count }}</dd>{% endif %}
+            <dt>Hypervisors up</dt><dd>{{ g.up }} / {{ g.hypervisor_count }}</dd>
+            {% if g.disabled %}<dt>Disabled</dt><dd>{{ g.disabled }}</dd>{% endif %}
+            {% if g.vms is not none %}<dt>Instances</dt><dd>{{ g.vms }}</dd>{% endif %}
+          </dl>
+          {{ bar(g.vcpu, "vCPU") }}
+          {{ bar(g.ram, "RAM") }}
+          {% if g.metadata %}
+          <ul class="chips" aria-label="Metadata">
+            {% for k, v in g.metadata[:4] %}<li title="{{ k }}={{ v }}">{{ k }}={{ v }}</li>{% endfor %}
+            {% if g.metadata|length > 4 %}<li class="more">+{{ g.metadata|length - 4 }}</li>{% endif %}
+          </ul>
+          {% endif %}
+          {% if g.dots %}
+          <div class="dots" aria-label="Hypervisor status">
+            {% for d in g.dots %}<span class="mdot st-{{ d.status }}" title="{{ d.label }}"></span>{% endfor %}
+          </div>
+          {% endif %}
+          <a class="expander" href="#{{ g.dom_id }}">Hypervisors ({{ g.hypervisor_count }})</a>
+        </article>
+        {% endfor %}
+      </div>
+
+      {% for g in view.groups %}
+      <section class="agg-detail" id="{{ g.dom_id }}--list" data-agg="{{ g.dom_id }}" aria-label="Hypervisors in {{ g.name }}">
+        <div class="detail-head">
+          <h2>{{ g.name }}{% if g.synthetic %} <span class="muted">(not in any aggregate)</span>{% endif %}</h2>
+          <span class="spacer"></span>
+          {% if g.hypervisors|length > 5 %}
+          <input class="filter" type="search" placeholder="Filter hypervisors…" aria-label="Filter hypervisors in {{ g.name }}">
+          {% endif %}
+          <button type="button" class="ghost close-detail">Close</button>
+        </div>
+        {% if g.metadata or g.details %}
+        <div class="agg-meta">
+          {% if g.metadata %}
+          <div><div class="section-title">Metadata</div>{{ kv(g.metadata_rows) }}</div>
+          {% endif %}
+          {% if g.details %}
+          <div><div class="section-title">Aggregate</div>{{ kv(g.details) }}</div>
+          {% endif %}
+        </div>
+        {% endif %}
+
+        {% if g.hypervisors or g.missing_hosts %}
+        <div class="table-scroll">
+          <table class="hv-table">
+            <thead>
+              <tr>
+                <th>Hypervisor</th><th>State</th><th>Status</th><th>Host IP</th><th>Zone</th><th>Type</th>
+                {% if view.usage_known %}<th>vCPU</th><th>RAM</th><th>Disk</th>{% endif %}
+                <th>VMs</th><th>Also in</th><th></th>
+              </tr>
+            </thead>
+            <tbody>
+              {% for r in g.hypervisors %}
+              <tr class="hv-row st-{{ r.status_class }}" data-details="{{ r.dom_id }}" data-search="{{ r.search }}">
+                <td><div class="hv-name">{{ r.name }}</div>{% if r.host != r.name %}<div class="muted small">host {{ r.host }}</div>{% endif %}</td>
+                <td><span class="badge b-{{ 'bad' if r.state == 'down' else 'ok' if r.state == 'up' else 'info' }}">{{ r.state or "?" }}</span></td>
+                <td>
+                  <span class="badge b-{{ 'warn' if r.status == 'disabled' else 'ok' if r.status == 'enabled' else 'info' }}">{{ r.status or "?" }}</span>
+                  {% if r.disabled_reason %}<div class="muted small reason" title="{{ r.disabled_reason }}">{{ r.disabled_reason }}</div>{% endif %}
+                </td>
+                <td class="mono">{{ r.host_ip or "—" }}</td>
+                <td>{{ r.zone or "—" }}</td>
+                <td>{{ r.type or "—" }}</td>
+                {% if view.usage_known %}
+                <td class="u">{{ bar(r.vcpu, "vCPU") }}</td>
+                <td class="u">{{ bar(r.ram, "RAM") }}</td>
+                <td class="u">{{ bar(r.disk, "Disk") }}</td>
+                {% endif %}
+                <td class="num">{{ "—" if r.vms is none else r.vms }}</td>
+                <td>{{ r.other_aggregates | join(", ") or "—" }}</td>
+                <td><a class="hv-toggle" href="#{{ r.dom_id }}" aria-controls="{{ r.dom_id }}" aria-expanded="false">Details</a></td>
+              </tr>
+              <tr class="hv-details" id="{{ r.dom_id }}">
+                <td colspan="{{ 12 if view.usage_known else 9 }}">
+                  <div class="hv-details-grid">
+                    <div><div class="section-title">Hypervisor</div>{{ kv(r.details) }}</div>
+                    <div>
+                      {% if r.service %}<div class="section-title">Compute service</div>{{ kv(r.service) }}{% endif %}
+                      {% if r.cpu_info %}<div class="section-title">CPU</div>{{ kv(r.cpu_info) }}{% endif %}
+                    </div>
+                    <div>
+                      <div class="section-title">Instances ({{ r.servers|length if r.servers_known else "unknown" }})</div>
+                      {% if r.servers %}
+                      <table class="kv servers">
+                        {% for s in r.servers %}<tr><th>{{ s.name or "—" }}</th><td class="mono">{{ s.uuid }}</td></tr>{% endfor %}
+                      </table>
+                      {% elif r.servers_known %}<p class="empty">No instances.</p>
+                      {% else %}<p class="empty">This cloud's API does not list instances per hypervisor.</p>{% endif %}
+                    </div>
+                  </div>
+                </td>
+              </tr>
+              {% endfor %}
+              {% for m in g.missing_hosts %}
+              <tr class="hv-row st-info missing">
+                <td><div class="hv-name">{{ m.host }}</div></td>
+                <td colspan="{{ 11 if view.usage_known else 8 }}" class="muted">
+                  Host is in this aggregate but has no hypervisor record
+                  {%- if m.service %} (compute service {{ m.service.state }}, {{ m.service.status }}){% else %} and no nova-compute service{% endif %}.
+                  It may have been decommissioned without being removed from the aggregate.
+                </td>
+              </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+        <p class="empty no-match" hidden>No hypervisors match the filter.</p>
+        {% else %}
+        <p class="empty">{{ "Every hypervisor is in at least one aggregate." if g.synthetic else "This aggregate has no hosts." }}</p>
+        {% endif %}
+      </section>
+      {% endfor %}
+    {% endif %}
+  </main>
+  <script src="{{ url_for('aggregates.static', filename='aggregates.js') }}"></script>
+</body>
+</html>

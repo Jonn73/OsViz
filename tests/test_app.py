@@ -2,14 +2,15 @@ import socket
 
 import pytest
 
-from octavia_viz import create_app, viewmodel
+from octavia_viz import viewmodel
+from osviz import create_app
 from octavia_viz.mock import MockBackend
 from octavia_viz.resolve import InvalidQuery, ResolutionError, resolve
 
 
 @pytest.fixture
 def client():
-    return create_app(MockBackend()).test_client()
+    return create_app(backends={"octavia": MockBackend()}, tools=["octavia"]).test_client()
 
 
 def test_resolve_ip():
@@ -64,8 +65,8 @@ def test_status_class():
 
 
 def test_index_page(client):
-    assert client.get("/").status_code == 200
-    r = client.get("/?q=192.0.2.10")
+    assert client.get("/octavia/").status_code == 200
+    r = client.get("/octavia/?q=192.0.2.10")
     assert r.status_code == 200
     html = r.get_data(as_text=True)
     assert "web-prod-lb" in html and "api-pool" in html and "/healthz" in html
@@ -73,13 +74,13 @@ def test_index_page(client):
 
 
 def test_invalid_query_is_escaped(client):
-    r = client.get("/?q=<b>x</b>")
+    r = client.get("/octavia/?q=<b>x</b>")
     assert r.status_code == 400
     assert "<b>x</b>" not in r.get_data(as_text=True)
 
 
 def test_api(client):
-    r = client.get("/api/lookup?q=192.0.2.10")
+    r = client.get("/octavia/api/lookup?q=192.0.2.10")
     assert r.status_code == 200
     assert r.get_json()["topologies"][0]["loadbalancer"]["vip_address"] == "192.0.2.10"
 
@@ -90,7 +91,7 @@ class _Empty(MockBackend):
 
 
 def test_not_found():
-    r = create_app(_Empty()).test_client().get("/?q=192.0.2.99")
+    r = create_app(backends={"octavia": _Empty()}, tools=["octavia"]).test_client().get("/octavia/?q=192.0.2.99")
     assert r.status_code == 404
     assert "No Octavia load balancer" in r.get_data(as_text=True)
 
@@ -98,7 +99,7 @@ def test_not_found():
 def test_layout_is_top_down(client):
     import re
 
-    html = client.get("/?q=192.0.2.10").get_data(as_text=True)
+    html = client.get("/octavia/?q=192.0.2.10").get_data(as_text=True)
     tiers = [html.index(f'class="tier tier-{t}"') for t in ("lb", "listeners", "pools", "members")]
     assert tiers == sorted(tiers)
     assert 'class="col' not in html
@@ -126,7 +127,7 @@ def test_layout_is_top_down(client):
 
 
 def test_details_render_for_floating_panel(client):
-    html = client.get("/?q=192.0.2.10").get_data(as_text=True)
+    html = client.get("/octavia/?q=192.0.2.10").get_data(as_text=True)
     assert html.count('id="detail-panel"') == 1
     assert 'class="panel-tabs"' in html and 'class="panel-body"' in html
     # Every section link points at a hidden section that exists for the panel to copy.

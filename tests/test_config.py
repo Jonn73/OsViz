@@ -3,10 +3,10 @@ import os
 import pytest
 
 pytest.importorskip("openstack")
-from octavia_viz.backend import config_problem  # noqa: E402
+from osviz.client import config_problem  # noqa: E402
 
 GOOD = """clouds:
-  octavia-viz:
+  osviz:
     auth_type: v3applicationcredential
     auth:
       auth_url: https://keystone.example.com:5000/v3
@@ -29,7 +29,7 @@ def env(monkeypatch, tmp_path):
 
 def test_ok(env):
     mp, path = env
-    mp.setenv("OS_CLOUD", "octavia-viz")
+    mp.setenv("OS_CLOUD", "osviz")
     mp.setenv("OS_CLIENT_CONFIG_FILE", str(path))
     assert config_problem() is None
 
@@ -49,7 +49,7 @@ def test_nothing_configured(env):
 
 def test_missing_file(env):
     mp, path = env
-    mp.setenv("OS_CLOUD", "octavia-viz")
+    mp.setenv("OS_CLOUD", "osviz")
     mp.setenv("OS_CLIENT_CONFIG_FILE", str(path) + ".missing")
     assert "does not exist" in config_problem()
 
@@ -59,14 +59,14 @@ def test_wrong_cloud(env):
     mp.setenv("OS_CLOUD", "prod")
     mp.setenv("OS_CLIENT_CONFIG_FILE", str(path))
     msg = config_problem()
-    assert "'prod' not found" in msg and "defines: octavia-viz" in msg
-    assert config_problem(cloud="octavia-viz") is None  # OCTAVIA_VIZ_CLOUD wins
+    assert "'prod' not found" in msg and "defines: osviz" in msg
+    assert config_problem(cloud="osviz") is None  # OSVIZ_CLOUD wins
 
 
 @pytest.mark.skipif(os.geteuid() == 0, reason="root can read any file")
 def test_unreadable(env):
     mp, path = env
     path.chmod(0)
-    mp.setenv("OS_CLOUD", "octavia-viz")
+    mp.setenv("OS_CLOUD", "osviz")
     mp.setenv("OS_CLIENT_CONFIG_FILE", str(path))
     assert "is not readable by user" in config_problem()

@@ -1,8 +1,11 @@
-# /etc/octavia-viz/clouds.yaml  (chmod 640, owned root:octavia-viz)
-# Use an application credential with the reader role. A system/admin-scoped
-# reader can see every project's load balancers and the amphorae.
+# /etc/osviz/clouds.yaml  (chmod 640, owned root:osviz)
+# One credential for every tool. The aggregates tool lists aggregates,
+# hypervisors and compute services, which Nova allows only for admins by
+# default, so this application credential needs the admin role (see README
+# for a read-only policy alternative). The Octavia tool then also sees load
+# balancers in every project.
 clouds:
-  octavia-viz:
+  osviz:
     auth_type: v3applicationcredential
     auth:
       auth_url: https://keystone.example.com:5000/v3
