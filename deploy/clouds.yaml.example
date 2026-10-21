@@ -1,0 +1,13 @@
+# /etc/octavia-viz/clouds.yaml  (chmod 640, owned root:octavia-viz)
+# Use an application credential with the reader role. A system/admin-scoped
+# reader can see every project's load balancers and the amphorae.
+clouds:
+  octavia-viz:
+    auth_type: v3applicationcredential
+    auth:
+      auth_url: https://keystone.example.com:5000/v3
+      application_credential_id: "REPLACE_ME"
+      application_credential_secret: "REPLACE_ME"
+    region_name: RegionOne
+    interface: public
+    identity_api_version: 3

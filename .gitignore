@@ -1,0 +1,8 @@
+venv/
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+# Real credentials never belong in the repo; only the .example is tracked.
+clouds.yaml
+*.htpasswd

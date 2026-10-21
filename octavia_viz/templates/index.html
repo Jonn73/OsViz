@@ -1,0 +1,95 @@
+{% from "_node.html" import card %}
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% if query %}{{ query }} · {% endif %}Octavia LB Visualiser</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+  <header class="topbar">
+    <h1><a href="{{ url_for('index') }}">Octavia LB Visualiser</a></h1>
+    <form class="search" method="get" action="{{ url_for('index') }}">
+      <label for="q" class="visually-hidden">IP address or DNS name</label>
+      <input id="q" name="q" type="text" value="{{ query }}" placeholder="VIP / floating IP or DNS name, e.g. 203.0.113.25 or www.example.com"
+             autocomplete="off" spellcheck="false" required autofocus>
+      <button type="submit">Look up</button>
+    </form>
+  </header>
+
+  <main>
+    {% if not result %}
+      <section class="intro">
+        <p>Enter the IP address or DNS name assigned to a load balancer. The address can be the
+          load balancer's VIP or a floating IP associated with its VIP port; DNS names are resolved
+          first and every resulting address is checked.</p>
+      </section>
+    {% else %}
+      <p class="resolution">
+        {% if result.kind == "dns" %}
+          <strong>{{ result.query }}</strong> resolved to
+          {% for a in result.addresses %}<code>{{ a }}</code>{% if not loop.last %}, {% endif %}{% endfor %}
+        {% elif result.kind == "ip" %}
+          Looking up <code>{{ result.addresses[0] }}</code>
+        {% endif %}
+      </p>
+      {% if result.error %}<div class="alert">{{ result.error }}</div>{% endif %}
+    {% endif %}
+
+    {% for d in diagrams %}
+    <section class="lb-result" data-lb="{{ d.id }}">
+      <div class="result-head">
+        <h2>{{ d.lb.title }}</h2>
+        <span class="match">matched <code>{{ d.match.address }}</code> via {{ d.match.via }}</span>
+        <span class="spacer"></span>
+        <button type="button" class="ghost" data-expand-all>Expand all</button>
+        <button type="button" class="ghost" data-collapse-all>Collapse all</button>
+      </div>
+      {% for w in d.warnings %}<div class="alert alert-soft">{{ w }}</div>{% endfor %}
+
+      <ul class="legend">
+        <li><span class="dot st-ok"></span>Online / active</li>
+        <li><span class="dot st-warn"></span>Degraded / draining</li>
+        <li><span class="dot st-bad"></span>Error / offline</li>
+        <li><span class="dot st-pending"></span>Provisioning pending</li>
+        <li><span class="dot st-info"></span>No monitor</li>
+        <li><span class="line l-default"></span>Default pool</li>
+        <li><span class="line l-l7"></span>L7 policy</li>
+        <li><span class="line l-monitor"></span>Health monitor</li>
+      </ul>
+
+      <div class="diagram-scroll">
+        <div class="diagram">
+          <svg class="edges" aria-hidden="true"></svg>
+          <div class="col col-lb">
+            <div class="col-title">Load balancer</div>
+            {{ card(d.lb) }}
+          </div>
+          <div class="col col-listeners">
+            <div class="col-title">Listeners</div>
+            {% for n in d.listeners %}{{ card(n) }}{% else %}<p class="empty">No listeners</p>{% endfor %}
+          </div>
+          <div class="col col-pools">
+            <div class="col-title">Pools</div>
+            {% for n in d.pools %}{{ card(n, "unattached" if n.unattached else "") }}{% else %}<p class="empty">No pools</p>{% endfor %}
+          </div>
+          <div class="col col-members">
+            <div class="col-title">Health monitors &amp; members</div>
+            {% for g in d.groups %}
+            <div class="group" data-pool="{{ g.pool.dom_id }}">
+              <div class="group-title">{{ g.pool.title }}</div>
+              {% if g.healthmonitor %}{{ card(g.healthmonitor) }}{% else %}<p class="empty small">No health monitor</p>{% endif %}
+              {% for m in g.members %}{{ card(m) }}{% else %}<p class="empty small">No members</p>{% endfor %}
+            </div>
+            {% endfor %}
+          </div>
+        </div>
+      </div>
+      <script type="application/json" class="edge-data">{{ d.edges | tojson }}</script>
+    </section>
+    {% endfor %}
+  </main>
+  <script src="{{ url_for('static', filename='diagram.js') }}"></script>
+</body>
+</html>
