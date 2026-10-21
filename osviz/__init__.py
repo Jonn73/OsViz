@@ -19,6 +19,9 @@ Configuration (environment variables, shared by all tools):
     request/response headers and bodies (see :mod:`osviz.apilog`).
 ``OSVIZ_TOOLS``
     Comma-separated tool slugs to enable (default: all), e.g. ``octavia``.
+``OSVIZ_MOCK_DELAY``
+    Seconds the demo backends take to "query OpenStack" (default 0), to see
+    the loading screens in demo mode.
 ``OSVIZ_HORIZON_URL``
     Horizon base URL (e.g. ``https://horizon.example.com/dashboard``); tools
     link resources to their Horizon pages.
@@ -33,6 +36,14 @@ from . import apilog, tools as tool_registry
 from .client import OpenStackClient
 
 log = logging.getLogger(__name__)
+
+
+def mock_delay():
+    """``OSVIZ_MOCK_DELAY`` in seconds: how slow the demo backends pretend OpenStack is."""
+    try:
+        return max(float(os.environ.get("OSVIZ_MOCK_DELAY") or 0), 0.0)
+    except ValueError:
+        return 0.0
 
 
 def _truthy(value):

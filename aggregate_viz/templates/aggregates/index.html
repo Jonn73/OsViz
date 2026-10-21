@@ -31,11 +31,12 @@
       <span><strong>{{ view.totals.aggregates }}</strong> aggregates</span>
       <span><strong>{{ view.totals.hypervisors }}</strong> hypervisors</span>
       <span><strong>{{ view.totals.unassigned }}</strong> unassigned</span>
+      <span><a href="#multi"><strong>{{ view.totals.multi }}</strong> in several aggregates</a></span>
       <span class="{{ 't-bad' if view.totals.down else '' }}"><strong>{{ view.totals.down }}</strong> down</span>
       <span class="{{ 't-warn' if view.totals.disabled else '' }}"><strong>{{ view.totals.disabled }}</strong> disabled</span>
     </p>
     {% endif %}
-    <a class="button ghost" href="{{ url_for('aggregates.index') }}">Refresh</a>
+    <a class="button ghost" href="{{ url_for('aggregates.index') }}" data-loading="Querying Nova for aggregates, hypervisors and compute services…">Refresh</a>
   </header>
 
   <main>
@@ -52,7 +53,7 @@
         <li><span class="dot st-warn"></span>Disabled</li>
         <li><span class="dot st-bad"></span>Down</li>
       </ul>
-      <p class="hint">Select an aggregate to list its hypervisors.</p>
+      <p class="hint">Select an aggregate to list its hypervisors. Cards are ordered by number of hypervisors; the grey <em>unassigned</em> card, for hypervisors in no aggregate, is always last.</p>
 
       <div class="agg-grid">
         {% for g in view.groups %}
@@ -180,6 +181,34 @@
         {% endif %}
       </section>
       {% endfor %}
+
+      <section class="multi" id="multi" aria-labelledby="multi-title">
+        <h2 id="multi-title">Hypervisors in more than one aggregate <span class="muted">({{ view.multi|length }})</span></h2>
+        {% if view.multi %}
+        <p class="hint">Select an aggregate name to open that aggregate at this hypervisor.</p>
+        <div class="table-scroll">
+          <table class="hv-table multi-table">
+            <thead><tr><th>Hypervisor</th><th>State</th><th>Status</th><th>Aggregates</th></tr></thead>
+            <tbody>
+              {% for m in view.multi %}
+              <tr class="multi-row st-{{ m.status_class }}">
+                <td><div class="hv-name">{{ m.name }}</div>{% if m.host != m.name %}<div class="muted small">host {{ m.host }}</div>{% endif %}</td>
+                <td><span class="badge b-{{ 'bad' if m.state == 'down' else 'ok' if m.state == 'up' else 'info' }}">{{ m.state or "?" }}</span></td>
+                <td><span class="badge b-{{ 'warn' if m.status == 'disabled' else 'ok' if m.status == 'enabled' else 'info' }}">{{ m.status or "?" }}</span></td>
+                <td>
+                  <ul class="chips agg-links">
+                    {% for a in m.aggregates %}<li><a class="agg-link" href="#{{ a.row_id }}" data-agg="{{ a.dom_id }}" data-row="{{ a.row_id }}">{{ a.name }}</a></li>{% endfor %}
+                  </ul>
+                </td>
+              </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+        {% else %}
+        <p class="empty">No hypervisor is in more than one aggregate.</p>
+        {% endif %}
+      </section>
     {% endif %}
   </main>
   <script src="{{ url_for('aggregates.static', filename='aggregates.js') }}"></script>

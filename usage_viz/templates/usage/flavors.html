@@ -1,0 +1,45 @@
+{% extends "usage/_layout.html" %}
+{% from "usage/_macros.html" import stat with context %}
+{% block title %}By flavor{% endblock %}
+{% block content %}
+<h2>Instances by flavor</h2>
+<div class="stats">
+  {{ stat(types|length, "flavor types") }}
+  {{ stat(types|map(attribute="flavors")|map("length")|sum, "flavors in use") }}
+  {{ stat(types|map(attribute="instances")|map("length")|sum, "instances") }}
+  {{ stat(types|sum(attribute="vcpus_used"), "vCPUs used") }}
+</div>
+{% if types %}
+<div class="scroll"><table>
+  <thead><tr>
+    <th>Flavor</th><th class="num">vCPUs</th><th class="num">RAM</th><th class="num">Disk</th>
+    <th class="num">Instances</th><th class="num">vCPUs used</th>
+  </tr></thead>
+  {% for t in types %}
+  {% set page = url_for('usage.flavor_type', slug=t.slug) %}
+  <tbody class="type">
+    <tr>
+      <th colspan="4"><a href="{{ page }}">{{ t.name }}</a></th>
+      <td class="num">{{ fmt.num(t.instances|length) }}</td>
+      <td class="num">{{ fmt.num(t.vcpus_used) }}</td>
+    </tr>
+    {% for f in t.flavors %}
+    <tr>
+      <td class="size"><a href="{{ page }}#size-{{ loop.index }}">{{ f.name }}</a></td>
+      <td class="num">{{ fmt.num(f.vcpus) }}</td>
+      <td class="num">{{ fmt.ram(f.ram_mb) }}</td>
+      <td class="num">{{ fmt.disk(f.disk_gb) }}</td>
+      <td class="num">{{ fmt.num(f.instances|length) }}</td>
+      <td class="num">{{ fmt.num(f.vcpus_used) }}</td>
+    </tr>
+    {% endfor %}
+  </tbody>
+  {% endfor %}
+</table></div>
+{% else %}
+<p class="empty">There are no instances.</p>
+{% endif %}
+<p class="meta">Flavors are grouped by type (the part of the name before the first dot) and listed in
+  vCPU order. Includes instances not on any hypervisor. A flavor whose specs changed, or that has been
+  deleted, is listed once per set of specs.</p>
+{% endblock %}

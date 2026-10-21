@@ -1,0 +1,65 @@
+{% extends "usage/_layout.html" %}
+{% from "usage/_macros.html" import stat with context %}
+{% block title %}{{ ftype.name }}{% endblock %}
+{% macro state_filter(label) -%}
+  <select class="state-filter" aria-label="{{ label }}">
+    <option value="">All</option>
+    {% for st in statuses %}<option value="{{ st }}">{{ st }}</option>{% endfor %}
+  </select>
+{%- endmacro %}
+{% macro sortable_th(label, initial="none", extra="") -%}
+  <th aria-sort="{{ initial }}"><button type="button" class="sort" data-sort-table>{{ label }}</button>{{ extra }}</th>
+{%- endmacro %}
+{% block content %}
+<p class="back"><a href="{{ url_for('usage.flavors') }}">← All flavors</a></p>
+<h2>{{ ftype.name }}</h2>
+<div class="stats">
+  {{ stat(ftype.flavors|length, "sizes") }}
+  {{ stat(ftype.instances|length, "instances") }}
+  {{ stat(ftype.vcpus_used, "vCPUs used") }}
+  {{ stat(projects, "projects") }}
+</div>
+<div class="toolbar">
+  <button type="button" data-set-all="true">Expand all</button>
+  <button type="button" data-set-all="false">Collapse all</button>
+  <label>State {{ state_filter("Filter all sizes by state") }}</label>
+</div>
+<div class="list">
+  <div class="hv-row cols3 list-head"><div>Size (in vCPU order)</div>
+    <div class="num">Instances</div><div class="num">vCPUs used</div></div>
+  {% for f in ftype.flavors %}
+  <details class="flavor" id="size-{{ loop.index }}">
+    <summary class="hv-row cols3">
+      <div class="name">{{ f.name }}<div class="sub">{{ fmt.specs(f) }}<span class="shown"></span></div></div>
+      <div class="num">{{ fmt.num(f.instances|length) }}</div>
+      <div class="num">{{ fmt.num(f.vcpus_used) }}</div>
+    </summary>
+    <div class="instances"><div class="scroll"><table class="filterable">
+      <thead><tr>
+        {{ sortable_th("Instance", initial="ascending") }}
+        {{ sortable_th("State", extra=state_filter("Filter by state")) }}
+        {{ sortable_th("Hypervisor") }}
+        {{ sortable_th("Launched") }}
+        {{ sortable_th("Project") }}
+        {{ sortable_th("Project ID") }}
+      </tr></thead>
+      <tbody>
+        {% for i, hv_name in f.instances %}
+        <tr data-status="{{ i.status }}">
+          <td data-sort="{{ i.name|lower }} {{ i.id }}">{{ i.name }}<br><span class="id">{{ i.id }}</span></td>
+          <td data-sort="{{ i.status }}">{{ i.status }}</td>
+          {% set hv_slug = snap.hypervisor_slug(hv_name) %}
+          <td data-sort="{{ hv_name or '' }}">{% if hv_slug %}<a class="hv-link" href="{{ url_for('usage.hypervisor', slug=hv_slug) }}"
+              data-panel="{{ url_for('usage.hypervisor_panel', slug=hv_slug) }}" data-title="{{ hv_name }}"
+              title="Instances and flavours on {{ hv_name }}">{{ hv_name }}</a>{% else %}{{ hv_name or fmt.DASH }}{% endif %}</td>
+          <td data-sort="{{ i.launched_at or '' }}">{{ fmt.launched(i.launched_at) }}</td>
+          <td data-sort="{{ i.project_name|lower }}">{{ i.project_name or fmt.DASH }}</td>
+          <td class="id" data-sort="{{ i.project_id }}">{{ i.project_id }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table></div></div>
+  </details>
+  {% endfor %}
+</div>
+{% endblock %}

@@ -3,8 +3,10 @@
 Aggregates list *compute service hosts*. A hypervisor belongs to an
 aggregate when its ``service.host`` is one of those hosts, so one host (for
 example an Ironic conductor) can carry several hypervisors, and a hypervisor
-can appear in several aggregates. Hypervisors whose host is in no aggregate
-go into the synthetic ``unassigned`` group, which is always shown last.
+can appear in several aggregates; those are also listed together in
+``multi``. Hypervisors whose host is in no aggregate go into the synthetic
+``unassigned`` group, which is always last. The real aggregates are
+ordered by hypervisor count, largest first, then by name.
 """
 
 from collections import defaultdict
@@ -131,12 +133,15 @@ def build(inventory):
         hv_by_host[_host(hv)].append(hv)
 
     memberships = defaultdict(list)  # host -> aggregate names
+    agg_dom = {}                      # aggregate name -> card DOM id
     for agg in inventory.get("aggregates") or []:
+        name = agg.get("name") or str(agg.get("id"))
+        agg_dom[name] = f"agg-{agg['id']}"
         for host in agg.get("hosts") or []:
-            memberships[host].append(agg.get("name") or str(agg.get("id")))
+            memberships[host].append(name)
 
     groups = []
-    for agg in sorted(inventory.get("aggregates") or [], key=lambda a: (a.get("name") or "").lower()):
+    for agg in inventory.get("aggregates") or []:
         hosts = agg.get("hosts") or []
         hvs = [hv for host in hosts for hv in hv_by_host.get(host, [])]
         missing = [host for host in hosts if host not in hv_by_host]
@@ -146,14 +151,35 @@ def build(inventory):
     unassigned = [hv for host, hvs in hv_by_host.items() if host not in memberships for hv in hvs]
     groups.append(_group(f"agg-{UNASSIGNED}", UNASSIGNED, None, unassigned, [], services,
                          memberships, synthetic=True))
+    groups.sort(key=lambda g: (g["synthetic"], -g["hypervisor_count"], g["name"].lower()))
+
+    # Hypervisors whose host is in two or more aggregates: most memberships first.
+    multi = []
+    for host, names in memberships.items():
+        if len(names) < 2:
+            continue
+        for hv in hv_by_host.get(host, []):
+            multi.append({
+                "name": hv.get("hypervisor_hostname") or hv["id"],
+                "host": host,
+                "state": hv.get("state"),
+                "status": hv.get("status"),
+                "status_class": hv_status(hv),
+                "aggregates": [{"name": n, "dom_id": agg_dom[n],
+                                "row_id": f"{agg_dom[n]}--hv-{hv['id']}"}
+                               for n in sorted(names, key=str.lower)],
+            })
+    multi.sort(key=lambda m: (-len(m["aggregates"]), m["name"].lower()))
 
     hypervisors = inventory.get("hypervisors") or []
     return {
         "groups": groups,
+        "multi": multi,
         "totals": {
             "aggregates": len(inventory.get("aggregates") or []),
             "hypervisors": len(hypervisors),
             "unassigned": len(unassigned),
+            "multi": len(multi),
             "down": sum(1 for hv in hypervisors if hv.get("state") == "down"),
             "disabled": sum(1 for hv in hypervisors if hv.get("status") == "disabled"),
         },

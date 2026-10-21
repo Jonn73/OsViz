@@ -6,6 +6,9 @@ balancer, with that address as its VIP.
 """
 
 import copy
+import time
+
+from osviz import mock_delay
 
 _PROJECT = "9c1f0e4b6a2d4f0e8b1a3c5d7e9f1a2b"
 _TS = "2026-10-01T09:30:00"
@@ -206,6 +209,7 @@ class MockBackend:
         pass
 
     def lookup(self, addresses):
+        time.sleep(mock_delay())
         topo = copy.deepcopy(_TOPOLOGY)
         topo["loadbalancer"]["vip_address"] = addresses[0]
         topo["match"] = {"address": addresses[0], "via": "VIP address (demo data)"}

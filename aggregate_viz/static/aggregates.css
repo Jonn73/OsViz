@@ -51,7 +51,10 @@ main { padding: 16px 24px 48px; }
 .agg-card:hover { border-color: var(--muted); border-top-color: var(--c); }
 .agg-card:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .agg-card.selected { outline: 2px solid var(--accent); outline-offset: 2px; }
-.agg-card.synthetic { border-style: dashed; border-top-style: solid; }
+/* The default "unassigned" group is not a real aggregate: grey card, dashed edge. */
+.agg-card.synthetic { background: var(--special); border-style: dashed; border-top-style: solid; }
+.agg-card.synthetic .usage-track { background: var(--surface); }
+.agg-card.synthetic .agg-kind { color: var(--text); }
 .agg-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
 .agg-kind { font-size: 11px; font-weight: 600; letter-spacing: .05em; text-transform: uppercase; color: var(--muted); }
 .agg-name { font-weight: 600; font-size: 16px; overflow-wrap: anywhere; }
@@ -136,6 +139,19 @@ td.u .usage-text { grid-column: 1; }
 .kv pre { margin: 0; white-space: pre-wrap; }
 .kv.servers th { font-family: inherit; color: var(--text); }
 .empty { color: var(--muted); font-style: italic; margin: 6px 0; }
+
+/* Hypervisors in more than one aggregate */
+.multi {
+  margin-top: 28px; padding: 14px 16px 16px;
+  background: var(--surface); border: 1px solid var(--border); border-radius: 10px; box-shadow: var(--shadow);
+}
+.multi h2 { margin: 0 0 6px; font-size: 18px; }
+.multi-row > td:first-child { border-left: 4px solid var(--c, transparent); }
+.agg-links li { padding: 0; }
+.agg-links a { display: block; padding: 1px 6px; text-decoration: none; }
+.agg-links a:hover { text-decoration: underline; }
+.totals a { color: inherit; text-decoration: none; }
+.totals a:hover { text-decoration: underline; }
 
 @media (max-width: 640px) {
   .topbar, main { padding-left: 16px; padding-right: 16px; }

@@ -16,6 +16,7 @@
   --edge: #8f9aab;
   --shadow: 0 1px 2px rgba(20, 30, 50, .08), 0 2px 8px rgba(20, 30, 50, .05);
   --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  --special: #dfe3e9;        /* grey surface for synthetic/special items */
   color-scheme: light;
 }
 @media (prefers-color-scheme: dark) {
@@ -35,6 +36,7 @@
     --off: #6b7584;
     --edge: #5f6b7d;
     --shadow: 0 1px 2px rgba(0, 0, 0, .4);
+    --special: #2c333e;
     color-scheme: dark;
   }
 }
@@ -90,4 +92,41 @@ a { color: var(--accent); }
   .suite-nav { padding: 6px 16px; }
   .suite-cloud { margin-left: 0; flex-basis: 100%; }
   .portal { padding: 20px 16px 40px; }
+}
+
+/* Loading overlay (loading.js) and the server-rendered loading page share .loading-card */
+.loading-overlay {
+  position: fixed; inset: 0; z-index: 100;
+  display: flex; align-items: center; justify-content: center; padding: 16px;
+  background: rgba(120, 128, 140, .35);
+  background: color-mix(in srgb, var(--bg) 70%, transparent);
+  backdrop-filter: blur(2px);
+}
+.loading-overlay[hidden] { display: none; }
+html.is-loading body { cursor: progress; }
+.loading-card {
+  display: flex; flex-direction: column; align-items: center; gap: 10px; text-align: center;
+  width: min(420px, 100%); padding: 28px 28px 22px;
+  background: var(--surface); color: var(--text);
+  border: 1px solid var(--border); border-radius: 12px;
+  box-shadow: 0 12px 40px rgba(10, 20, 40, .22);
+}
+.loading-title { font-weight: 600; font-size: 16px; }
+.loading-detail { color: var(--muted); font-size: 13px; max-width: 36ch; }
+.loading-elapsed { color: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums; min-height: 1.2em; }
+.loading-hint { color: var(--muted); font-size: 12px; }
+.loading-cancel, .loading-card .button {
+  font: inherit; font-size: 13px; padding: 4px 14px; border-radius: 6px; cursor: pointer;
+  background: transparent; color: var(--accent); border: 1px solid var(--border); text-decoration: none;
+}
+.loading-error { color: var(--bad); font-size: 13px; overflow-wrap: anywhere; }
+.spinner {
+  width: 36px; height: 36px; border-radius: 50%;
+  border: 3px solid var(--border); border-top-color: var(--accent);
+  animation: osviz-spin .9s linear infinite;
+}
+@keyframes osviz-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) {
+  .spinner { animation: osviz-pulse 1.6s ease-in-out infinite; }
+  @keyframes osviz-pulse { 50% { opacity: .35; } }
 }

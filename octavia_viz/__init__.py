@@ -97,4 +97,5 @@ TOOL = Tool(
     make_backend=_make_backend,
     make_mock=_make_mock,
     blueprint=blueprint,
+    loading="Opening the load balancer tool…",
 )

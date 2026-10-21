@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}{% endblock %} · Usage · OpenStack Visualiser</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='osviz.css') }}">
+  <link rel="stylesheet" href="{{ url_for('usage.static', filename='usage.css') }}">
+</head>
+<body>
+  {% include "osviz/_nav.html" %}
+  <header class="topbar">
+    <h1><a href="{{ url_for('usage.index') }}">Hypervisor usage</a></h1>
+    <nav class="subnav" aria-label="Usage views">
+      <a href="{{ url_for('usage.index') }}"{% if request.endpoint in ('usage.index', 'usage.aggregate') %} aria-current="page"{% endif %}>By aggregate</a>
+      <a href="{{ url_for('usage.flavors') }}"{% if request.endpoint in ('usage.flavors', 'usage.flavor_type') %} aria-current="page"{% endif %}>By flavor</a>
+      <a href="{{ url_for('usage.unplaced') }}"{% if request.endpoint == 'usage.unplaced' %} aria-current="page"{% endif %}>Not on a hypervisor</a>
+    </nav>
+    {% if snap %}
+    <form class="refresh" method="post" action="{{ url_for('usage.refresh') }}" data-loading="Starting a new collection…">
+      <input type="hidden" name="next" value="{{ request.path }}">
+      <span class="collected" title="{{ 'Cached data. ' if snap.from_cache }}Collected {{ fmt.collected(snap.collected_at) }}">
+        Data from {{ fmt.age(now - snap.collected_at) }}
+      </span>
+      <button type="submit" title="Query OpenStack again (lists every server; can take a while)">Refresh now</button>
+    </form>
+    {% endif %}
+  </header>
+  <main>
+    {% if snap and snap.warnings %}
+    <details class="warnings">
+      <summary>{{ snap.warnings|length }} warning{{ "s" if snap.warnings|length != 1 }} while collecting</summary>
+      <ul>{% for w in snap.warnings %}<li>{{ w }}</li>{% endfor %}</ul>
+    </details>
+    {% endif %}
+    {% block content %}{% endblock %}
+  </main>
+
+  <!-- Floating frame for hypervisor details (usage.js fills it from /usage/hypervisors/<slug>/panel). -->
+  <aside id="usage-panel" class="usage-panel" hidden role="dialog" aria-labelledby="usage-panel-title">
+    <header class="usage-panel-head" title="Drag to move">
+      <div class="usage-panel-id">
+        <div class="usage-panel-kind">Hypervisor</div>
+        <h2 id="usage-panel-title"></h2>
+      </div>
+      <a class="usage-panel-page" href="#" target="_blank" rel="noopener">Open as page ↗</a>
+      <button type="button" class="usage-panel-close" aria-label="Close">×</button>
+    </header>
+    <div class="usage-panel-body"></div>
+  </aside>
+  <script src="{{ url_for('usage.static', filename='usage.js') }}"></script>
+</body>
+</html>

@@ -2,11 +2,14 @@
 
 Enabled with ``OSVIZ_MOCK=1``. It covers the cases the UI handles:
 a host in two aggregates, a down hypervisor, a disabled one with a reason,
-an aggregate host with no hypervisor, an empty aggregate, and hypervisors
-that are in no aggregate.
+an aggregate host with no hypervisor, an empty aggregate, hypervisors that
+are in no aggregate, and two hosts that are in more than one aggregate.
 """
 
 import copy
+import time
+
+from osviz import mock_delay
 
 _TS = "2026-10-01T09:30:00.000000"
 
@@ -50,7 +53,7 @@ _INVENTORY = {
          "metadata": {"availability_zone": "gpu", "gpu": "a100", "pinned": "true"},
          "created_at": _TS, "updated_at": _TS, "deleted": False, "deleted_at": None},
         {"id": 3, "uuid": "a9a9a9a9-0000-4000-8000-000000000003", "name": "maintenance",
-         "availability_zone": None, "hosts": ["compute-03"],
+         "availability_zone": None, "hosts": ["compute-03", "gpu-02"],
          "metadata": {"filter_tenant_id": "9c1f0e4b6a2d4f0e8b1a3c5d7e9f1a2b"},
          "created_at": _TS, "updated_at": _TS, "deleted": False, "deleted_at": None},
         {"id": 4, "uuid": "a9a9a9a9-0000-4000-8000-000000000004", "name": "new-rack-b",
@@ -83,4 +86,5 @@ class MockBackend:
         pass
 
     def inventory(self):
+        time.sleep(mock_delay())
         return copy.deepcopy(_INVENTORY)

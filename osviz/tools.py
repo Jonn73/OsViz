@@ -15,7 +15,7 @@ import importlib
 from typing import Callable
 
 # Order is the order on the portal page and in the navigation bar.
-TOOL_MODULES = ("octavia_viz", "aggregate_viz")
+TOOL_MODULES = ("octavia_viz", "aggregate_viz", "usage_viz")
 
 
 @dataclasses.dataclass(frozen=True)
@@ -28,6 +28,7 @@ class Tool:
     make_backend: Callable  # (client: OpenStackClient) -> backend
     make_mock: Callable     # () -> demo backend
     blueprint: Callable     # (backend) -> flask.Blueprint
+    loading: str = "Loading…"  # loading-overlay message when opening the tool
 
 
 def load(names=None):

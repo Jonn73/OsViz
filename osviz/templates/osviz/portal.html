@@ -14,7 +14,7 @@
     {% if problem %}<div class="alert">{{ problem }}</div>{% endif %}
     <div class="tool-grid">
       {% for t in osviz_tools %}
-      <a class="tool-card" href="{{ url_for(t.slug ~ '.index') }}">
+      <a class="tool-card" href="{{ url_for(t.slug ~ '.index') }}" data-loading="{{ t.loading }}">
         <h2>{{ t.title }}</h2>
         <p>{{ t.description }}</p>
         <p class="needs">Needs: {{ t.needs }}</p>

@@ -1,0 +1,7 @@
+{% extends "usage/_layout.html" %}
+{% block title %}Error{% endblock %}
+{% block content %}
+<div class="alert">{{ error }}</div>
+<p class="meta">This tool needs admin rights: it lists every server in every project, hypervisors,
+  aggregates, Keystone projects and Placement inventories.</p>
+{% endblock %}

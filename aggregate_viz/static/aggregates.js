@@ -49,7 +49,35 @@
     else if (selected) setHash(selected.id);
   }
 
+  // Open an aggregate and expand one hypervisor's row in it (links in the
+  // "more than one aggregate" list).
+  function openAt(cardId, rowId) {
+    var card = document.getElementById(cardId);
+    if (!card) return;
+    select(card, { keepHash: true, scroll: false });
+    var row = document.querySelector('.hv-row[data-details="' + CSS.escape(rowId) + '"]');
+    if (!row) {
+      listFor(card).scrollIntoView({ block: "start", behavior: "smooth" });
+      return;
+    }
+    if (row.hidden) {  // hidden by that table's filter: clear it
+      var filter = listFor(card).querySelector(".filter");
+      if (filter) {
+        filter.value = "";
+        filter.dispatchEvent(new Event("input", { bubbles: true }));
+      }
+    }
+    setRow(row, true);
+    row.scrollIntoView({ block: "center", behavior: "smooth" });
+  }
+
   document.addEventListener("click", function (ev) {
+    var aggLink = ev.target.closest(".agg-link");
+    if (aggLink) {
+      ev.preventDefault();
+      openAt(aggLink.dataset.agg, aggLink.dataset.row);
+      return;
+    }
     var card = ev.target.closest(".agg-card");
     if (card) {
       ev.preventDefault();

@@ -10,9 +10,12 @@ credentials) with a portal at `/` and one tool per sub-path:
 - `/octavia/` (`octavia_viz`): look up an Octavia load balancer by IP/DNS and draw its topology.
 - `/aggregates/` (`aggregate_viz`): Nova host aggregates and their hypervisors, plus an `unassigned`
   group.
+- `/usage/` (`usage_viz`): instances and vCPUs per hypervisor by aggregate, oversubscription against
+  Placement, instances by flavor, and instances not on any hypervisor.
 
-The README covers deployment (nginx, systemd, `clouds.yaml`), upgrading from release 1/2, adding a
-tool, and troubleshooting.
+The README is user documentation for the current version only: creating the OpenStack application
+credential and the roles each tool needs, installing with `deploy/install.sh`, configuration, the tools,
+debugging and troubleshooting. Keep it free of version history.
 
 ## Commands
 
@@ -59,6 +62,12 @@ There is no linter or build step configured.
   `osviz.api`), including auth and failed connections, plus a per-lookup summary. `http` mode also
   enables keystoneauth wire logging.
 - `display.py`: `fmt()` and `rows()` for key/value tables.
+- `static/loading.js` (loaded by `_nav.html`, so on every page): a `window`-level click/submit listener
+  that runs after the page's own handlers and skips anything `defaultPrevented`. It shows a loading
+  overlay 250 ms into same-site navigation. The message comes from the nearest `data-loading`
+  attribute, and the nav links and portal cards use `Tool.loading`. `data-no-loading` opts out.
+  `osviz.mock_delay()` (`OSVIZ_MOCK_DELAY`) slows every demo backend so the loading screens can be
+  seen.
 - `templates/osviz/_nav.html` is included at the top of every page. `static/osviz.css` holds the
   colour tokens (light/dark), base page, nav and portal styles. Tool CSS only adds tool-specific rules.
 
@@ -76,10 +85,48 @@ sub-path.
   sent at 2.53 or later.
 - `viewmodel.build()` matches aggregate `hosts` (compute service hosts) to `hypervisor.service.host`.
   A host can be in several aggregates, and its row ids are scoped per group (`agg-<id>--hv-<id>`).
-  Hypervisors in no aggregate go into the synthetic last group `agg-unassigned`. Aggregate hosts with
-  no hypervisor become `missing_hosts`.
+  Hypervisors in no aggregate go into the synthetic group `agg-unassigned`, which is always sorted
+  last and styled grey (`.agg-card.synthetic`, shared `--special` token). Real aggregates are sorted by
+  `hypervisor_count` descending, then name. Aggregate hosts with no hypervisor
+  become `missing_hosts`. `multi` lists hypervisors whose host is in 2+ aggregates. Each entry links
+  to `{dom_id, row_id}` per aggregate, which `aggregates.js` `openAt()` uses to select the card and
+  expand that row.
 - `static/aggregates.js`: single-selection cards, expandable rows, filter, and hash sync. Under
   `html.js`, CSS hides unselected `.agg-detail` and closed `.hv-details`.
+
+### Usage tool (`usage_viz/`)
+
+A port of the standalone `hypervisor_usage.py` report. `model.py` holds its dataclasses (`Snapshot` →
+`Aggregate` → `Hypervisor` → `Instance`, plus `FlavorType`/`FlavorGroup` from `group_by_flavor()`),
+and these are what the templates render. Unlike the other tools, it does not use API-name dicts.
+`backend.collect()` is the script's collection logic, with `warn()` turned into snapshot warnings.
+`UsageBackend.snapshot(refresh)` caches in a JSON file keyed by cloud and region, with a TTL. The file
+lives in `OSVIZ_CACHE_DIR`, `$CACHE_DIRECTORY` or `~/.cache/osviz`. An `fcntl` lock lets one worker
+collect while the others wait, and a memo keyed by file mtime avoids re-parsing. If `cache_problem()`
+finds the directory unusable, each worker caches in memory and the problem is added to the snapshot
+warnings. The tool keeps working; it never fails on the cache.
+
+Views never collect inline. They call `cached()` (fresh data, or None, with no OpenStack calls). If that
+returns None, `start(since, asked)` launches a daemon thread unless any worker is already collecting
+(`running()` tests the flock with `LOCK_NB`). The view returns `usage/collecting.html` (202), whose
+`collecting.js` polls `GET /usage/collect-status` (which calls `start()`, so it restarts a lost
+collection) and then calls `location.replace(next)`. `status()` returns `ready` once data collected at
+or after `since` exists, `error` if `<cache>.error.json` (shared by all workers) is newer than `asked`,
+otherwise `running` or `idle`. `POST /refresh` uses `since = asked = now`, so old data doesn't count.
+URL timestamps are rounded **down** (`_stamp()`).
+
+Hypervisor details: `Snapshot.hypervisor_slug()` and `hypervisor_by_slug()` (cached per snapshot, never
+written to the cache file) and `model.flavor_summary()` feed `templates/usage/_hypervisor.html`. That
+template is rendered as a page (`/usage/hypervisors/<slug>`) and as a fragment
+(`/usage/hypervisors/<slug>/panel`, which never waits for a collection: it returns 202 with a message
+and starts one). The fragment goes into the layout's `#usage-panel`. In `flavor_type.html`, links are
+`a.hv-link[data-panel]`, and `usage.js` intercepts them with `preventDefault`, which also suppresses
+the loading overlay. `snapshot(refresh)` is the blocking equivalent, used
+by tests. `MockBackend(delay)` has the same interface. **Bump
+`CACHE_VERSION` when the cached shape changes.** Aggregates and flavor types get unique URL slugs from
+`assign_slugs()`. `POST /usage/refresh` recollects and redirects only to paths under `/usage/`.
+Templates import macros `with context` (they need `fmt`). `static/usage.js` uses event delegation, not
+inline handlers.
 
 ### Octavia tool (`octavia_viz/`)
 
@@ -129,6 +176,17 @@ plain dicts:
 
 Each tool's `mock.py` `MockBackend` returns static data with the same shape as its backend. **Keep it
 in sync whenever a backend's output shape changes**, because tests and demo mode depend on it.
+
+## Deployment
+
+`deploy/install.sh` is the supported install and update path. It's idempotent, and it renders
+`deploy/osviz.service` and `deploy/nginx-osviz.conf` with `sed` substitutions. **Keep the literal
+strings it matches**: `/opt/osviz`, `Group=www-data`, `Environment=OS_CLOUD=osviz`, the commented
+`#Environment=OSVIZ_HORIZON_URL=` and `#Environment=OSVIZ_TOOLS=` lines, and
+`server_name osviz.example.com;`. It reads the tool packages from `TOOL_MODULES` with `ast`, so
+there's no list to maintain. Test it without root using
+`deploy/install.sh --destdir /tmp/stage --skip-venv` (it writes files only), or with `--dry-run`. It
+passes `shellcheck`.
 
 ## Gotchas
 
