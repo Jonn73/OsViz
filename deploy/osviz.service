@@ -1,0 +1,46 @@
+# /etc/systemd/system/osviz.service
+# One gunicorn service runs the portal and every tool with one set of
+# OpenStack credentials. The 300 s timeout (matched by nginx's
+# proxy_read_timeout) is headroom for slow requests; the usage tool collects
+# in background threads, which the timeout doesn't apply to.
+[Unit]
+Description=OpenStack Visualiser (gunicorn)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=osviz
+# Primary group is nginx's, so the gunicorn socket is reachable by nginx.
+Group=www-data
+# Group= replaces the user's own primary group, which systemd does not add
+# back, so re-add it explicitly to keep /etc/osviz/clouds.yaml
+# (root:osviz, 0640) readable.
+SupplementaryGroups=osviz
+WorkingDirectory=/opt/osviz
+RuntimeDirectory=osviz
+# /var/cache/osviz: the usage tool's collected data, shared by all workers
+# (exported to the app as $CACHE_DIRECTORY; writable despite ProtectSystem).
+CacheDirectory=osviz
+# Owned by User= (osviz); 0700 because the cache holds instance and project names.
+CacheDirectoryMode=0700
+Environment=OS_CLIENT_CONFIG_FILE=/etc/osviz/clouds.yaml
+Environment=OS_CLOUD=osviz
+# Optional: Horizon links, and enabling only some tools.
+#Environment=OSVIZ_HORIZON_URL=https://horizon.example.com/dashboard
+#Environment=OSVIZ_TOOLS=octavia,aggregates,usage
+# How long the usage tool reuses collected data (minutes; 0 = until refreshed).
+#Environment=OSVIZ_USAGE_CACHE_MINUTES=15
+# Log every OpenStack API request (1), or also full headers/bodies (http).
+#Environment=OSVIZ_DEBUG=1
+ExecStart=/opt/osviz/venv/bin/gunicorn \
+    --workers 3 --timeout 300 --umask 007 \
+    --bind unix:/run/osviz/gunicorn.sock \
+    --access-logfile - wsgi:app
+Restart=on-failure
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

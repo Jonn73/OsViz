@@ -1,0 +1,50 @@
+{% macro card(n, extra_class="") -%}
+<article class="node node-{{ n.kind }} st-{{ n.status }} {{ extra_class }}{% if n.admin_down %} admin-down{% endif %}" id="{{ n.dom_id }}">
+  <header class="node-head">
+    <span class="node-kind">{{ n.kind_label }}</span>
+    <span class="badges">
+      {% if n.admin_down %}<span class="badge b-off" title="admin_state_up = false">ADMIN DOWN</span>{% endif %}
+      {% if n.operating_status %}<span class="badge b-{{ n.status }}" title="operating_status">{{ n.operating_status }}</span>{% endif %}
+      {% if n.provisioning_status and n.provisioning_status != "ACTIVE" %}<span class="badge b-{{ n.status }}" title="provisioning_status">{{ n.provisioning_status }}</span>{% endif %}
+    </span>
+  </header>
+  <div class="node-title" title="{{ n.title }}">{{ n.title }}</div>
+  {% if n.subtitle %}<div class="node-sub">{{ n.subtitle }}</div>{% endif %}
+  {% if n.facts %}
+  <dl class="facts">
+    {% for f in n.facts %}<dt>{{ f.key }}</dt><dd>{{ f.value }}</dd>{% endfor %}
+  </dl>
+  {% endif %}
+  {% if n.member_dots %}
+  <div class="member-dots" aria-label="Member status">
+    {% for m in n.member_dots %}<span class="mdot st-{{ m.status }}" title="{{ m.label }}"></span>{% endfor %}
+  </div>
+  {% endif %}
+  <nav class="node-links">
+    {% if n.expand %}
+    <a href="#{{ n.expand.target }}" class="expander" data-children="{{ n.expand.target }}" aria-controls="{{ n.expand.target }}" aria-expanded="false">{{ n.expand.label }}</a>
+    {% endif %}
+    {% for s in n.sections %}
+    <a href="#{{ s.dom_id }}" class="toggle" data-target="{{ s.dom_id }}" aria-controls="{{ s.dom_id }}" aria-expanded="false">{{ s.label }}</a>
+    {% endfor %}
+    {% for l in n.links %}
+    <a href="{{ l.href }}" class="external" target="_blank" rel="noopener noreferrer">{{ l.label }} ↗</a>
+    {% endfor %}
+  </nav>
+  {% for s in n.sections %}
+  <div class="section" id="{{ s.dom_id }}" hidden>
+    <div class="section-title">{{ s.label }}</div>
+    {% for it in s["items"] %}
+      {% if it.heading %}<div class="item-heading">{{ it.heading }}</div>{% endif %}
+      <table class="kv">
+        {% for r in it.rows %}
+        <tr><th>{{ r.key }}</th><td>{% if r.pre %}<pre>{{ r.value }}</pre>{% else %}{{ r.value }}{% endif %}</td></tr>
+        {% endfor %}
+      </table>
+    {% else %}
+      <p class="empty">{{ s.empty }}</p>
+    {% endfor %}
+  </div>
+  {% endfor %}
+</article>
+{%- endmacro %}

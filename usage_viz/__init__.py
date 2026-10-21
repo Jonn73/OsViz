@@ -1,0 +1,254 @@
+"""Hypervisor usage tool, mounted at ``/usage/``.
+
+Hypervisors grouped by host aggregate with their instances and vCPU use
+(oversubscription against Placement shaded red), instances not on any
+hypervisor, and instances grouped by flavor. Ported from the standalone
+``hypervisor_usage.py`` report.
+
+Collecting lists every server in every project, so it runs in the background
+and results are cached in a file shared by all workers (see
+:mod:`usage_viz.backend`). A page asked for while there is no fresh data
+starts a collection and returns a "collecting" page (HTTP 202) that polls
+``/usage/collect-status`` and loads the real page when the data is ready.
+
+``OSVIZ_USAGE_CACHE_MINUTES``
+    How long collected data is reused (default 15; 0 = until refreshed).
+``OSVIZ_CACHE_DIR``
+    Where the cache file lives (default: systemd ``CacheDirectory``, else
+    ``~/.cache/osviz``).
+"""
+
+import collections
+import logging
+import math
+import os
+import time
+
+from flask import Blueprint, abort, jsonify, redirect, render_template, request, url_for
+
+from osviz.tools import Tool
+
+from . import fmt
+from .model import flavor_summary, group_by_flavor
+
+log = logging.getLogger(__name__)
+
+
+def _stamp(t):
+    """A timestamp for a URL, rounded *down* so data collected at t still counts as newer."""
+    return f"{math.floor(t * 1000) / 1000:.3f}"
+
+
+def _row(name, sub, instances, state=None, status=None, warning=None):
+    """One expandable row of a hypervisor-style list (see usage/_macros.html)."""
+    return {"name": name, "sub": sub, "state": state, "status": status, "instances": instances,
+            "vcpus": sum(i.vcpus or 0 for i in instances), "warning": warning}
+
+
+def hypervisor_rows(agg):
+    rows = []
+    for hv in agg.hypervisors:
+        limit = None
+        if hv.vcpu_limit is not None:
+            limit = (f"vCPU limit {fmt.limit(hv.vcpu_limit)} "
+                     f"({hv.vcpus_physical:,} × {hv.cpu_allocation_ratio:g})")
+        sub = " · ".join(x for x in (hv.host, hv.hypervisor_type, limit) if x and x != hv.name)
+        warning = None
+        if hv.over_vcpu_limit:
+            warning = f"Oversubscribed: {hv.vcpus_used:,} vCPUs allocated, limit {fmt.limit(hv.vcpu_limit)}"
+        rows.append(_row(hv.name, sub, hv.instances, hv.state or "?", hv.status or "?", warning))
+    return rows
+
+
+def hypervisor_context(snap, slug):
+    """Template variables for one hypervisor's page or floating panel (404 if unknown)."""
+    hv = snap.hypervisor_by_slug(slug)
+    if hv is None:
+        abort(404)
+    return {
+        "hv": hv,
+        "flavors": flavor_summary(hv.instances),
+        "member_of": snap.aggregates_of(hv),
+        "ram_total": sum(i.ram_mb or 0 for i in hv.instances),
+        "disk_total": sum(i.disk_gb or 0 for i in hv.instances),
+    }
+
+
+def blueprint(backend):
+    bp = Blueprint("usage", __name__, template_folder="templates",
+                   static_folder="static", static_url_path="/static")
+
+    @bp.context_processor
+    def helpers():
+        return {"fmt": fmt, "now": time.time()}
+
+    def safe_next(target):
+        """Only ever send the browser back to a page of this tool."""
+        home = url_for("usage.index")
+        return target if target and target.startswith(home) and "//" not in target else home
+
+    def collecting_page(next_url, since, asked, state):
+        status_url = url_for("usage.collect_status", since=_stamp(since), asked=_stamp(asked))
+        return render_template("usage/collecting.html", snap=None, next_url=next_url,
+                               status_url=status_url, state=state), 202
+
+    def load():
+        """Return (snapshot, None), or (None, response) while collecting or after an error."""
+        try:
+            snap = backend.cached()
+            if snap:
+                return snap, None
+            asked = time.time()
+            state = backend.start(since=0.0, asked=asked)
+            if state["state"] == "ready":
+                snap = backend.cached()
+                if snap:
+                    return snap, None
+            return None, collecting_page(request.path, 0.0, asked, state)
+        except Exception as exc:  # noqa: BLE001 - surface any SDK/auth/policy failure to the user
+            log.exception("Usage collection failed")
+            backend.reset()
+            return None, (render_template("usage/error.html", error=f"OpenStack query failed: {exc}"), 502)
+
+    @bp.get("/")
+    def index():
+        snap, error = load()
+        if error:
+            return error
+        hvs = snap.hypervisors
+        return render_template(
+            "usage/index.html", snap=snap,
+            real_aggregates=[a for a in snap.aggregates if not a.synthetic],
+            instance_total=sum(len(h.instances) for h in hvs),
+            vcpu_total=sum(h.vcpus_used for h in hvs),
+            unplaced_vcpus=sum(i.vcpus or 0 for i in snap.unplaced),
+        )
+
+    @bp.get("/aggregates/<slug>")
+    def aggregate(slug):
+        snap, error = load()
+        if error:
+            return error
+        agg = snap.aggregate(slug)
+        if agg is None:
+            abort(404)
+        return render_template("usage/aggregate.html", snap=snap, agg=agg, rows=hypervisor_rows(agg),
+                               any_limits=any(h.vcpu_limit is not None for h in agg.hypervisors))
+
+    @bp.get("/unplaced")
+    def unplaced():
+        snap, error = load()
+        if error:
+            return error
+        by_status = collections.defaultdict(list)
+        for i in snap.unplaced:
+            by_status[i.status].append(i)
+        return render_template("usage/unplaced.html", snap=snap,
+                               rows=[_row(s, "", by_status[s]) for s in sorted(by_status)])
+
+    @bp.get("/flavors")
+    def flavors():
+        snap, error = load()
+        if error:
+            return error
+        return render_template("usage/flavors.html", snap=snap, types=group_by_flavor(snap))
+
+    @bp.get("/flavors/<slug>")
+    def flavor_type(slug):
+        snap, error = load()
+        if error:
+            return error
+        ftype = next((t for t in group_by_flavor(snap) if t.slug == slug), None)
+        if ftype is None:
+            abort(404)
+        return render_template("usage/flavor_type.html", snap=snap, ftype=ftype,
+                               statuses=sorted({i.status for i, _ in ftype.instances}),
+                               projects=len({i.project_id for i, _ in ftype.instances}))
+
+    @bp.get("/hypervisors/<slug>")
+    def hypervisor(slug):
+        snap, error = load()
+        if error:
+            return error
+        return render_template("usage/hypervisor.html", snap=snap, **hypervisor_context(snap, slug))
+
+    @bp.get("/hypervisors/<slug>/panel")
+    def hypervisor_panel(slug):
+        """HTML fragment for the floating hypervisor panel. Never waits for a collection."""
+        try:
+            snap = backend.cached()
+            if snap is None:
+                backend.start(since=0.0, asked=time.time())
+                return render_template("usage/panel_message.html",
+                                       message="The usage data has expired and is being collected "
+                                               "again. Close this and reload the page in a moment."), 202
+        except Exception as exc:  # noqa: BLE001
+            log.exception("Usage panel failed")
+            backend.reset()
+            return render_template("usage/panel_message.html", message=f"OpenStack query failed: {exc}"), 502
+        return render_template("usage/hypervisor_panel.html", snap=snap, **hypervisor_context(snap, slug))
+
+    @bp.post("/refresh")
+    def refresh():
+        """Start a new collection; the collecting page waits for data newer than now."""
+        asked = time.time()
+        backend.start(since=asked, asked=asked)
+        return redirect(url_for("usage.collecting", next=safe_next(request.form.get("next")),
+                                since=_stamp(asked), asked=_stamp(asked)), code=303)
+
+    def _times():
+        try:
+            return float(request.args.get("since", 0)), float(request.args.get("asked", 0))
+        except ValueError:
+            abort(400)
+
+    @bp.get("/collecting")
+    def collecting():
+        since, asked = _times()
+        next_url = safe_next(request.args.get("next"))
+        state = backend.status(since, asked)
+        if state["state"] == "ready":
+            return redirect(next_url, code=303)
+        return collecting_page(next_url, since, asked, state)
+
+    @bp.get("/collect-status")
+    def collect_status():
+        """Polled by the collecting page; also restarts a collection if none is running
+        (e.g. the worker that was collecting was restarted)."""
+        since, asked = _times()
+        try:
+            state = backend.start(since=since, asked=asked)
+        except Exception as exc:  # noqa: BLE001
+            log.exception("Usage status check failed")
+            state = {"state": "error", "error": f"OpenStack query failed: {exc}"}
+        return jsonify(state), 200, {"Cache-Control": "no-store"}
+
+    return bp
+
+
+def _make_backend(client):
+    from .backend import DEFAULT_TTL_MINUTES, UsageBackend
+
+    ttl = float(os.environ.get("OSVIZ_USAGE_CACHE_MINUTES") or DEFAULT_TTL_MINUTES)
+    return UsageBackend(client, ttl_minutes=ttl)
+
+
+def _make_mock():
+    from .mock import MockBackend
+
+    return MockBackend()
+
+
+TOOL = Tool(
+    slug="usage",
+    title="Hypervisor usage",
+    nav="Usage",
+    description="Instances and vCPUs per hypervisor, grouped by aggregate, with oversubscription "
+                "against Placement highlighted; instances not on any hypervisor; and instances by flavor.",
+    needs="Admin: every server in every project, hypervisors, aggregates, Keystone projects and "
+          "Placement inventories.",
+    make_backend=_make_backend,
+    make_mock=_make_mock,
+    blueprint=blueprint,
+    loading="Loading hypervisor usage…",
+)

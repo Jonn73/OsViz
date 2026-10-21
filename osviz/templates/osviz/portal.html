@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>OpenStack Visualiser</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='osviz.css') }}">
+</head>
+<body>
+  {% include "osviz/_nav.html" %}
+  <main class="portal">
+    <h1>OpenStack Visualiser</h1>
+    <p class="lead">Read-only views of the cloud. Every tool uses the same OpenStack credentials.</p>
+    {% if problem %}<div class="alert">{{ problem }}</div>{% endif %}
+    <div class="tool-grid">
+      {% for t in osviz_tools %}
+      <a class="tool-card" href="{{ url_for(t.slug ~ '.index') }}" data-loading="{{ t.loading }}">
+        <h2>{{ t.title }}</h2>
+        <p>{{ t.description }}</p>
+        <p class="needs">Needs: {{ t.needs }}</p>
+        <span class="path">{{ url_for(t.slug ~ '.index') }}</span>
+        <span class="open">Open →</span>
+      </a>
+      {% else %}
+      <p>No tools are enabled. Check <code>OSVIZ_TOOLS</code>.</p>
+      {% endfor %}
+    </div>
+  </main>
+</body>
+</html>

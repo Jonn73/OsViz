@@ -1,0 +1,26 @@
+{% extends "usage/_layout.html" %}
+{% from "usage/_macros.html" import stat, expandable_list with context %}
+{% block title %}{{ agg.name }}{% endblock %}
+{% block content %}
+<p class="back"><a href="{{ url_for('usage.index') }}">← All aggregates</a></p>
+<h2>{{ agg.name }}{% if agg.synthetic %} <span class="tag">hypervisors in no aggregate</span>{% endif %}</h2>
+{% if agg.availability_zone %}<p class="meta">Availability zone {{ agg.availability_zone }}</p>{% endif %}
+<div class="stats">
+  {{ stat(agg.hypervisors|length, "hypervisors") }}
+  {{ stat(agg.instance_count, "instances") }}
+  {{ stat(agg.vcpus_used, "vCPUs used") }}
+  {% if agg.over_count %}<div class="stat stat-bad"><b>{{ fmt.num(agg.over_count) }}</b><span>over vCPU limit</span></div>{% endif %}
+</div>
+{% if rows %}
+  {% if agg.over_count %}
+  <p class="meta"><span class="legend"></span>{{ fmt.num(agg.over_count) }}
+    hypervisor{{ "s" if agg.over_count != 1 }} shaded red {{ "have" if agg.over_count != 1 else "has" }}
+    more vCPUs allocated than the limit set in Placement: (physical vCPUs − reserved) × cpu_allocation_ratio.</p>
+  {% elif not any_limits %}
+  <p class="meta">vCPU limits are not available from Placement, so oversubscription is not shown.</p>
+  {% endif %}
+  {{ expandable_list(rows, "Hypervisor") }}
+{% else %}
+<p class="empty">This aggregate has no hypervisors.</p>
+{% endif %}
+{% endblock %}

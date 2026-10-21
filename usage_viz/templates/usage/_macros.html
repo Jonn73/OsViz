@@ -1,0 +1,65 @@
+{% macro stat(value, label) -%}
+  <div class="stat"><b>{{ fmt.num(value) }}</b><span>{{ label }}</span></div>
+{%- endmacro %}
+
+{% macro instances_table(instances) -%}
+  {% if not instances %}
+  <p class="empty">No instances.</p>
+  {% else %}
+  <div class="scroll"><table>
+    <thead><tr>
+      <th>Instance</th><th>Status</th><th>Flavor</th>
+      <th class="num">vCPUs</th><th class="num">RAM</th><th class="num">Disk</th>
+      <th>Project</th><th>Project ID</th>
+    </tr></thead>
+    <tbody>
+      {% for i in instances %}
+      <tr>
+        <td>{{ i.name }}<br><span class="id">{{ i.id }}</span></td>
+        <td>{{ i.status }}</td>
+        <td>{{ i.flavor_name }}</td>
+        <td class="num">{{ fmt.num(i.vcpus) }}</td>
+        <td class="num">{{ fmt.ram(i.ram_mb) }}</td>
+        <td class="num">{{ fmt.disk(i.disk_gb) }}</td>
+        <td>{{ i.project_name or fmt.DASH }}</td>
+        <td class="id">{{ i.project_id }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table></div>
+  {% endif %}
+{%- endmacro %}
+
+{#- An expandable list, sortable by name, instance count and vCPUs.
+    rows: [{name, sub, state, status, instances, vcpus, warning}]. A row with a
+    warning is shaded red with the warning as its tooltip. -#}
+{% macro expandable_list(rows, first_label) -%}
+  {% set with_state = rows | selectattr("state") | list | length > 0 %}
+  {% set grid = "hv-row" if with_state else "hv-row cols3" %}
+  <div class="toolbar">
+    <button type="button" data-set-all="true">Expand all</button>
+    <button type="button" data-set-all="false">Collapse all</button>
+  </div>
+  <div class="list">
+    <div class="{{ grid }} list-head" role="row" data-sort-key="name" data-sort-dir="asc">
+      <div role="columnheader" aria-sort="ascending"><button type="button" class="sort" data-key="name">{{ first_label }}</button></div>
+      {% if with_state %}<div class="state">State / status</div>{% endif %}
+      <div role="columnheader" aria-sort="none" class="num"><button type="button" class="sort" data-key="instances">Instances</button></div>
+      <div role="columnheader" aria-sort="none" class="num"><button type="button" class="sort" data-key="vcpus">vCPUs used</button></div>
+    </div>
+    {% for r in rows %}
+    <details class="hv{{ ' over' if r.warning }}"{% if r.warning %} title="{{ r.warning }}"{% endif %}
+             data-name="{{ r.name|lower }}" data-instances="{{ r.instances|length }}" data-vcpus="{{ r.vcpus }}">
+      <summary class="{{ grid }}">
+        <div class="name">{{ r.name }}{% if r.sub %}<div class="sub">{{ r.sub }}</div>{% endif %}</div>
+        {% if with_state %}
+        <div class="state"><span class="{{ 'up' if r.state == 'up' else 'down' }}">{{ r.state }}</span> / {{ r.status }}</div>
+        {% endif %}
+        <div class="num">{{ fmt.num(r.instances|length) }}</div>
+        <div class="num">{{ fmt.num(r.vcpus) }}</div>
+      </summary>
+      <div class="instances">{{ instances_table(r.instances) }}</div>
+    </details>
+    {% endfor %}
+  </div>
+{%- endmacro %}

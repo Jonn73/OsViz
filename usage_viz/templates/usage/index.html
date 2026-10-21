@@ -1,0 +1,43 @@
+{% extends "usage/_layout.html" %}
+{% from "usage/_macros.html" import stat with context %}
+{% block title %}By aggregate{% endblock %}
+{% block content %}
+<div class="stats">
+  {{ stat(real_aggregates|length, "aggregates") }}
+  {{ stat(snap.hypervisors|length, "hypervisors") }}
+  {{ stat(instance_total, "instances") }}
+  {{ stat(vcpu_total, "vCPUs used") }}
+  {% set over = snap.hypervisors | selectattr("over_vcpu_limit") | list | length %}
+  {% if over %}<div class="stat stat-bad"><b>{{ fmt.num(over) }}</b><span>over vCPU limit</span></div>{% endif %}
+</div>
+<div class="scroll"><table class="agg-table">
+  <thead><tr>
+    <th>Aggregate</th><th>Availability zone</th>
+    <th class="num">Hypervisors</th><th class="num">Instances</th><th class="num">vCPUs used</th>
+    <th class="num">Over vCPU limit</th>
+  </tr></thead>
+  <tbody>
+    {% for agg in snap.aggregates %}
+    <tr{% if agg.synthetic %} class="special"{% endif %}>
+      <td><a href="{{ url_for('usage.aggregate', slug=agg.slug) }}">{{ agg.name }}</a>
+        {% if agg.synthetic %}<span class="tag">hypervisors in no aggregate</span>{% endif %}</td>
+      <td>{{ agg.availability_zone or "" }}</td>
+      <td class="num">{{ fmt.num(agg.hypervisors|length) }}</td>
+      <td class="num">{{ fmt.num(agg.instance_count) }}</td>
+      <td class="num">{{ fmt.num(agg.vcpus_used) }}</td>
+      <td class="num{{ ' bad' if agg.over_count }}">{{ fmt.num(agg.over_count) if agg.over_count else "" }}</td>
+    </tr>
+    {% else %}
+    <tr><td colspan="6" class="empty">No hypervisors found.</td></tr>
+    {% endfor %}
+  </tbody>
+</table></div>
+<p class="meta">A hypervisor in several aggregates is counted in each of them; the totals above count it once.</p>
+{% if snap.unplaced %}
+<p class="meta"><a href="{{ url_for('usage.unplaced') }}">{{ "{:,}".format(snap.unplaced|length) }} instance(s)</a>
+  ({{ "{:,}".format(unplaced_vcpus) }} vCPUs) are not on any hypervisor, e.g. unscheduled or
+  shelved-offloaded, and are not included in the totals above.</p>
+{% else %}
+<p class="meta">Every instance is on a hypervisor.</p>
+{% endif %}
+{% endblock %}

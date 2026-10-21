@@ -1,0 +1,18 @@
+{% extends "usage/_layout.html" %}
+{% from "usage/_macros.html" import stat, expandable_list with context %}
+{% block title %}Not on a hypervisor{% endblock %}
+{% block content %}
+<h2>Instances not on a hypervisor</h2>
+<div class="stats">
+  {{ stat(rows|length, "states") }}
+  {{ stat(snap.unplaced|length, "instances") }}
+  {{ stat(rows|sum(attribute="vcpus"), "vCPUs (flavor)") }}
+</div>
+<p class="meta">Instances with no hypervisor recorded, e.g. never scheduled (BUILD/ERROR) or
+  shelved-offloaded, grouped by instance status.</p>
+{% if rows %}
+{{ expandable_list(rows, "Instance state") }}
+{% else %}
+<p class="empty">Every instance is on a hypervisor.</p>
+{% endif %}
+{% endblock %}

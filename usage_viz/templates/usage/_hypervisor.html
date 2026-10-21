@@ -1,0 +1,82 @@
+{#- One hypervisor's instances and flavours. Rendered inside the floating panel
+    (hypervisor_panel.html) and as a page (hypervisor.html). Needs: snap, hv,
+    flavors, member_of, ram_total, disk_total. -#}
+{% from "usage/_macros.html" import stat with context %}
+{% macro th(label, num=false, initial="none") -%}
+  <th{% if num %} class="num"{% endif %} aria-sort="{{ initial }}"><button type="button" class="sort" data-sort-table>{{ label }}</button></th>
+{%- endmacro %}
+<div class="hv-detail">
+  <p class="meta">
+    {{ hv.host or "unknown host" }}{% if hv.hypervisor_type %} · {{ hv.hypervisor_type }}{% endif %} ·
+    <span class="{{ 'up' if hv.state == 'up' else 'down' }}">{{ hv.state or "?" }}</span> / {{ hv.status or "?" }}
+  </p>
+  <p class="meta">
+    {% if member_of|selectattr("synthetic", "false")|list %}Aggregates:{% endif %}
+    {% for a in member_of %}
+      <a href="{{ url_for('usage.aggregate', slug=a.slug) }}">{{ a.name }}</a>{% if a.synthetic %} (in no aggregate){% endif %}{% if not loop.last %}, {% endif %}
+    {% endfor %}
+  </p>
+  <div class="stats">
+    {{ stat(hv.instances|length, "instances") }}
+    {% if hv.vcpu_limit is not none %}
+    <div class="stat{{ ' stat-bad' if hv.over_vcpu_limit }}"><b>{{ fmt.num(hv.vcpus_used) }} / {{ fmt.limit(hv.vcpu_limit) }}</b>
+      <span>vCPUs used / limit ({{ "{:,}".format(hv.vcpus_physical) }} × {{ "%g"|format(hv.cpu_allocation_ratio) }})</span></div>
+    {% else %}
+    {{ stat(hv.vcpus_used, "vCPUs used") }}
+    {% endif %}
+    <div class="stat"><b>{{ fmt.ram(ram_total) }}</b><span>RAM allocated</span></div>
+    <div class="stat"><b>{{ fmt.disk(disk_total) }}</b><span>disk allocated</span></div>
+  </div>
+  {% if hv.over_vcpu_limit %}
+  <p class="meta"><span class="legend"></span>Oversubscribed: more vCPUs are allocated than the limit set in
+    Placement, (physical vCPUs − reserved) × cpu_allocation_ratio.</p>
+  {% endif %}
+
+  {% if hv.instances %}
+  <h3>Flavours</h3>
+  <div class="scroll"><table class="compact">
+    <thead><tr>
+      {{ th("Flavor", initial="none") }}{{ th("vCPUs", true) }}{{ th("RAM", true) }}{{ th("Disk", true) }}
+      {{ th("Instances", true) }}{{ th("vCPUs used", true) }}
+    </tr></thead>
+    <tbody>
+      {% for f in flavors %}
+      <tr>
+        <td data-sort="{{ f.name|lower }}">{{ f.name }}</td>
+        <td class="num" data-sort="{{ f.vcpus if f.vcpus is not none else '' }}">{{ fmt.num(f.vcpus) }}</td>
+        <td class="num" data-sort="{{ f.ram_mb if f.ram_mb is not none else '' }}">{{ fmt.ram(f.ram_mb) }}</td>
+        <td class="num" data-sort="{{ f.disk_gb if f.disk_gb is not none else '' }}">{{ fmt.disk(f.disk_gb) }}</td>
+        <td class="num" data-sort="{{ f.count }}">{{ fmt.num(f.count) }}</td>
+        <td class="num" data-sort="{{ f.vcpus_used }}">{{ fmt.num(f.vcpus_used) }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table></div>
+
+  <h3>Instances</h3>
+  <div class="scroll"><table class="compact">
+    <thead><tr>
+      {{ th("Instance", initial="ascending") }}{{ th("State") }}{{ th("Flavor") }}
+      {{ th("vCPUs", true) }}{{ th("RAM", true) }}{{ th("Disk", true) }}
+      {{ th("Launched") }}{{ th("Project") }}{{ th("Project ID") }}
+    </tr></thead>
+    <tbody>
+      {% for i in hv.instances %}
+      <tr>
+        <td data-sort="{{ i.name|lower }} {{ i.id }}">{{ i.name }}<br><span class="id">{{ i.id }}</span></td>
+        <td data-sort="{{ i.status }}">{{ i.status }}</td>
+        <td data-sort="{{ i.flavor_name|lower }}">{{ i.flavor_name }}</td>
+        <td class="num" data-sort="{{ i.vcpus if i.vcpus is not none else '' }}">{{ fmt.num(i.vcpus) }}</td>
+        <td class="num" data-sort="{{ i.ram_mb if i.ram_mb is not none else '' }}">{{ fmt.ram(i.ram_mb) }}</td>
+        <td class="num" data-sort="{{ i.disk_gb if i.disk_gb is not none else '' }}">{{ fmt.disk(i.disk_gb) }}</td>
+        <td data-sort="{{ i.launched_at or '' }}">{{ fmt.launched(i.launched_at) }}</td>
+        <td data-sort="{{ i.project_name|lower }}">{{ i.project_name or fmt.DASH }}</td>
+        <td class="id" data-sort="{{ i.project_id }}">{{ i.project_id }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table></div>
+  {% else %}
+  <p class="empty">No instances on this hypervisor.</p>
+  {% endif %}
+</div>

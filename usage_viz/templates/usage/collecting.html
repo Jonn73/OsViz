@@ -1,0 +1,24 @@
+{% extends "usage/_layout.html" %}
+{% block title %}Collecting{% endblock %}
+{% block content %}
+<noscript><meta http-equiv="refresh" content="5"></noscript>
+<div class="collecting" data-status-url="{{ status_url }}" data-next="{{ next_url }}">
+  <div class="loading-card">
+    <div class="spinner" aria-hidden="true"{% if state.state == 'error' %} hidden{% endif %}></div>
+    <div class="loading-title" role="status" aria-live="polite">
+      {{ "Collecting usage data failed" if state.state == 'error' else "Collecting usage data…" }}
+    </div>
+    <div class="loading-detail">Listing every server, hypervisor, aggregate, project and Placement
+      inventory in the cloud. This page updates by itself when the data is ready, and you can leave
+      it: collection carries on, and the data is kept for later visits.</div>
+    <div class="loading-elapsed"></div>
+    <div class="loading-hint" hidden>Still working. Large clouds can take several minutes.</div>
+    <div class="loading-error"{% if state.state != 'error' %} hidden{% endif %}>{{ state.error or "" }}</div>
+    <form method="post" action="{{ url_for('usage.refresh') }}" class="retry"{% if state.state != 'error' %} hidden{% endif %}>
+      <input type="hidden" name="next" value="{{ next_url }}">
+      <button type="submit" class="button">Try again</button>
+    </form>
+  </div>
+</div>
+<script src="{{ url_for('usage.static', filename='collecting.js') }}" defer></script>
+{% endblock %}

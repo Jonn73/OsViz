@@ -1,0 +1,7 @@
+{% extends "usage/_layout.html" %}
+{% block title %}{{ hv.name }}{% endblock %}
+{% block content %}
+<p class="back"><a href="{{ url_for('usage.index') }}">← All aggregates</a></p>
+<h2>{{ hv.name }}</h2>
+{% include "usage/_hypervisor.html" %}
+{% endblock %}

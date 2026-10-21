@@ -1,0 +1,125 @@
+{% from "octavia/_node.html" import card %}
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% if query %}{{ query }} · {% endif %}Load balancers · OpenStack Visualiser</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='osviz.css') }}">
+  <link rel="stylesheet" href="{{ url_for('octavia.static', filename='style.css') }}">
+  <script>document.documentElement.classList.add("js");</script>
+</head>
+<body>
+  {% include "osviz/_nav.html" %}
+  <header class="topbar">
+    <h1><a href="{{ url_for('octavia.index') }}">Octavia load balancers</a></h1>
+    <form class="search" method="get" action="{{ url_for('octavia.index') }}"
+          data-loading="Looking up the load balancer: resolving the address and querying Octavia, Neutron and Nova…">
+      <label for="q" class="visually-hidden">IP address or DNS name</label>
+      <input id="q" name="q" type="text" value="{{ query }}" placeholder="VIP / floating IP or DNS name, e.g. 203.0.113.25 or www.example.com"
+             autocomplete="off" spellcheck="false" required autofocus>
+      <button type="submit">Look up</button>
+    </form>
+  </header>
+
+  <main>
+    {% if not result %}
+      <section class="intro">
+        <p>Enter the IP address or DNS name assigned to a load balancer. The address can be the
+          load balancer's VIP or a floating IP associated with its VIP port; DNS names are resolved
+          first and every resulting address is checked.</p>
+      </section>
+    {% else %}
+      <p class="resolution">
+        {% if result.kind == "dns" %}
+          <strong>{{ result.query }}</strong> resolved to
+          {% for a in result.addresses %}<code>{{ a }}</code>{% if not loop.last %}, {% endif %}{% endfor %}
+        {% elif result.kind == "ip" %}
+          Looking up <code>{{ result.addresses[0] }}</code>
+        {% endif %}
+      </p>
+      {% if result.error %}<div class="alert">{{ result.error }}</div>{% endif %}
+    {% endif %}
+
+    {% for d in diagrams %}
+    <section class="lb-result" data-lb="{{ d.id }}">
+      <div class="result-head">
+        <h2>{{ d.lb.title }}</h2>
+        <span class="match">matched <code>{{ d.match.address }}</code> via {{ d.match.via }}</span>
+        <span class="spacer"></span>
+        <button type="button" class="ghost" data-expand-all>Show all members</button>
+        <button type="button" class="ghost" data-collapse-all>Hide all members</button>
+      </div>
+      {% for w in d.warnings %}<div class="alert alert-soft">{{ w }}</div>{% endfor %}
+
+      <ul class="legend">
+        <li><span class="dot st-ok"></span>Online / active</li>
+        <li><span class="dot st-warn"></span>Degraded / draining</li>
+        <li><span class="dot st-bad"></span>Error / offline</li>
+        <li><span class="dot st-pending"></span>Provisioning pending</li>
+        <li><span class="dot st-info"></span>No monitor</li>
+        <li><span class="line l-default"></span>Default pool</li>
+        <li><span class="line l-l7"></span>L7 policy</li>
+        <li><span class="line l-monitor"></span>Health monitor</li>
+      </ul>
+
+      <div class="diagram-scroll">
+        <div class="diagram">
+          <svg class="edges" aria-hidden="true"></svg>
+          <div class="tier tier-lb">
+            <div class="tier-title">Load balancer</div>
+            <div class="tier-row">{{ card(d.lb) }}</div>
+          </div>
+          <div class="tier tier-listeners">
+            <div class="tier-title">Listeners</div>
+            <div class="tier-row">
+              {% for n in d.listeners %}{{ card(n) }}{% else %}<p class="empty">No listeners</p>{% endfor %}
+            </div>
+          </div>
+          <div class="tier tier-pools">
+            <div class="tier-title">Pools</div>
+            <div class="tier-row">
+              {% for g in d.groups %}{{ card(g.pool, "unattached" if g.pool.unattached else "") }}{% else %}<p class="empty">No pools</p>{% endfor %}
+            </div>
+          </div>
+          {% if d.groups %}
+          <div class="tier tier-members">
+            <div class="tier-title">Health monitors &amp; members</div>
+            <p class="empty hint">Select a pool to show its health monitor and members.</p>
+            <div class="tier-row">
+              {% for g in d.groups %}
+              <div class="cluster pool-children" id="{{ g.children_id }}" data-pool="{{ g.pool.dom_id }}">
+                <div class="cluster-title">{{ g.pool.title }}</div>
+                <div class="cluster-children">
+                  {% if g.healthmonitor %}{{ card(g.healthmonitor) }}{% else %}<p class="empty small">No health monitor</p>{% endif %}
+                  {% for m in g.members %}{{ card(m) }}{% else %}<p class="empty small">No members</p>{% endfor %}
+                </div>
+              </div>
+              {% endfor %}
+            </div>
+          </div>
+          {% endif %}
+        </div>
+      </div>
+      <script type="application/json" class="edge-data">{{ d.edges | tojson }}</script>
+    </section>
+    {% endfor %}
+  </main>
+
+  <!-- Floating details panel: filled by diagram.js from the clicked card's hidden sections. -->
+  <aside id="detail-panel" class="panel" hidden role="dialog" aria-labelledby="panel-title">
+    <header class="panel-head" title="Drag to move">
+      <div class="panel-id">
+        <div class="panel-kind"></div>
+        <h3 id="panel-title"></h3>
+        <div class="panel-sub"></div>
+      </div>
+      <span class="badges panel-badges"></span>
+      <button type="button" class="panel-close" aria-label="Close details">×</button>
+    </header>
+    <nav class="panel-tabs" role="tablist" aria-label="Sections"></nav>
+    <div class="panel-body" role="tabpanel" tabindex="-1"></div>
+  </aside>
+  <script src="{{ url_for('octavia.static', filename='diagram.js') }}"></script>
+</body>
+</html>
