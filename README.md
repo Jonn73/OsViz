@@ -311,6 +311,9 @@ Copy `osviz` and **every package listed in `TOOL_MODULES`**
   use the socket. Because that replaces the user's own group,
   `SupplementaryGroups=osviz` keeps `/etc/osviz/clouds.yaml` and
   `/etc/osviz/opensearch.yaml` (`root:osviz`, `0640`) readable.
+* **gunicorn's control socket** is `/run/osviz/gunicorn.ctl` (mode `0600`).
+  Use it to see the workers or reload them:
+  `sudo -u osviz /opt/osviz/venv/bin/gunicornc -s /run/osviz/gunicorn.ctl`.
 * **nginx** proxies the whole site, static files included, to that socket.
   Flask serves static files with a one-hour cache header, so new tools need
   no nginx change. The site file also shows how to serve the suite under a

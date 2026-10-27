@@ -36,9 +36,12 @@ Environment=OS_CLOUD=osviz
 # Log every OpenStack API request and OpenSearch query (1), or also full
 # headers/bodies (http).
 #Environment=OSVIZ_DEBUG=1
+# gunicorn's control socket (for gunicornc) defaults to $HOME/.gunicorn/, and
+# the home directory (/opt/osviz) is read-only, so keep it in RuntimeDirectory.
 ExecStart=/opt/osviz/venv/bin/gunicorn \
     --workers 3 --timeout 300 --umask 007 \
     --bind unix:/run/osviz/gunicorn.sock \
+    --control-socket /run/osviz/gunicorn.ctl \
     --access-logfile - wsgi:app
 Restart=on-failure
 NoNewPrivileges=true
