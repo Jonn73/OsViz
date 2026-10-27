@@ -16,18 +16,28 @@ services (each optional), cached for :data:`HOSTS_TTL` seconds::
 :data:`MARK_END` (or None). Failures raise :class:`SearchError`, whose
 ``status`` is 400 when OpenSearch rejected the query (usually a bad regular
 expression) and 502 otherwise.
+
+Each search logs one line (logger ``logs_viz.backend``). With ``OSVIZ_DEBUG``
+set, every request to OpenSearch is also logged on ``osviz.opensearch`` as a
+``curl`` command, with ``<password>`` or ``<api_key>`` in place of the
+credentials; ``OSVIZ_DEBUG=http`` adds the response body (truncated to
+:data:`DEBUG_BODY_LIMIT` characters).
 """
 
+import json
 import logging
+import shlex
 import threading
 import time
 from urllib.parse import quote
 
+from osviz import apilog
 from osviz.client import Backend, to_plain
 
 from .config import ConfigError, ConfigFile
 
 log = logging.getLogger(__name__)
+debug_log = logging.getLogger("osviz.opensearch")
 
 HOSTS_TTL = 600          # seconds the host list is reused
 HOSTS_RETRY = 60         # ... or, when every source failed, until it is retried
@@ -37,6 +47,7 @@ WINDOWS = {"15m": "15 minutes", "1h": "1 hour", "6h": "6 hours", "24h": "24 hour
            "7d": "7 days", "30d": "30 days"}
 DEFAULT_WINDOW = "1h"
 COMPUTE_BINARY = "nova-compute"
+DEBUG_BODY_LIMIT = 20000  # characters of each response body logged with OSVIZ_DEBUG=http
 
 
 class SearchError(Exception):
@@ -138,6 +149,16 @@ def _reason(error):
     return error.get("reason") or error.get("type") or ""
 
 
+def curl_command(config, url, body):
+    """The request as a ``curl`` command to log, with placeholders for the credentials."""
+    auth = (["-H", "Authorization: ApiKey <api_key>"] if config.api_key
+            else ["-u", f"{config.username}:<password>"])
+    tls = (["-k"] if config.verify is False
+           else ["--cacert", config.verify] if isinstance(config.verify, str) else [])
+    return shlex.join(["curl", "-sS", "-X", "POST", *tls, *auth, "-H", "Content-Type: application/json",
+                       url, "-d", json.dumps(body)])
+
+
 def match_hosts(hosts, query, limit=20):
     """Hosts whose name contains ``query``: exact, then prefix, then substring matches."""
     q = query.strip().lower()
@@ -156,8 +177,9 @@ def match_hosts(hosts, query, limit=20):
 class LogBackend(Backend):
     """OpenSearch over HTTP (its own credentials) plus the shared OpenStack connection for host names."""
 
-    def __init__(self, client, config_file=None, session=None):
+    def __init__(self, client, config_file=None, session=None, debug=None):
         super().__init__(client)
+        self.debug = debug  # an osviz.apilog mode: OFF, API or HTTP
         self.config_file = config_file or ConfigFile()
         self._session = session
         self._hosts = None
@@ -238,15 +260,22 @@ class LogBackend(Backend):
             raise SearchError(str(exc), 503) from None
         body = build_query(config, host, pattern, window, case_insensitive)
         url = f"{config.url}/{quote(config.index, safe='*,-_.')}/_search"
+        if self.debug:
+            debug_log.info("OpenSearch request as %s: %s", config.auth, curl_command(config, url, body))
         started = time.monotonic()
         try:
             r = self.session.post(url, json=body, timeout=config.timeout + 5, verify=config.verify,
                                   headers=config.headers())
         except Exception as exc:  # noqa: BLE001 - connection, TLS and timeout errors from requests
-            log.warning("OpenSearch request to %s failed: %s", url, exc)
+            log.warning("OpenSearch request to %s failed after %.0f ms: %s: %s", url,
+                        (time.monotonic() - started) * 1000, type(exc).__name__, exc)
             raise SearchError(f"Couldn't reach OpenSearch at {config.url}: {exc}") from None
         log.info("OpenSearch %s host=%r pattern=%r window=%s -> %s in %.0f ms", config.index, host, pattern,
                  window, r.status_code, (time.monotonic() - started) * 1000)
+        if self.debug == apilog.HTTP:
+            text = r.text or ""
+            more = f" … ({len(text) - DEBUG_BODY_LIMIT} more characters)" if len(text) > DEBUG_BODY_LIMIT else ""
+            debug_log.info("OpenSearch response %s body: %s%s", r.status_code, text[:DEBUG_BODY_LIMIT], more)
         try:
             data = r.json()
         except ValueError:

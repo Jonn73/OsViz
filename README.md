@@ -342,7 +342,7 @@ local runs:
 | `OSVIZ_USAGE_CACHE_MINUTES` | How long the usage tool reuses collected data (default 15; `0` = until refreshed) |
 | `OSVIZ_CACHE_DIR`       | Where the usage cache lives (default: systemd `CacheDirectory`, else `~/.cache/osviz`) |
 | `OSVIZ_OPENSEARCH_CONFIG` | The log search tool's settings file (default `/etc/osviz/opensearch.yaml`) |
-| `OSVIZ_DEBUG`           | `1` logs every OpenStack API request; `http` also logs headers and bodies |
+| `OSVIZ_DEBUG`           | `1` logs every OpenStack API request and OpenSearch query; `http` also logs headers and bodies |
 | `OSVIZ_MOCK`            | `1` serves built-in demo data in every tool         |
 | `OSVIZ_MOCK_DELAY`      | Seconds the demo data takes to "query OpenStack" (default 0) |
 
@@ -715,6 +715,23 @@ connections are logged at `WARNING`.
 response headers and bodies. Tokens appear only as SHA256 hashes and
 authentication requests are never logged, but response bodies are, so use it
 only while troubleshooting.
+
+### OpenSearch requests
+
+`OSVIZ_DEBUG` also logs every request the log search tool sends to
+OpenSearch (logger `osviz.opensearch`) as a `curl` command with the exact
+query, so you can replay it or paste the body into Dashboards' Dev Tools:
+
+```
+INFO osviz.opensearch: OpenSearch request as user osviz: curl -sS -X POST -u 'osviz:<password>' -H 'Content-Type: application/json' 'https://opensearch.example.com:9200/logs-*/_search' -d '{"size": 200, ... "query": {"bool": {"filter": [...], "must": [{"regexp": {"message": {"value": ".*(No valid host).*", ...}}}]}}, ...}'
+INFO logs_viz.backend: OpenSearch logs-* host='compute-01' pattern='No valid host' window=1h -> 200 in 412 ms
+```
+
+The password or API key is never logged: the command has `<password>` or
+`<api_key>` in its place, so fill it in before running it. The second line
+is logged for every search, with or without `OSVIZ_DEBUG`. With
+`OSVIZ_DEBUG=http`, each response body is logged as well (the first 20,000
+characters), and those contain log lines from your cloud.
 
 ## Troubleshooting
 

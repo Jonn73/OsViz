@@ -33,7 +33,8 @@ Environment=OS_CLOUD=osviz
 #Environment=OSVIZ_OPENSEARCH_CONFIG=/etc/osviz/opensearch.yaml
 # How long the usage tool reuses collected data (minutes; 0 = until refreshed).
 #Environment=OSVIZ_USAGE_CACHE_MINUTES=15
-# Log every OpenStack API request (1), or also full headers/bodies (http).
+# Log every OpenStack API request and OpenSearch query (1), or also full
+# headers/bodies (http).
 #Environment=OSVIZ_DEBUG=1
 ExecStart=/opt/osviz/venv/bin/gunicorn \
     --workers 3 --timeout 300 --umask 007 \

@@ -9,9 +9,14 @@ connection (see :mod:`osviz`).
 ``OSVIZ_OPENSEARCH_CONFIG``
     The OpenSearch settings file (default ``/etc/osviz/opensearch.yaml``; see
     :mod:`logs_viz.config` and ``deploy/opensearch.yaml.example``).
+``OSVIZ_DEBUG``
+    Also logs every OpenSearch request as a ``curl`` command (logger
+    ``osviz.opensearch``, credentials replaced by placeholders); ``http`` adds
+    the response bodies (see :mod:`logs_viz.backend`).
 """
 
 import logging
+import os
 import re
 
 from flask import Blueprint, jsonify, render_template, request
@@ -96,9 +101,11 @@ def blueprint(backend):
 
 
 def _make_backend(client):
+    from osviz import apilog
+
     from .backend import LogBackend
 
-    return LogBackend(client)
+    return LogBackend(client, debug=apilog.parse_mode(os.environ.get("OSVIZ_DEBUG")))
 
 
 def _make_mock():

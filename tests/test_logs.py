@@ -1,7 +1,9 @@
 """The log search tool: configuration, query building, backend (fake OpenSearch and SDK), view model and pages."""
 
 import json
+import logging
 import re
+import shlex
 from types import SimpleNamespace as NS
 
 import pytest
@@ -9,7 +11,7 @@ import pytest
 from logs_viz import backend as be, viewmodel
 from logs_viz.config import Config, ConfigError, ConfigFile, parse
 from logs_viz.mock import MockBackend
-from osviz import create_app
+from osviz import apilog, create_app
 
 from .conftest import FakeClient
 
@@ -194,6 +196,48 @@ def test_search_with_api_key():
     with pytest.raises(be.SearchError, match="credentials for API key .401.: it may have expired"):
         b.search(pattern="x")
     assert b.session.calls[0][1]["headers"] == {"Authorization": "ApiKey os_secret"}
+
+
+def test_debug_logs_requests_without_secrets(caplog):
+    caplog.set_level(logging.INFO, logger="osviz.opensearch")
+    b = _backend(FakeResponse(200, SEARCH_RESPONSE))
+    b.debug = apilog.API
+    b.search("ctl-01", 'say "hi"', "1h", True)
+    lines = [r.getMessage() for r in caplog.records if r.name == "osviz.opensearch"]
+    assert len(lines) == 1
+    assert lines[0].startswith("OpenSearch request as user osviz: curl -sS -X POST -u 'osviz:<password>'")
+    assert "'https://os.example.com:9200/logs-*,syslog-*/_search'" in lines[0]
+    assert "s3cret" not in lines[0] and "Basic" not in lines[0]
+    # The logged command carries the exact request body, so it can be replayed.
+    sent = shlex.split(lines[0].split(": ", 1)[1])
+    assert json.loads(sent[sent.index("-d") + 1]) == b.session.calls[0][1]["json"]
+
+
+def test_debug_http_logs_response_body_and_api_key_placeholder(caplog, monkeypatch):
+    caplog.set_level(logging.INFO, logger="osviz.opensearch")
+    monkeypatch.setattr(be, "DEBUG_BODY_LIMIT", 50)
+    config = Config(url="https://os.example.com:9200", api_key="os_secret", verify=False)
+    b = _backend(FakeResponse(200, SEARCH_RESPONSE), StaticConfig(config))
+    b.debug = apilog.HTTP
+    b.search(pattern="x")
+    request, response = [r.getMessage() for r in caplog.records if r.name == "osviz.opensearch"]
+    assert "-k -H 'Authorization: ApiKey <api_key>'" in request and "os_secret" not in request
+    assert response.startswith("OpenSearch response 200 body: {") and "more characters)" in response
+
+
+def test_no_debug_logging_by_default(caplog):
+    caplog.set_level(logging.DEBUG, logger="osviz.opensearch")
+    _backend(FakeResponse(200, SEARCH_RESPONSE)).search(pattern="x")
+    assert not [r for r in caplog.records if r.name == "osviz.opensearch"]
+
+
+def test_make_backend_reads_osviz_debug(monkeypatch):
+    import logs_viz
+
+    monkeypatch.setenv("OSVIZ_DEBUG", "http")
+    assert logs_viz._make_backend(FakeClient(None)).debug == apilog.HTTP
+    monkeypatch.delenv("OSVIZ_DEBUG")
+    assert logs_viz._make_backend(FakeClient(None)).debug is apilog.OFF
 
 
 def test_search_connection_and_config_errors():

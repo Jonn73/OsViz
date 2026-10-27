@@ -204,6 +204,11 @@ exactly one of the two (`Config.headers()`, `Config.auth` for display). OpenSear
 - `deploy/opensearch-token.py` (stdlib only, OpenSearch 3.7+ only): prompts for username and
   password, `POST /_plugins/_security/api/apitokens` with read-only permissions, tests the key with a
   `_search`, and prints the key or writes a complete `opensearch.yaml` (`--output`, mode 0600).
+- Debug logging: `LogBackend(debug=apilog.parse_mode(OSVIZ_DEBUG))`, set in `_make_backend()`, because
+  OpenSearch doesn't go through the SDK session that `apilog.instrument()` wraps. Each request is logged
+  on `osviz.opensearch` as a replayable `curl` command (`curl_command()`, with `<password>`/`<api_key>`
+  placeholders, never the secret). `http` mode adds response bodies up to `DEBUG_BODY_LIMIT`. One
+  summary line per search is always logged on `logs_viz.backend`.
 - The mock applies Python `re` as an approximation of Lucene regex.
 
 ### Octavia tool (`octavia_viz/`)
