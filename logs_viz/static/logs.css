@@ -1,0 +1,73 @@
+/* Tool styles; colour tokens and base page styles come from the shared osviz.css. */
+code, pre, .mono { font-family: var(--mono); font-size: 12px; }
+.muted { color: var(--muted); }
+.small { font-size: 12px; }
+.nowrap { white-space: nowrap; }
+.visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+
+/* Top bar & search form */
+.topbar {
+  display: flex; flex-wrap: wrap; gap: 12px 24px; align-items: center;
+  padding: 14px 24px; background: var(--surface); border-bottom: 1px solid var(--border);
+}
+.topbar h1 { margin: 0; font-size: 17px; white-space: nowrap; }
+.topbar h1 a { color: inherit; text-decoration: none; }
+.log-search { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; flex: 1 1 640px; max-width: 1100px; }
+.log-search input[type="text"], .log-search select {
+  min-width: 0; padding: 8px 12px; font: inherit; color: var(--text);
+  background: var(--bg); border: 1px solid var(--border); border-radius: 6px;
+}
+.log-search input.mono { font-family: var(--mono); font-size: 13px; }
+.log-search #q { flex: 2 1 260px; }
+.log-search input:focus, .log-search select:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
+.log-search .check { display: inline-flex; align-items: center; gap: 4px; color: var(--muted); white-space: nowrap; }
+.log-search button {
+  font: inherit; padding: 8px 14px; border-radius: 6px; cursor: pointer;
+  border: 1px solid var(--accent); background: var(--accent); color: #fff;
+}
+
+/* Host combobox and its suggestions */
+.combo { position: relative; flex: 1 1 240px; display: flex; }
+.combo input { flex: 1; }
+.combo-list {
+  position: absolute; z-index: 20; top: calc(100% + 4px); left: 0; right: 0;
+  max-height: 320px; overflow-y: auto; margin: 0; padding: 4px 0; list-style: none;
+  background: var(--surface); border: 1px solid var(--border); border-radius: 6px; box-shadow: var(--shadow);
+}
+.combo-list li { display: flex; align-items: baseline; gap: 8px; padding: 5px 10px; cursor: pointer; }
+.combo-list li[aria-selected="true"], .combo-list li:hover { background: var(--surface-2); }
+.combo-list li.note { cursor: default; color: var(--muted); font-style: italic; }
+.combo-list li.note:hover { background: none; }
+.combo-list .name { font-family: var(--mono); font-size: 13px; }
+.combo-list .name b { color: var(--accent); }
+.combo-list .services { margin-left: auto; color: var(--muted); font-size: 11px; overflow: hidden;
+  text-overflow: ellipsis; white-space: nowrap; max-width: 55%; }
+.role { font-size: 10.5px; padding: 0 6px; border-radius: 9px; border: 1px solid var(--border); color: var(--muted); }
+.role-control { border-color: var(--pending); color: var(--pending); }
+
+main { padding: 16px 24px 48px; }
+.intro { max-width: 80ch; color: var(--muted); }
+.settings { margin: 0 0 8px; }
+.summary { margin: 4px 0 10px; }
+.alert {
+  margin: 12px 0; padding: 10px 14px; border-radius: 6px;
+  border: 1px solid var(--bad); border-left-width: 4px; background: var(--surface);
+}
+.alert-soft { border-color: var(--warn); color: var(--muted); font-size: 13px; }
+.empty { color: var(--muted); font-style: italic; margin: 4px 0; }
+
+/* Results */
+.table-scroll { overflow-x: auto; }
+table.grid { border-collapse: collapse; font-size: 13px; background: var(--surface); width: 100%; }
+table.grid th, table.grid td { text-align: left; vertical-align: top; padding: 5px 10px; border-bottom: 1px solid var(--border); }
+table.grid th { font-size: 11px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); font-weight: 600; }
+table.logs td a { text-decoration: none; }
+.msg { font-family: var(--mono); font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.msg mark { background: color-mix(in srgb, var(--warn) 35%, transparent); color: inherit; border-radius: 2px; }
+.doc summary { cursor: pointer; color: var(--muted); font-size: 11px; margin-top: 2px; width: max-content; }
+.doc pre { margin: 4px 0 0; padding: 8px; max-height: 360px; overflow: auto; background: var(--surface-2); border-radius: 4px; }
+
+@media (max-width: 640px) {
+  .topbar, main { padding-left: 16px; padding-right: 16px; }
+  .log-search, .combo, .log-search #q { flex-basis: 100%; }
+}

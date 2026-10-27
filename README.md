@@ -10,6 +10,8 @@ application credential. A portal page at `/` links to each tool:
 | `/octavia/`    | [Octavia load balancers](#octavia-load-balancers): look up a load balancer by IP or DNS name and draw its topology |
 | `/aggregates/` | [Host aggregates](#host-aggregates): every Nova aggregate and its hypervisors |
 | `/usage/`      | [Hypervisor usage](#hypervisor-usage): instances and vCPUs per hypervisor, oversubscription, instances by flavor |
+| `/instance/`   | [Instance network](#instance-network): look up an instance by ID or name and draw its networks, routers, security groups, volumes and hypervisor |
+| `/logs/`       | [Log search](#log-search): search the cloud's logs in OpenSearch with a regular expression, optionally on one hypervisor or control node |
 
 Every page has the same navigation bar, which shows the cloud and region in
 use. Pages are built from live OpenStack queries, so some take a while.
@@ -27,7 +29,8 @@ Contents:
 * [Installing](#installing) with `deploy/install.sh`
 * [Configuration](#configuration)
 * The tools: [Octavia load balancers](#octavia-load-balancers),
-  [Host aggregates](#host-aggregates), [Hypervisor usage](#hypervisor-usage)
+  [Host aggregates](#host-aggregates), [Hypervisor usage](#hypervisor-usage),
+  [Instance network](#instance-network), [Log search](#log-search)
 * [Debugging OpenStack API calls](#debugging-openstack-api-calls),
   [Troubleshooting](#troubleshooting)
 * [Development](#development) and [Adding a tool](#adding-a-tool)
@@ -46,7 +49,9 @@ OSVIZ_MOCK=1 OSVIZ_MOCK_DELAY=5 flask --app wsgi run   # demo data that takes 5 
 ```
 
 Open http://127.0.0.1:5000/ and try
-http://127.0.0.1:5000/octavia/?q=203.0.113.25.
+http://127.0.0.1:5000/octavia/?q=203.0.113.25 and
+http://127.0.0.1:5000/instance/?q=web-01 (or `?q=app`, a name two demo
+instances share) and http://127.0.0.1:5000/logs/?host=ctl-01&q=No+valid+host&window=24h.
 
 To point a local run at a real cloud, use any openstacksdk configuration,
 e.g. `OS_CLOUD=mycloud flask --app wsgi run`.
@@ -72,6 +77,8 @@ summary on each tool's card.
 |---|---|---|
 | Host aggregates | `admin` | Listing aggregates, hypervisors and compute services is admin-only in Nova's default policy |
 | Hypervisor usage | `admin` | Lists every server in every project, hypervisors, aggregates, Keystone projects and Placement inventories |
+| Instance network | `reader`, or `admin` for every project | Reads the instance, its ports, networks, subnets, routers, security groups, floating IPs and volumes. A project `reader` only finds its own project's instances, and sees no hypervisor, L3 or DHCP agents, or port bindings (the nodes running routers and DHCP), which are admin-only. |
+| Log search | `admin` for host suggestions | Suggests hosts from Nova compute services, Neutron agents and Cinder services, which are admin-only by default. Without them the host box still works, with no suggestions. The logs themselves are read with separate [OpenSearch credentials](#opensearch-credentials). |
 | Octavia load balancers | `reader` and `load-balancer_global_observer`, or `admin` | Reads Octavia, Neutron ports and floating IPs, and Nova servers. A plain `reader` only sees its own project's load balancers. Amphora details always need `admin`. |
 
 So for the whole suite, create the credential with the **`admin`** role,
@@ -85,8 +92,10 @@ keep an admin credential on the server, either:
   `os_compute_api:os-hypervisors:list-detail`,
   `os_compute_api:os-services:list` and
   `os_compute_api:servers:detail:get_all_tenants`, plus Placement and
-  Keystone project listing for the usage tool. Check the rule names for your
-  release with `oslopolicy-policy-generator --namespace nova`.
+  Keystone project listing for the usage tool. The instance tool's agent
+  nodes also need Neutron's `get_dhcp-agents`, `get_l3-agents` and
+  `get_port:binding:host_id`. Check the rule names for your release with
+  `oslopolicy-policy-generator --namespace nova` (and `--namespace neutron`).
 
 Create the credential as a **dedicated service user**, not as a person, if
 you can. An application credential stops working when the user who created
@@ -179,6 +188,8 @@ openstack aggregate list                           # aggregates and usage tools
 openstack hypervisor list
 openstack server list --all-projects --limit 1     # usage tool
 openstack project list                             # usage tool (project names)
+openstack network agent list                       # instance tool (L3 and DHCP nodes)
+openstack volume list --all-projects --limit 1     # instance tool
 ```
 
 `openstack resource provider list` also checks Placement, but it needs the
@@ -204,13 +215,16 @@ openstack project list                             # usage tool (project names)
   Neutron and Octavia endpoints
 * an application credential in a `clouds.yaml` (see
   [OpenStack credentials](#openstack-credentials))
+* for the log search tool, network access to the OpenSearch REST API and
+  [OpenSearch credentials](#opensearch-credentials)
 
 ### With deploy/install.sh
 
 Run the installer as root from a checkout of this repository:
 
 ```bash
-sudo deploy/install.sh --server-name osviz.example.com --clouds-yaml ./clouds.yaml
+sudo deploy/install.sh --server-name osviz.example.com --clouds-yaml ./clouds.yaml \
+    --opensearch-config ./opensearch.yaml
 ```
 
 Re-run it to deploy a new version. It's safe to repeat, and it:
@@ -223,15 +237,18 @@ Re-run it to deploy a new version. It's safe to repeat, and it:
 4. installs `/etc/osviz/clouds.yaml` (`root:osviz`, `0640`) from
    `--clouds-yaml`. An existing file is kept, and if there's none it installs
    a placeholder and warns you to fill it in.
-5. checks the credentials **as the service will read them**, as user `osviz`
+5. installs `/etc/osviz/opensearch.yaml` (`root:osviz`, `0640`) from
+   `--opensearch-config` in the same way, warning about a placeholder only
+   when the log search tool is enabled
+6. checks the credentials **as the service will read them**, as user `osviz`
    with the service's groups, and reports any configuration problem
-6. installs `/etc/systemd/system/osviz.service` with your options filled in,
+7. installs `/etc/systemd/system/osviz.service` with your options filled in,
    then enables and restarts it
-7. installs the nginx site (`sites-available` + `sites-enabled` on
+8. installs the nginx site (`sites-available` + `sites-enabled` on
    Debian/Ubuntu, `conf.d` elsewhere), then runs `nginx -t` and reloads nginx.
    An existing site file that differs, e.g. because you added access rules,
    is **kept**. `--force-nginx` replaces it after saving a timestamped backup.
-8. checks `/healthz`, first on gunicorn's socket and then through nginx, and
+9. checks `/healthz`, first on gunicorn's socket and then through nginx, and
    ends with a summary of any warnings
 
 | Option | Purpose |
@@ -239,6 +256,7 @@ Re-run it to deploy a new version. It's safe to repeat, and it:
 | `--server-name NAME` | nginx `server_name` (default: this host's FQDN) |
 | `--clouds-yaml FILE` | install FILE as `/etc/osviz/clouds.yaml` |
 | `--cloud NAME` | `clouds.yaml` entry to use (default `osviz`) |
+| `--opensearch-config FILE` | install FILE as `/etc/osviz/opensearch.yaml` (the log search tool's settings) |
 | `--horizon-url URL` | link resources to Horizon (`OSVIZ_HORIZON_URL`) |
 | `--tools LIST` | enable only these tools, e.g. `octavia,usage` (`OSVIZ_TOOLS`) |
 | `--prefix DIR` | install directory (default `/opt/osviz`) |
@@ -264,11 +282,12 @@ These are the steps the installer automates:
 ```bash
 sudo useradd --system --home-dir /opt/osviz --shell /usr/sbin/nologin osviz
 sudo mkdir -p /opt/osviz /etc/osviz
-sudo cp -r wsgi.py osviz octavia_viz aggregate_viz usage_viz requirements.txt /opt/osviz/
+sudo cp -r wsgi.py osviz octavia_viz aggregate_viz usage_viz instance_viz logs_viz requirements.txt /opt/osviz/
 sudo python3 -m venv /opt/osviz/venv
 sudo /opt/osviz/venv/bin/pip install -r /opt/osviz/requirements.txt
 
 sudo install -m 0640 -o root -g osviz ./clouds.yaml /etc/osviz/clouds.yaml
+sudo install -m 0640 -o root -g osviz ./opensearch.yaml /etc/osviz/opensearch.yaml
 
 sudo cp deploy/osviz.service /etc/systemd/system/
 sudo systemctl daemon-reload && sudo systemctl enable --now osviz
@@ -278,7 +297,7 @@ sudo ln -s /etc/nginx/sites-available/osviz /etc/nginx/sites-enabled/
 sudo nginx -t && sudo systemctl reload nginx
 
 curl -s http://localhost/healthz -H 'Host: osviz.example.com'
-# {"status":"ok","tools":["octavia","aggregates","usage"]}
+# {"status":"ok","tools":["octavia","aggregates","usage","instance","logs"]}
 ```
 
 Copy `osviz` and **every package listed in `TOOL_MODULES`**
@@ -290,8 +309,8 @@ Copy `osviz` and **every package listed in `TOOL_MODULES`**
 * **gunicorn** runs as user `osviz` and listens on
   `/run/osviz/gunicorn.sock`. The unit's `Group=www-data` makes nginx able to
   use the socket. Because that replaces the user's own group,
-  `SupplementaryGroups=osviz` keeps `/etc/osviz/clouds.yaml` (`root:osviz`,
-  `0640`) readable.
+  `SupplementaryGroups=osviz` keeps `/etc/osviz/clouds.yaml` and
+  `/etc/osviz/opensearch.yaml` (`root:osviz`, `0640`) readable.
 * **nginx** proxies the whole site, static files included, to that socket.
   Flask serves static files with a one-hour cache header, so new tools need
   no nginx change. The site file also shows how to serve the suite under a
@@ -322,6 +341,7 @@ local runs:
 | `OSVIZ_HORIZON_URL`     | Horizon base URL, e.g. `https://horizon.example.com/dashboard`; links resources to Horizon |
 | `OSVIZ_USAGE_CACHE_MINUTES` | How long the usage tool reuses collected data (default 15; `0` = until refreshed) |
 | `OSVIZ_CACHE_DIR`       | Where the usage cache lives (default: systemd `CacheDirectory`, else `~/.cache/osviz`) |
+| `OSVIZ_OPENSEARCH_CONFIG` | The log search tool's settings file (default `/etc/osviz/opensearch.yaml`) |
 | `OSVIZ_DEBUG`           | `1` logs every OpenStack API request; `http` also logs headers and bodies |
 | `OSVIZ_MOCK`            | `1` serves built-in demo data in every tool         |
 | `OSVIZ_MOCK_DELAY`      | Seconds the demo data takes to "query OpenStack" (default 0) |
@@ -462,6 +482,210 @@ its progress. The header shows how old the data is. Problems found while
 collecting, such as a hypervisor with no Placement resource provider, are
 listed under "warnings while collecting".
 
+## Instance network
+
+Served at `/instance/`. Enter an instance's **ID or name**. Names are matched
+exactly, in every project the credential can list, falling back to a
+case-insensitive match. If several instances have the name, a list shows each
+one's name, ID, **project name**, status, addresses, hypervisor and creation
+time; choose one to see its diagram.
+
+The diagram runs top to bottom:
+
+* **Routers** with an interface on any of the instance's networks, with the
+  external gateway, and chips for the **nodes running the router**: each L3
+  agent's host with its HA state (active/standby) or DVR mode, or for OVN, the
+  chassis bound to the router's gateway port.
+* **Networks and subnets**: each network beside the subnets that the instance
+  or a router uses (any others are listed in the network's details). Each
+  subnet has chips for the **nodes running its DHCP**, from the Neutron DHCP
+  ports and agents, or says DHCP is off or no agent was found (as with OVN,
+  where each compute node answers DHCP itself).
+* **Ports**: the instance's interfaces, with floating IPs, and a warning chip
+  when port security is off.
+* The **instance**, with its flavor and image.
+* **Security groups**, the **hypervisor** (state, aggregates, availability
+  zone) and attached **volumes** (size, type, device, boot volume).
+
+Lines join routers to the subnets they're on, subnets to ports, ports to the
+instance, and the instance to its security groups, hypervisor and volumes.
+Cards show only a name and status; **hover over a card or chip** for its
+details, such as security group rules, subnet pools and DNS, agent heartbeats,
+or every field Nova or Neutron returned. **Click** to keep the details open
+(close with ×, Esc or a click elsewhere). With `OSVIZ_HORIZON_URL` set, the
+details link to Horizon.
+
+Parts the credential isn't allowed to read are left out, with a warning
+above the diagram, rather than failing the lookup.
+`GET /instance/api/lookup?q=<id or name>` returns the matches, and for a single
+match the raw topology, as JSON.
+
+## Log search
+
+Served at `/logs/`. It searches the logs your cloud ships to OpenSearch, with
+two boxes:
+
+* **Host**: optional. Limits the search to one hypervisor or control node.
+  As you type, it suggests the hosts OpenStack knows, labelled `hypervisor`
+  (running `nova-compute`) or `control`, with the services each runs. Use
+  the arrow keys and Enter, or click, to pick one. The suggestions come from
+  Nova compute services, Neutron agents and Cinder services and are cached
+  for 10 minutes. Any host name can be typed. The logs may use the short name
+  or the FQDN: `compute-01` also finds `compute-01.example.com`, and the
+  reverse.
+* **Regular expression**: optional, but at least one of the two boxes is
+  needed. It is matched anywhere in the message field, so `No valid host`
+  finds lines containing that text.
+
+Choose how far back to search (15 minutes to 30 days, default 1 hour) and
+whether to ignore case. The newest matches are listed (200 by default), with
+the matching text highlighted. Each line shows the full OpenSearch document
+under **Document**, and its host links to the same search on that host only.
+`GET /logs/api/search?host=…&q=…&window=1h&ci=1` returns the result as JSON, and
+`GET /logs/api/hosts?q=…` returns the suggestions.
+
+The expression uses OpenSearch's Lucene regular expression syntax, not
+Python's or PCRE:
+
+* `.` `*` `+` `?` `|` `( )` `[ ]` `{ }` and `\` work as usual. `"` is
+  special, so escape it as `\"`.
+* There are no anchors: `^` and `$` aren't supported. The tool wraps the
+  expression in `.*( ).*`, so it matches anywhere.
+* The optional Lucene operators are off, so `@ & ~ < > #` are plain
+  characters.
+* If the message field is **analysed text** (the usual `message`), the
+  expression is matched against **single words** after analysis. `timed out`
+  then matches nothing, but `time[sd]` does. To match across whole lines,
+  set `message: message.keyword` in the settings, if your mapping has one.
+  Lines longer than that field's `ignore_above` (often 256) aren't indexed
+  there and won't be found.
+
+Regular expressions starting with `.*` can't use the index, so a search reads
+every term in the time window. Narrow the window or pick a host if a search
+is slow.
+
+### OpenSearch credentials
+
+The tool reads OpenSearch with its own credentials, not the OpenStack ones:
+a **username and password** (HTTP basic auth), which works on any OpenSearch
+version, or on OpenSearch 3.7 and later an [API key](#an-api-key-opensearch-37).
+Give it a dedicated user that can only read the log indices.
+
+#### A read-only user
+
+With the Security plugin's internal user database (on by default), a
+security administrator creates a role, a user and the mapping between them
+with the REST API:
+
+```bash
+OS=https://opensearch.example.com:9200
+PW=$(openssl rand -base64 24)    # the new user's password; keep it for opensearch.yaml
+
+curl -u admin -X PUT "$OS/_plugins/_security/api/roles/osviz_logs_read" \
+  -H 'Content-Type: application/json' -d '{
+    "cluster_permissions": ["cluster_composite_ops_ro"],
+    "index_permissions": [{"index_patterns": ["logs-*"], "allowed_actions": ["read"]}]
+  }'
+curl -u admin -X PUT "$OS/_plugins/_security/api/internalusers/osviz" \
+  -H 'Content-Type: application/json' \
+  -d "{\"password\": \"$PW\", \"description\": \"osviz log search (read-only)\"}"
+curl -u admin -X PUT "$OS/_plugins/_security/api/rolesmapping/osviz_logs_read" \
+  -H 'Content-Type: application/json' -d '{"users": ["osviz"]}'
+
+curl -u "osviz:$PW" "$OS/logs-*/_search?size=0"   # check: the user can search
+```
+
+List every index pattern the tool searches in `index_patterns`. If the
+cluster enforces a password policy that the generated password fails, add a
+symbol to it. If your internal users are managed in `internal_users.yml`
+and `roles.yml` with `securityadmin.sh`, add the same entries there instead.
+Any account the cluster's authentication backends accept over basic auth
+also works, e.g. an LDAP or Active Directory service account mapped to a
+read-only role.
+
+Put the user in the settings file:
+
+```yaml
+username: osviz
+password: "…"        # quote it if it contains : # ' " or starts with a symbol
+```
+
+To **change the password**, run the `internalusers` `PUT` again with a new
+one, then update `opensearch.yaml`. The file is re-read when it changes, so
+no restart is needed.
+
+#### An API key (OpenSearch 3.7+)
+
+Instead of a user, the tool can authenticate with an **API key**, sent as
+`Authorization: ApiKey <key>`. API keys need **OpenSearch 3.7 or later**, with the feature enabled in the Security
+plugin's `config.yml`:
+
+```yaml
+config:
+  dynamic:
+    api_tokens:
+      enabled: true
+```
+
+Apply it with `securityadmin.sh`. Only a **security administrator** (a user
+with `cluster:admin/plugins/security/api_token`) can create keys.
+`deploy/opensearch-token.py` creates one. It needs only Python 3, so run it
+from a checkout on any machine that can reach OpenSearch. Give it the
+OpenSearch API URL; it prompts for the username and password:
+
+```bash
+deploy/opensearch-token.py https://opensearch.example.com:9200 --index 'logs-*' --output opensearch.yaml
+# OpenSearch username: admin
+# Password for admin:
+# Checked: the key can search logs-* (10000+ documents)
+# Wrote opensearch.yaml. Install it with:
+#   sudo deploy/install.sh --opensearch-config opensearch.yaml
+```
+
+The key is **read-only**: `read` on the given index patterns (`--index` can
+be repeated) and `cluster_composite_ops_ro`. The script tests it with a
+search. Without `--output`, it prints only the key. Other options:
+
+| Option | Purpose |
+|---|---|
+| `--index PATTERN` | index pattern the key may read (repeatable; default `logs-*`) |
+| `--days N` | how long the key is valid (default 90, OpenSearch's usual maximum) |
+| `--name NAME` | key name (default `osviz-<host>-<date>`); names can't be reused |
+| `--cacert FILE` / `--insecure` | verify OpenSearch's certificate with FILE, or not at all |
+| `--username USER` | don't prompt for the username |
+| `--output FILE` / `--force` | write a complete `opensearch.yaml` (mode 0600) / overwrite it |
+
+With `--output`, the file has `api_key:` instead of `username:` and
+`password:`; set one or the other, not both. **Keys expire.** Before then,
+create a new one and install it. The file is
+re-read when it changes, so no restart is needed. Revoke the old key with
+`DELETE /_plugins/_security/api/apitokens/<id>` (the id is in the file's
+comments) or in OpenSearch Dashboards.
+
+### Settings
+
+`/etc/osviz/opensearch.yaml` (`root:osviz`, `0640`, or
+`OSVIZ_OPENSEARCH_CONFIG`). The full example is in
+`deploy/opensearch.yaml.example`:
+
+```yaml
+url: https://opensearch.example.com:9200
+username: osviz
+password: "…"               # or, instead of both: api_key: "os_…" (OpenSearch 3.7+)
+index: "logs-*"             # comma-separated patterns
+verify: true                # or false, or a CA bundle path
+timeout: 30                 # seconds
+max_results: 200
+fields:
+  timestamp: "@timestamp"
+  host: host.name           # must be a keyword field
+  message: message          # or message.keyword to match whole lines
+```
+
+Set `fields` to your log documents' field names, e.g. `host: hostname` for
+syslog-style documents. The page shows the index, the user and the fields
+in use, never the password or key.
+
 ## Debugging OpenStack API calls
 
 Set `OSVIZ_DEBUG=1` to log every HTTP request the suite makes to OpenStack,
@@ -528,6 +752,18 @@ service with `systemctl`. For another location, run
 tool's roles. See [Which roles it needs](#which-roles-it-needs), or disable the
 tool with `--tools`.
 
+**Log search: `… opensearch.yaml does not exist` or `… is not readable`**:
+install the settings with `--opensearch-config FILE`, as `root:osviz`
+`0640`. **`OpenSearch refused the credentials for user … (401)`**: the
+username or password is wrong (or, for an API key, it has expired or been
+revoked). Test with `curl -u osviz "$OS/logs-*/_search?size=0"`. **`User …
+may not search … (403)`**: the user's role doesn't cover every pattern in
+`index:`; add them to the role's `index_patterns`, or for an API key create
+one with the right `--index`. **`OpenSearch rejected the search`**: usually an invalid
+regular expression (see the syntax above). **No host suggestions**: the
+OpenStack credential can't list compute services or agents; the warning
+appears in `/logs/api/hosts`, and typed host names still work.
+
 **The site returns 502**: gunicorn isn't answering. See
 `journalctl -u osviz -n 50`. On SELinux systems, nginx may be denied the
 socket; check `ausearch -m avc -c nginx`.
@@ -546,7 +782,9 @@ osviz/static/               colour tokens, navigation, portal and loading-overla
 octavia_viz/                Octavia tool: resolve, backend, viewmodel, mock, templates, static
 aggregate_viz/              aggregates tool: backend, viewmodel, mock, templates, static
 usage_viz/                  usage tool: model, backend (background collection, file cache), mock, templates, static
-deploy/                     install.sh, systemd unit, nginx site, clouds.yaml example
+instance_viz/               instance tool: backend, viewmodel (cards, popups, edges), mock, templates, static
+logs_viz/                   log search tool: config (opensearch.yaml), backend (OpenSearch query, host list), viewmodel, mock, templates, static
+deploy/                     install.sh, systemd unit, nginx site, clouds.yaml and opensearch.yaml examples, opensearch-token.py
 tests/                      pytest suite (demo data and fake SDK connections; no cloud needed)
 ```
 
@@ -576,8 +814,13 @@ pytest
 
 * The Octavia tool matches the primary VIP and floating IPs. Octavia's
   `additional_vips` can't be used as a list filter, so they aren't matched.
-* The Octavia and aggregates tools query the APIs live, with no caching. A
-  large load balancer makes one Neutron query per member, and one Nova query
-  per distinct instance.
+* The Octavia, aggregates and instance tools query the APIs live, with no
+  caching. A large load balancer makes one Neutron query per member, and one
+  Nova query per distinct instance.
+* The instance tool shows routers attached to the instance's networks by an
+  interface, not routers whose gateway is on them, which on a provider
+  network could be hundreds.
+* The log search tool shows at most `max_results` lines (the newest), with
+  no paging, and the time window is relative to now.
 * The aggregates page renders every hypervisor, with its instance list, in
   one response, so it gets large on clouds with thousands of hypervisors.

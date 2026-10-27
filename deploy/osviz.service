@@ -28,6 +28,9 @@ Environment=OS_CLOUD=osviz
 # Optional: Horizon links, and enabling only some tools.
 #Environment=OSVIZ_HORIZON_URL=https://horizon.example.com/dashboard
 #Environment=OSVIZ_TOOLS=octavia,aggregates,usage
+# The log search tool's OpenSearch URL and API key (root:osviz 0640, like
+# clouds.yaml; this is the default path).
+#Environment=OSVIZ_OPENSEARCH_CONFIG=/etc/osviz/opensearch.yaml
 # How long the usage tool reuses collected data (minutes; 0 = until refreshed).
 #Environment=OSVIZ_USAGE_CACHE_MINUTES=15
 # Log every OpenStack API request (1), or also full headers/bodies (http).

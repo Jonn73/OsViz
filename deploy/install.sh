@@ -3,6 +3,7 @@
 #
 #   code + virtualenv   /opt/osviz           (every package in TOOL_MODULES is copied)
 #   credentials         /etc/osviz/clouds.yaml (root:osviz 0640; never overwritten)
+#   log search          /etc/osviz/opensearch.yaml (root:osviz 0640; never overwritten)
 #   service             /etc/systemd/system/osviz.service (gunicorn, user osviz)
 #   nginx site          sites-available/osviz or conf.d/osviz.conf
 #
@@ -21,6 +22,7 @@ ETC=/etc/osviz
 CLOUD=osviz
 SERVER_NAME=""
 CLOUDS_YAML=""
+OPENSEARCH_CONFIG=""
 NGINX_GROUP=""
 HORIZON_URL=""
 TOOLS=""
@@ -44,6 +46,9 @@ gunicorn under systemd behind nginx. Re-run it to deploy a new version.
   --clouds-yaml FILE     install FILE as $ETC/clouds.yaml (an existing one is kept
                          unless this is given; a placeholder is installed if none)
   --cloud NAME           clouds.yaml entry to use (OS_CLOUD; default: $CLOUD)
+  --opensearch-config FILE
+                         install FILE as $ETC/opensearch.yaml for the log search tool
+                         (made by deploy/opensearch-token.py; kept like clouds.yaml)
   --horizon-url URL      link resources to Horizon (OSVIZ_HORIZON_URL)
   --tools LIST           only enable these tools, e.g. octavia,usage (OSVIZ_TOOLS)
   --prefix DIR           install directory (default: $PREFIX)
@@ -66,6 +71,7 @@ while [[ $# -gt 0 ]]; do
     --server-name) SERVER_NAME=${2:?}; shift 2 ;;
     --clouds-yaml) CLOUDS_YAML=${2:?}; shift 2 ;;
     --cloud) CLOUD=${2:?}; shift 2 ;;
+    --opensearch-config) OPENSEARCH_CONFIG=${2:?}; shift 2 ;;
     --horizon-url) HORIZON_URL=${2:?}; shift 2 ;;
     --tools) TOOLS=${2:?}; shift 2 ;;
     --prefix) PREFIX=${2:?}; shift 2 ;;
@@ -151,6 +157,9 @@ info "tools: ${TOOL_PACKAGES[*]}"
 
 if [[ -n $CLOUDS_YAML && ! -r $CLOUDS_YAML ]]; then
   die "can't read $CLOUDS_YAML"
+fi
+if [[ -n $OPENSEARCH_CONFIG && ! -r $OPENSEARCH_CONFIG ]]; then
+  die "can't read $OPENSEARCH_CONFIG"
 fi
 
 if live; then
@@ -246,6 +255,28 @@ else
 fi
 if [[ -f $DESTDIR$ETC/clouds.yaml ]] && grep -q REPLACE_ME "$DESTDIR$ETC/clouds.yaml"; then
   warn "$ETC/clouds.yaml still contains REPLACE_ME placeholders"
+fi
+
+# ---------------------------------------------------------------------------
+step "Log search settings $ETC/opensearch.yaml"
+# ---------------------------------------------------------------------------
+# Only worth a warning when the log search tool is enabled.
+LOGS_ENABLED=0
+[[ -z $TOOLS || ,$TOOLS, == *,logs,* ]] && LOGS_ENABLED=1
+if [[ -n $OPENSEARCH_CONFIG ]]; then
+  put_file "$OPENSEARCH_CONFIG" "$ETC/opensearch.yaml" 0640 root "$SERVICE" || true
+elif [[ -f $DESTDIR$ETC/opensearch.yaml ]]; then
+  info "keeping existing $ETC/opensearch.yaml"
+  if live; then run chown root:"$SERVICE" "$ETC/opensearch.yaml"; run chmod 0640 "$ETC/opensearch.yaml"; fi
+else
+  put_file "$SRC/deploy/opensearch.yaml.example" "$ETC/opensearch.yaml" 0640 root "$SERVICE" || true
+  if (( LOGS_ENABLED )); then
+    warn "$( (( DRY_RUN )) && echo "would install" || echo "installed") the example $ETC/opensearch.yaml:" \
+         "fill in the OpenSearch URL and credentials, or re-run with --opensearch-config FILE"
+  fi
+fi
+if (( LOGS_ENABLED )) && [[ -f $DESTDIR$ETC/opensearch.yaml ]] && grep -q REPLACE_ME "$DESTDIR$ETC/opensearch.yaml"; then
+  warn "$ETC/opensearch.yaml still contains REPLACE_ME placeholders (the log search tool won't work)"
 fi
 
 # ---------------------------------------------------------------------------

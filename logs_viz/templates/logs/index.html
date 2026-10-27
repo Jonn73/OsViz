@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% if form.host or form.q %}{{ form.host }}{% if form.host and form.q %} · {% endif %}{{ form.q }} · {% endif %}Log search · OpenStack Visualiser</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='osviz.css') }}">
+  <link rel="stylesheet" href="{{ url_for('logs.static', filename='logs.css') }}">
+  <script>document.documentElement.classList.add("js");</script>
+</head>
+<body>
+  {% include "osviz/_nav.html" %}
+  <header class="topbar">
+    <h1><a href="{{ url_for('logs.index') }}">Log search</a></h1>
+    <form class="log-search" method="get" action="{{ url_for('logs.index') }}" data-loading="Searching OpenSearch…">
+      <div class="combo">
+        <label for="host" class="visually-hidden">Host</label>
+        <input id="host" name="host" type="text" value="{{ form.host }}" placeholder="Host: hypervisor or control node (optional)"
+               role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="host-list"
+               autocomplete="off" spellcheck="false" maxlength="253"
+               data-suggest="{{ url_for('logs.api_hosts') }}"{% if not view %} autofocus{% endif %}>
+        <ul id="host-list" class="combo-list" role="listbox" aria-label="Matching hosts" hidden></ul>
+      </div>
+      <label for="q" class="visually-hidden">Regular expression</label>
+      <input id="q" name="q" type="text" class="mono" value="{{ form.q }}" placeholder="Regular expression, e.g. No valid host|timed? ?out"
+             autocomplete="off" spellcheck="false" maxlength="990">
+      <label for="window" class="visually-hidden">Time window</label>
+      <select id="window" name="window" title="How far back to search">
+        {% for value, label in windows.items() %}<option value="{{ value }}"{% if value == form.window %} selected{% endif %}>Last {{ label }}</option>{% endfor %}
+      </select>
+      <input type="hidden" name="ci" value="0">
+      <label class="check"><input type="checkbox" name="ci" value="1"{% if form.ci %} checked{% endif %}> Ignore case</label>
+      <button type="submit">Search</button>
+    </form>
+  </header>
+
+  <main>
+    {% if problem %}<div class="alert">{{ problem }}</div>{% endif %}
+    {% if error %}<div class="alert">{{ error }}</div>{% endif %}
+
+    {% if not view and not error %}
+      <section class="intro">
+        <p>Search the logs in OpenSearch. Start typing in the host box to choose a hypervisor or control node
+          from the hosts OpenStack knows (any host name is accepted), enter a regular expression to look for, or
+          both. The newest {{ settings.max_results if settings else "" }} matches are shown.</p>
+        <p>The expression uses OpenSearch's
+          <a href="https://docs.opensearch.org/latest/query-dsl/regex-syntax/" rel="noopener">Lucene syntax</a>
+          and is matched anywhere in the message: <code>.</code> <code>*</code> <code>+</code> <code>?</code>
+          <code>|</code> <code>( )</code> <code>[ ]</code> <code>{ }</code> work as usual, but there are no
+          anchors (<code>^ $</code>), and <code>@ &amp; ~ &lt; &gt; #</code> are plain characters. When the
+          message field is analysed text, the expression is matched against single words.</p>
+      </section>
+    {% endif %}
+
+    {% if settings %}
+    <p class="settings muted small">
+      Index <code>{{ settings.index }}</code> on {{ settings.url }} as {{ settings.auth }} · host field <code>{{ settings.host_field }}</code>
+      · matching <code>{{ settings.message_field }}</code>
+    </p>
+    {% endif %}
+
+    {% if view %}
+      {% for w in view.warnings %}<div class="alert alert-soft">{{ w }}</div>{% endfor %}
+      <p class="summary">
+        <strong>{{ view.total_text }}</strong> match{{ "" if view.total == 1 else "es" }}
+        in the last {{ windows[form.window] }}{% if form.host %} on <strong>{{ form.host }}</strong>{% endif %}
+        {% if view.truncated %} · showing the newest {{ view.rows|length }}{% endif %}
+        {% if view.took is not none %}<span class="muted"> · {{ view.took }} ms</span>{% endif %}
+      </p>
+      {% if view.rows %}
+      <div class="table-scroll">
+        <table class="grid logs">
+          <thead><tr><th>Time</th><th>Host</th><th>Message</th></tr></thead>
+          <tbody>
+            {% for r in view.rows %}
+            <tr>
+              <td class="mono nowrap">{{ r.time }}</td>
+              <td class="nowrap">{% if r.host %}<a href="{{ url_for('logs.index', host=r.host, q=form.q, window=form.window, ci=1 if form.ci else 0) }}"
+                     title="Search this host only">{{ r.host }}</a>{% endif %}</td>
+              <td>
+                <div class="msg">{% for s in r.segments %}{% if s.mark %}<mark>{{ s.text }}</mark>{% else %}{{ s.text }}{% endif %}{% endfor %}</div>
+                <details class="doc"><summary>Document</summary><div class="muted small">{{ r.where }}</div><pre>{{ r.doc }}</pre></details>
+              </td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      {% else %}
+        <p class="empty">No log lines match. Try a longer time window{% if form.host %}, check the host name{% endif %}, or loosen the expression.</p>
+      {% endif %}
+    {% endif %}
+  </main>
+  <script src="{{ url_for('logs.static', filename='logs.js') }}" defer></script>
+</body>
+</html>
