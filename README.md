@@ -213,7 +213,7 @@ openstack volume list --all-projects --limit 1     # instance tool
 ### Requirements
 
 * Linux with systemd
-* nginx
+* nginx, and `openssl` (for a temporary certificate until you have a real one)
 * Python 3.10 or newer, with `venv` (on Debian/Ubuntu, the `python3-venv` package)
 * network access from the host to the cloud's Keystone, Nova, Placement,
   Neutron and Octavia endpoints
@@ -248,12 +248,16 @@ Re-run it to deploy a new version. It's safe to repeat, and it:
    with the service's groups, and reports any configuration problem
 7. installs `/etc/systemd/system/osviz.service` with your options filled in,
    then enables and restarts it
-8. installs the nginx site (`sites-available` + `sites-enabled` on
+8. sets up the [TLS certificate](#https-and-certificates) in
+   `/etc/osviz/tls/` and the ACME webroot `/var/www/letsencrypt`
+9. installs the nginx site (`sites-available` + `sites-enabled` on
    Debian/Ubuntu, `conf.d` elsewhere), then runs `nginx -t` and reloads nginx.
-   An existing site file that differs, e.g. because you added access rules,
-   is **kept**. `--force-nginx` replaces it after saving a timestamped backup.
-9. checks `/healthz`, first on gunicorn's socket and then through nginx, and
-   ends with a summary of any warnings
+   It serves HTTPS on port 443; port 80 redirects to it, except for ACME
+   challenges. An existing site file that differs, e.g. because you added
+   access rules, is **kept**. `--force-nginx` replaces it after saving a
+   timestamped backup.
+10. checks `/healthz`, first on gunicorn's socket and then through nginx over
+   HTTPS (and that port 80 redirects), and ends with a summary of any warnings
 
 | Option | Purpose |
 |---|---|
@@ -261,6 +265,7 @@ Re-run it to deploy a new version. It's safe to repeat, and it:
 | `--clouds-yaml FILE` | install FILE as `/etc/osviz/clouds.yaml` |
 | `--cloud NAME` | `clouds.yaml` entry to use (default `osviz`) |
 | `--opensearch-config FILE` | install FILE as `/etc/osviz/opensearch.yaml` (the log search tool's settings) |
+| `--tls-cert FILE`, `--tls-key FILE` | the HTTPS certificate (full chain) and key, if not from Let's Encrypt |
 | `--horizon-url URL` | link resources to Horizon (`OSVIZ_HORIZON_URL`) |
 | `--tools LIST` | enable only these tools, e.g. `octavia,usage` (`OSVIZ_TOOLS`) |
 | `--prefix DIR` | install directory (default `/opt/osviz`) |
@@ -279,6 +284,40 @@ topology, and holds a credential that may be an admin one. Use the
 `allow`/`deny` or `auth_basic` lines in the nginx site, or put the site
 behind your SSO proxy.
 
+### HTTPS and certificates
+
+nginx serves the suite on **port 443** only. Port 80 answers ACME HTTP-01
+challenges (`/.well-known/acme-challenge/`, from `/var/www/letsencrypt`) and
+redirects everything else to `https://`. The site reads its certificate from
+`/etc/osviz/tls/fullchain.pem` and `privkey.pem`, which the installer links
+to the real files. On each run it uses, in order:
+
+1. `--tls-cert FILE --tls-key FILE`, e.g. a certificate from your own CA
+2. `/etc/letsencrypt/live/<server name>/`, once certbot has issued one
+3. the certificate it linked or made before
+4. otherwise a **temporary self-signed** certificate (30 days), so that
+   nginx can start and answer the ACME challenge. Browsers warn about it, and
+   the installer warns you too.
+
+To replace the temporary certificate with one from Let's Encrypt (or any
+ACME CA that can reach the site on port 80), once the installer has run:
+
+```bash
+sudo certbot certonly --webroot -w /var/www/letsencrypt -d osviz.example.com \
+    --deploy-hook 'systemctl reload nginx'
+sudo deploy/install.sh --server-name osviz.example.com    # links /etc/osviz/tls to it
+```
+
+certbot renews it automatically; the links follow its `live/` files and the
+deploy hook reloads nginx. For an internal ACME server, add `--server
+<directory URL>` to the certbot command. Once HTTPS works, you can enable the
+commented `Strict-Transport-Security` header in the site.
+
+An existing site file from before HTTPS is kept, like any locally edited one,
+and the installer warns that it doesn't serve HTTPS. Re-run with
+`--force-nginx` to replace it, then add your access rules again (they now go
+in the `listen 443` server block).
+
 ### Manual install
 
 These are the steps the installer automates:
@@ -296,11 +335,14 @@ sudo install -m 0640 -o root -g osviz ./opensearch.yaml /etc/osviz/opensearch.ya
 sudo cp deploy/osviz.service /etc/systemd/system/
 sudo systemctl daemon-reload && sudo systemctl enable --now osviz
 
-sudo cp deploy/nginx-osviz.conf /etc/nginx/sites-available/osviz   # set server_name
+sudo mkdir -p /var/www/letsencrypt /etc/osviz/tls
+sudo ln -s /etc/letsencrypt/live/osviz.example.com/fullchain.pem /etc/osviz/tls/fullchain.pem  # or your own
+sudo ln -s /etc/letsencrypt/live/osviz.example.com/privkey.pem /etc/osviz/tls/privkey.pem
+sudo cp deploy/nginx-osviz.conf /etc/nginx/sites-available/osviz   # set both server_name lines
 sudo ln -s /etc/nginx/sites-available/osviz /etc/nginx/sites-enabled/
 sudo nginx -t && sudo systemctl reload nginx
 
-curl -s http://localhost/healthz -H 'Host: osviz.example.com'
+curl -sk https://localhost/healthz -H 'Host: osviz.example.com'
 # {"status":"ok","tools":["octavia","aggregates","usage","instance","logs","migrations"]}
 ```
 
@@ -318,7 +360,8 @@ Copy `osviz` and **every package listed in `TOOL_MODULES`**
 * **gunicorn's control socket** is `/run/osviz/gunicorn.ctl` (mode `0600`).
   Use it to see the workers or reload them:
   `sudo -u osviz /opt/osviz/venv/bin/gunicornc -s /run/osviz/gunicorn.ctl`.
-* **nginx** proxies the whole site, static files included, to that socket.
+* **nginx** proxies the whole site, static files included, to that socket,
+  over HTTPS (port 80 only redirects and answers ACME challenges).
   Flask serves static files with a one-hour cache header, so new tools need
   no nginx change. The site file also shows how to serve the suite under a
   sub-path of another site (`X-Forwarded-Prefix`).

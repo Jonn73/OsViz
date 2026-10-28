@@ -5,7 +5,10 @@
 #   credentials         /etc/osviz/clouds.yaml (root:osviz 0640; never overwritten)
 #   log search          /etc/osviz/opensearch.yaml (root:osviz 0640; never overwritten)
 #   service             /etc/systemd/system/osviz.service (gunicorn, user osviz)
-#   nginx site          sites-available/osviz or conf.d/osviz.conf
+#   nginx site          sites-available/osviz or conf.d/osviz.conf (HTTPS; port 80
+#                       redirects, except ACME challenges from /var/www/letsencrypt)
+#   TLS certificate     /etc/osviz/tls/{fullchain,privkey}.pem (links to the real ones,
+#                       or a temporary self-signed pair until there is one)
 #
 # Safe to re-run: it updates the code, dependencies and service in place, then
 # restarts and health-checks the service. Run from a checkout of the repository:
@@ -24,6 +27,10 @@ SERVER_NAME=""
 CLOUDS_YAML=""
 OPENSEARCH_CONFIG=""
 NGINX_GROUP=""
+TLS_CERT=""
+TLS_KEY=""
+TLS_DIR=$ETC/tls
+ACME_ROOT=/var/www/letsencrypt
 HORIZON_URL=""
 TOOLS=""
 PYTHON=python3
@@ -49,6 +56,11 @@ gunicorn under systemd behind nginx. Re-run it to deploy a new version.
   --opensearch-config FILE
                          install FILE as $ETC/opensearch.yaml for the log search tool
                          (made by deploy/opensearch-token.py; kept like clouds.yaml)
+  --tls-cert FILE        certificate (full chain) for HTTPS, linked as $TLS_DIR/fullchain.pem
+  --tls-key FILE         its private key, linked as $TLS_DIR/privkey.pem. Without these,
+                         /etc/letsencrypt/live/<server name>/ is used if it exists, else
+                         the current certificate is kept, else a temporary self-signed
+                         one is made (get a real one with certbot --webroot, see README)
   --horizon-url URL      link resources to Horizon (OSVIZ_HORIZON_URL)
   --tools LIST           only enable these tools, e.g. octavia,usage (OSVIZ_TOOLS)
   --prefix DIR           install directory (default: $PREFIX)
@@ -72,6 +84,8 @@ while [[ $# -gt 0 ]]; do
     --clouds-yaml) CLOUDS_YAML=${2:?}; shift 2 ;;
     --cloud) CLOUD=${2:?}; shift 2 ;;
     --opensearch-config) OPENSEARCH_CONFIG=${2:?}; shift 2 ;;
+    --tls-cert) TLS_CERT=${2:?}; shift 2 ;;
+    --tls-key) TLS_KEY=${2:?}; shift 2 ;;
     --horizon-url) HORIZON_URL=${2:?}; shift 2 ;;
     --tools) TOOLS=${2:?}; shift 2 ;;
     --prefix) PREFIX=${2:?}; shift 2 ;;
@@ -160,6 +174,11 @@ if [[ -n $CLOUDS_YAML && ! -r $CLOUDS_YAML ]]; then
 fi
 if [[ -n $OPENSEARCH_CONFIG && ! -r $OPENSEARCH_CONFIG ]]; then
   die "can't read $OPENSEARCH_CONFIG"
+fi
+if [[ -n $TLS_CERT || -n $TLS_KEY ]]; then
+  [[ -n $TLS_CERT && -n $TLS_KEY ]] || die "--tls-cert and --tls-key go together"
+  [[ -r $TLS_CERT && -r $TLS_KEY ]] || die "can't read $TLS_CERT or $TLS_KEY"
+  TLS_CERT=$(realpath "$TLS_CERT") TLS_KEY=$(realpath "$TLS_KEY")
 fi
 
 if live; then
@@ -330,6 +349,53 @@ else
 fi
 
 # ---------------------------------------------------------------------------
+step "TLS certificate $TLS_DIR"
+# ---------------------------------------------------------------------------
+# nginx won't start without the certificate files, so there always is a pair:
+# links to the real one, or a self-signed stand-in that lets nginx serve the
+# ACME challenge on port 80 while the real one is issued.
+link_tls() {
+  local cert=$1 key=$2
+  if [[ $(readlink "$DESTDIR$TLS_DIR/fullchain.pem" 2>/dev/null) == "$cert" &&
+        $(readlink "$DESTDIR$TLS_DIR/privkey.pem" 2>/dev/null) == "$key" ]]; then
+    info "using $cert (unchanged)"
+    return
+  fi
+  run mkdir -p "$DESTDIR$TLS_DIR"
+  run ln -sfn "$cert" "$DESTDIR$TLS_DIR/fullchain.pem"
+  run ln -sfn "$key" "$DESTDIR$TLS_DIR/privkey.pem"
+  did "linked $TLS_DIR to $cert and $key"
+}
+LE_LIVE=/etc/letsencrypt/live/$SERVER_NAME
+if (( SKIP_NGINX )); then
+  info "skipped (--skip-nginx)"
+else
+  run mkdir -p "$DESTDIR$ACME_ROOT/.well-known/acme-challenge"
+  if [[ -n $TLS_CERT ]]; then
+    link_tls "$TLS_CERT" "$TLS_KEY"
+  elif [[ -f $DESTDIR$LE_LIVE/fullchain.pem && -f $DESTDIR$LE_LIVE/privkey.pem ]]; then
+    link_tls "$LE_LIVE/fullchain.pem" "$LE_LIVE/privkey.pem"
+  elif [[ -e $DESTDIR$TLS_DIR/fullchain.pem && -e $DESTDIR$TLS_DIR/privkey.pem ]]; then
+    info "keeping the current certificate ($(readlink "$DESTDIR$TLS_DIR/fullchain.pem" || echo "$TLS_DIR/fullchain.pem"))"
+  elif ! command -v openssl >/dev/null; then
+    die "no certificate for $SERVER_NAME and openssl isn't installed to make a temporary one; pass --tls-cert/--tls-key"
+  else
+    run mkdir -p "$DESTDIR$TLS_DIR"
+    run rm -f "$DESTDIR$TLS_DIR/fullchain.pem" "$DESTDIR$TLS_DIR/privkey.pem"
+    run openssl req -x509 -newkey rsa:2048 -nodes -days 30 -subj "/CN=$SERVER_NAME" \
+      -addext "subjectAltName=DNS:$SERVER_NAME" \
+      -keyout "$DESTDIR$TLS_DIR/privkey.pem" -out "$DESTDIR$TLS_DIR/fullchain.pem" 2>/dev/null
+    run chmod 0600 "$DESTDIR$TLS_DIR/privkey.pem"
+    did "made a temporary self-signed certificate for $SERVER_NAME (30 days)"
+  fi
+  if [[ ! -L $DESTDIR$TLS_DIR/fullchain.pem ]] && [[ -e $DESTDIR$TLS_DIR/fullchain.pem || $DRY_RUN == 1 ]]; then
+    warn "HTTPS uses a self-signed certificate; browsers will warn. Once nginx is up, get a real one with:" \
+         "certbot certonly --webroot -w $ACME_ROOT -d $SERVER_NAME --deploy-hook 'systemctl reload nginx'" \
+         "and re-run this script (or pass --tls-cert/--tls-key)"
+  fi
+fi
+
+# ---------------------------------------------------------------------------
 step "nginx site"
 # ---------------------------------------------------------------------------
 if (( SKIP_NGINX )); then
@@ -351,6 +417,8 @@ else
     info "compare: diff -u $SITE_DEST $SRC/deploy/nginx-osviz.conf   (or re-run with --force-nginx)"
     grep -q "proxy_read_timeout 300s" "$DESTDIR$SITE_DEST" ||
       warn "$SITE_DEST has no 'proxy_read_timeout 300s'; slow pages may be cut off (gunicorn allows 300s)"
+    grep -q "listen 443 ssl" "$DESTDIR$SITE_DEST" ||
+      warn "$SITE_DEST doesn't serve HTTPS; re-run with --force-nginx for the HTTPS site (port 80 redirects)"
   else
     if [[ -f $DESTDIR$SITE_DEST ]] && ! cmp -s "$SITE" "$DESTDIR$SITE_DEST"; then
       BACKUP="$SITE_DEST.bak.$(date +%Y%m%d%H%M%S)"
@@ -384,7 +452,7 @@ if ! live || (( DRY_RUN )) || (( NO_START )) || (( SKIP_VENV )); then
 else
   # Straight to gunicorn's socket, then through nginx with the site's server name.
   HEALTH=$("$PREFIX/venv/bin/python" - "/run/$SERVICE/gunicorn.sock" "$SERVER_NAME" "$SKIP_NGINX" <<'PY' 2>&1
-import http.client, socket, sys, time
+import http.client, socket, ssl, sys, time
 
 sock_path, server_name, skip_nginx = sys.argv[1], sys.argv[2], sys.argv[3] == "1"
 
@@ -415,19 +483,32 @@ print(f"gunicorn: {status} {body}")
 if status != 200:
     sys.exit(1)
 if not skip_nginx:
+    class SNIConnection(http.client.HTTPSConnection):
+        # Connect to 127.0.0.1 but send the site's name for SNI. The certificate
+        # isn't checked: it may still be the temporary self-signed one.
+        def connect(self):
+            http.client.HTTPConnection.connect(self)
+            ctx = ssl.create_default_context()
+            ctx.check_hostname, ctx.verify_mode = False, ssl.CERT_NONE
+            self.sock = ctx.wrap_socket(self.sock, server_hostname=server_name)
     try:
-        status, body = get(http.client.HTTPConnection("127.0.0.1", 80, timeout=10), server_name)
-        print(f"nginx:    {status} {body}")
-        sys.exit(0 if status == 200 else 2)
+        conn = http.client.HTTPConnection("127.0.0.1", 80, timeout=10)
+        conn.request("GET", "/healthz", headers={"Host": server_name})
+        r = conn.getresponse()
+        print(f"port 80:  {r.status} -> {r.getheader('Location')}")
+        redirect_ok = r.status == 301 and (r.getheader("Location") or "").startswith("https://")
+        status, body = get(SNIConnection("127.0.0.1", 443, timeout=10), server_name)
+        print(f"nginx:    {status} {body} (HTTPS)")
+        sys.exit(0 if status == 200 and redirect_ok else 2)
     except OSError as e:
-        print(f"nginx:    no answer on 127.0.0.1:80 ({e})")
+        print(f"nginx:    no answer on 127.0.0.1 ({e})")
         sys.exit(2)
 PY
   ) && rc=0 || rc=$?
   while IFS= read -r line; do info "$line"; done <<<"$HEALTH"
   case $rc in
     0) ;;
-    2) warn "gunicorn is up but nginx didn't answer /healthz for $SERVER_NAME; check the site and access rules" ;;
+    2) warn "gunicorn is up but nginx didn't answer https://$SERVER_NAME/healthz (or port 80 didn't redirect to it); check the site and access rules" ;;
     *) warn "the $SERVICE service isn't answering; see: journalctl -u $SERVICE -n 50" ;;
   esac
 fi
@@ -439,7 +520,7 @@ if (( DRY_RUN )); then
 elif ! live; then
   step "Files staged under $DESTDIR"
 else
-  step "Done: http://$SERVER_NAME/"
+  step "Done: https://$SERVER_NAME/"
 fi
 if (( ${#WARNINGS[@]} )); then
   printf '%s%d warning(s):%s\n' "$YELLOW" "${#WARNINGS[@]}" "$RESET"

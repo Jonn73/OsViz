@@ -305,7 +305,12 @@ in sync whenever a backend's output shape changes**, because tests and demo mode
 `deploy/osviz.service` and `deploy/nginx-osviz.conf` with `sed` substitutions. **Keep the literal
 strings it matches**: `/opt/osviz`, `Group=www-data`, `Environment=OS_CLOUD=osviz`, the commented
 `#Environment=OSVIZ_HORIZON_URL=` and `#Environment=OSVIZ_TOOLS=` lines, and
-`server_name osviz.example.com;`. `--opensearch-config FILE` installs `/etc/osviz/opensearch.yaml`
+`server_name osviz.example.com;` (on both server blocks). The nginx site serves HTTPS on 443 from
+`/etc/osviz/tls/{fullchain,privkey}.pem` and answers ACME challenges on port 80 from
+`/var/www/letsencrypt`, redirecting everything else. These paths aren't substituted but must match
+`TLS_DIR`/`ACME_ROOT` in `install.sh`. Its TLS step links `TLS_DIR` to `--tls-cert`/`--tls-key`, else
+`/etc/letsencrypt/live/<server name>/`, else keeps what is there, else makes a 30-day self-signed pair
+so nginx can start and serve the challenge. `--opensearch-config FILE` installs `/etc/osviz/opensearch.yaml`
 (root:osviz 0640, kept like `clouds.yaml`). It reads the tool packages from `TOOL_MODULES` with `ast`, so
 there's no list to maintain. Test it without root using
 `deploy/install.sh --destdir /tmp/stage --skip-venv` (it writes files only), or with `--dry-run`. It
