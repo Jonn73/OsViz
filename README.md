@@ -552,9 +552,9 @@ default Kolla's fluentd indices, `flog-*`), using the
 
 Choose whether to ignore case and search. Every box is optional; with none
 filled in you get the newest lines in the time range. The newest matches
-are listed (200 by default), with the matching text highlighted. Each line
-shows the full OpenSearch document under **Document**, and its host and
-program link to the same search on that host or program only.
+are listed (200 by default): the time (UTC, `YYYY-MM-DD HH:MM:SS`), host,
+program and the `Payload` text, with the matching text highlighted. The host
+and program link to the same search on that host or program only.
 `GET /logs/api/search?host=…&program=…&q=…&range=24h&ci=1` (or
 `range=custom&from=2026-10-27T09:00&to=…`) returns the result as JSON, and
 `GET /logs/api/hosts?q=…` returns the suggestions.

@@ -85,18 +85,17 @@
       {% if view.rows %}
       <div class="table-scroll">
         <table class="grid logs">
-          <thead><tr><th>Time</th><th>Host</th><th>Program</th><th>Message</th></tr></thead>
+          <thead><tr><th class="time">Time (UTC)</th><th>Host</th><th>Program</th><th>{{ message_label }}</th></tr></thead>
           <tbody>
             {% for r in view.rows %}
             <tr>
-              <td class="mono nowrap">{{ r.time }}</td>
+              <td class="time">{{ r.time }}</td>
               <td class="nowrap">{% if r.host %}<a href="{{ url_for('logs.index', **dict(link_args, host=r.host)) }}"
                      title="Search this host only">{{ r.host }}</a>{% endif %}</td>
               <td class="nowrap">{% if r.program in programs %}<a href="{{ url_for('logs.index', **dict(link_args, program=r.program)) }}"
                      title="Search this program only">{{ r.program }}</a>{% else %}{{ r.program }}{% endif %}</td>
               <td>
                 <div class="msg">{% for s in r.segments %}{% if s.mark %}<mark>{{ s.text }}</mark>{% else %}{{ s.text }}{% endif %}{% endfor %}</div>
-                <details class="doc"><summary>Document</summary><div class="muted small">{{ r.where }}</div><pre>{{ r.doc }}</pre></details>
               </td>
             </tr>
             {% endfor %}

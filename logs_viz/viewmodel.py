@@ -1,6 +1,7 @@
 """Turn a search result into rows for the template."""
 
-import json
+import datetime
+import re
 
 from .backend import MARK_END, MARK_START
 
@@ -18,11 +19,22 @@ def segments(highlighted):
     return out
 
 
+ISO = re.compile(r"(\d{4}-\d\d-\d\d)[T ](\d\d:\d\d:\d\d)(?:[.,]\d+)?(Z|[+-]\d\d:?\d\d)?$")
+
+
 def timestamp(value):
-    """An ISO timestamp with a space for the ``T``, easier to read in the table."""
-    if not isinstance(value, str):
+    """``YYYY-MM-DD HH:MM:SS`` in UTC (fractions dropped), from ISO 8601 or epoch milliseconds."""
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        t = datetime.datetime.fromtimestamp(value / 1000, datetime.timezone.utc)
+        return t.strftime("%Y-%m-%d %H:%M:%S")
+    m = ISO.match(value.strip()) if isinstance(value, str) else None
+    if not m:
         return "" if value is None else str(value)
-    return value.replace("T", " ", 1)
+    date, clock, zone = m.groups()
+    if zone in (None, "Z", "+00:00", "+0000", "-00:00"):
+        return f"{date} {clock}"
+    t = datetime.datetime.fromisoformat(f"{date}T{clock}{zone[:3]}:{zone[-2:]}")
+    return t.astimezone(datetime.timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
 
 
 def text(value):
@@ -40,8 +52,6 @@ def build(result):
             "host": text(h["host"]),
             "program": text(h.get("program")),
             "segments": segments(h["highlight"]) if h["highlight"] else [{"text": h["message"], "mark": False}],
-            "doc": json.dumps(h["source"], indent=2, sort_keys=True, default=str),
-            "where": f"{h['index']} / {h['id']}",
         })
     total = result["total"]
     return {

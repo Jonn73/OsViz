@@ -122,7 +122,7 @@ def parse_hits(config, response):
     for h in (response.get("hits") or {}).get("hits") or []:
         source = h.get("_source") or {}
         highlight = (h.get("highlight") or {}).get(config.message_field)
-        message = get_path(source, config.message_field)
+        message = get_path(source, config.message_field.removesuffix(".keyword"))
         hits.append({
             "id": h.get("_id"), "index": h.get("_index"),
             "timestamp": get_path(source, config.timestamp_field),

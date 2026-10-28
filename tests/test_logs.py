@@ -414,9 +414,28 @@ def test_build_rows():
     result = be.parse_hits(CONFIG, SEARCH_RESPONSE)
     view = viewmodel.build(result)
     row = view["rows"][0]
-    assert row["time"] == "2026-10-27 09:30:01.123Z" and (row["host"], row["program"]) == ("ctl-01", "nova-api")
+    assert row["time"] == "2026-10-27 09:30:01" and (row["host"], row["program"]) == ("ctl-01", "nova-api")
+    assert "doc" not in row  # only the Payload text is shown
     assert [s["text"] for s in row["segments"] if s["mark"]] == ["No valid host"]
     assert view["total_text"] == "10,000+" and view["truncated"]
+
+
+@pytest.mark.parametrize("value,text", [
+    ("2026-10-27T23:59:29.004768730+00:00", "2026-10-27 23:59:29"),  # Kolla's, with nanoseconds
+    ("2026-10-27T09:30:01.123Z", "2026-10-27 09:30:01"),
+    ("2026-10-27T09:30:01", "2026-10-27 09:30:01"),
+    ("2026-10-28T01:30:01.5+02:00", "2026-10-27 23:30:01"),  # converted to UTC
+    (1761609601000, "2025-10-28 00:00:01"),
+    ("yesterday", "yesterday"), (None, ""),
+])
+def test_timestamp_format(value, text):
+    assert viewmodel.timestamp(value) == text
+
+
+def test_keyword_message_field_shows_source_text():
+    config = Config(url="http://x:9200", message_field="Payload.keyword")
+    hit = be.parse_hits(config, {"hits": {"hits": [{"_source": {"Payload": "hello"}}]}})["hits"][0]
+    assert hit["message"] == "hello"
 
 
 # -- pages --------------------------------------------------------------------------
@@ -438,6 +457,9 @@ def test_search_page_marks_matches_and_escapes(client, mock):
     assert mock.searches[-1] == ("ctl-01", "nova*", "No valid host", "now-7d", "now", True)
     assert "<mark>No valid host</mark>" in html and "in the last 7 days on <strong>ctl-01</strong> from " in html
     assert '<option value="nova*" selected>' in html
+    assert '<th class="time">Time (UTC)</th><th>Host</th><th>Program</th><th>Payload</th>' in html
+    assert re.search(r'<td class="time">\d{4}-\d\d-\d\d \d\d:\d\d:\d\d</td>', html)
+    assert "<details" not in html
     assert 'href="/logs/?host=ctl-01&amp;program=nova-api&amp;q=No+valid+host&amp;range=7d&amp;ci=1"' in html
 
 

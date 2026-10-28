@@ -134,6 +134,8 @@ def blueprint(backend):
         return render_template("logs/index.html", form=form, view=view, error=error, ranges=RANGES,
                                custom=CUSTOM, programs=backend.programs(), all_programs=ALL_PROGRAMS,
                                range_text=describe_range(form), link_args=link_args(form),
+                               message_label=(backend.describe() or {}).get("message_field", "Payload")
+                               .removesuffix(".keyword"),
                                problem=backend.problem(),
                                settings=backend.describe()), status
 

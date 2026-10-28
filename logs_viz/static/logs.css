@@ -67,10 +67,12 @@ table.grid { border-collapse: collapse; font-size: 13px; background: var(--surfa
 table.grid th, table.grid td { text-align: left; vertical-align: top; padding: 5px 10px; border-bottom: 1px solid var(--border); }
 table.grid th { font-size: 11px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); font-weight: 600; }
 table.logs td a { text-decoration: none; }
+/* Exactly one YYYY-MM-DD HH:MM:SS: 19 monospace characters. */
+table.logs td.time { font-family: var(--mono); font-size: 12px; white-space: nowrap;
+  width: 19ch; min-width: 19ch; box-sizing: content-box; }
+table.logs th.time { white-space: nowrap; }
 .msg { font-family: var(--mono); font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .msg mark { background: color-mix(in srgb, var(--warn) 35%, transparent); color: inherit; border-radius: 2px; }
-.doc summary { cursor: pointer; color: var(--muted); font-size: 11px; margin-top: 2px; width: max-content; }
-.doc pre { margin: 4px 0 0; padding: 8px; max-height: 360px; overflow: auto; background: var(--surface-2); border-radius: 4px; }
 
 @media (max-width: 640px) {
   .topbar, main { padding-left: 16px; padding-right: 16px; }
