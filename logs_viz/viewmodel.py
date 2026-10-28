@@ -25,15 +25,20 @@ def timestamp(value):
     return value.replace("T", " ", 1)
 
 
+def text(value):
+    """A field's value as text (a list joined with commas)."""
+    if isinstance(value, list):
+        return ", ".join(map(str, value))
+    return "" if value is None else str(value)
+
+
 def build(result):
     rows = []
     for h in result["hits"]:
-        host = h["host"]
-        if isinstance(host, list):
-            host = ", ".join(map(str, host))
         rows.append({
             "time": timestamp(h["timestamp"]),
-            "host": "" if host is None else str(host),
+            "host": text(h["host"]),
+            "program": text(h.get("program")),
             "segments": segments(h["highlight"]) if h["highlight"] else [{"text": h["message"], "mark": False}],
             "doc": json.dumps(h["source"], indent=2, sort_keys=True, default=str),
             "where": f"{h['index']} / {h['id']}",

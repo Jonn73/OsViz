@@ -1,0 +1,89 @@
+"""Turn recent migrations into table rows, grouped by state."""
+
+from .backend import parse_time
+
+# Nova migration statuses by the state the page shows. Cold migrations and
+# resizes stop at "finished" until the resize is confirmed or reverted.
+RUNNING = {"pre-migrating", "preparing", "migrating", "running", "post-migrating", "confirming", "reverting",
+           "cancelling"}
+QUEUED = {"queued", "accepted"}
+FAILED = {"error", "failed"}
+WAITING = {"finished"}
+DONE = {"completed", "confirmed", "reverted", "done", "cancelled"}
+# Display order and labels.
+STATES = (("running", "Running"), ("queued", "Queued"), ("failed", "Failed"),
+          ("waiting", "Awaiting confirmation"), ("done", "Completed"), ("other", "Other"))
+TYPES = {"live-migration": "Live", "migration": "Cold", "resize": "Resize", "evacuation": "Evacuation"}
+
+
+def state(status):
+    status = (status or "").lower()
+    for name, members in (("running", RUNNING), ("queued", QUEUED), ("failed", FAILED),
+                          ("waiting", WAITING), ("done", DONE)):
+        if status in members:
+            return name
+    return "other"
+
+
+def duration(seconds):
+    """``1h 02m 05s``, ``4m 10s`` or ``12s``."""
+    if seconds is None:
+        return ""
+    seconds = max(int(seconds), 0)
+    h, rem = divmod(seconds, 3600)
+    m, s = divmod(rem, 60)
+    if h:
+        return f"{h}h {m:02d}m {s:02d}s"
+    return f"{m}m {s:02d}s" if m else f"{s}s"
+
+
+def stamp(t):
+    return t.strftime("%Y-%m-%d %H:%M:%S") if t else ""
+
+
+def build(data):
+    now = parse_time(data["now"])
+    order = {name: i for i, (name, _) in enumerate(STATES)}
+    rows = []
+    for m in data["migrations"]:
+        st = state(m.get("status"))
+        created, updated = parse_time(m.get("created_at")), parse_time(m.get("updated_at"))
+        if st in ("running", "queued"):
+            # Still going: how long since it started (or was queued), ticking on the page.
+            elapsed = (now - created).total_seconds() if created else None
+            ticking = True
+        else:
+            elapsed = (updated - created).total_seconds() if created and updated else None
+            ticking = False
+        rows.append({
+            "id": m.get("uuid") or m.get("id"),
+            "state": st,
+            "status": m.get("status") or "unknown",
+            "type": TYPES.get(m.get("migration_type"), m.get("migration_type") or ""),
+            "instance_id": m.get("instance_uuid"),
+            "instance_name": m.get("instance_name"),
+            "source": m.get("source_compute") or "",
+            "source_node": m.get("source_node") or "",
+            "dest": m.get("dest_compute") or "",
+            "dest_node": m.get("dest_node") or "",
+            "created": stamp(created),
+            "created_iso": created.isoformat() if created else "",
+            "updated": stamp(updated),
+            "elapsed": duration(elapsed),
+            "ticking": ticking and created is not None,
+            "_sort": (order[st], -(created.timestamp() if created else 0)),
+        })
+    # Running ones longest-running first; every other group newest first.
+    rows.sort(key=lambda r: (r["_sort"][0], -r["_sort"][1] if r["state"] == "running" else r["_sort"][1]))
+    counts = {name: 0 for name, _ in STATES}
+    for r in rows:
+        counts[r["state"]] += 1
+    return {
+        "rows": rows,
+        "counts": [{"state": name, "label": label, "count": counts[name]} for name, label in STATES
+                   if counts[name] or name in ("running", "queued", "failed")],
+        "now": stamp(now),
+        "now_iso": now.isoformat(),
+        "hours": data["hours"],
+        "warnings": data.get("warnings") or [],
+    }

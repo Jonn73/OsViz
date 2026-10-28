@@ -1,4 +1,4 @@
-"""Search OpenSearch logs, optionally limited to one OpenStack host.
+"""Search OpenSearch logs by host, program and regular expression.
 
 ``hosts()`` lists the cloud's hypervisors and control nodes for the host
 box's suggestions, from Nova compute services, Neutron agents and Cinder
@@ -7,15 +7,15 @@ services (each optional), cached for :data:`HOSTS_TTL` seconds::
     {"hosts": [{"name", "role": "hypervisor" | "control", "services": [...]}],
      "warnings": [...]}
 
-``search()`` runs one query and returns::
+``search()`` runs one query with ``opensearchpy`` and returns::
 
-    {"hits": [{"id", "index", "timestamp", "host", "message", "highlight", "source"}],
+    {"hits": [{"id", "index", "timestamp", "host", "program", "message", "highlight", "source"}],
      "total": int, "total_relation": "eq" | "gte", "took": ms, "warnings": [...]}
 
 ``highlight`` is the message with matches between :data:`MARK_START` and
 :data:`MARK_END` (or None). Failures raise :class:`SearchError`, whose
 ``status`` is 400 when OpenSearch rejected the query (usually a bad regular
-expression) and 502 otherwise.
+expression), 503 for a configuration problem and 502 otherwise.
 
 Each search logs one line (logger ``logs_viz.backend``). With ``OSVIZ_DEBUG``
 set, every request to OpenSearch is also logged on ``osviz.opensearch`` as a
@@ -41,11 +41,12 @@ debug_log = logging.getLogger("osviz.opensearch")
 
 HOSTS_TTL = 600          # seconds the host list is reused
 HOSTS_RETRY = 60         # ... or, when every source failed, until it is retried
-MARK_START, MARK_END = "", ""  # highlight tags (Unicode private use, never in logs)
-# Time windows offered on the page: OpenSearch date-math unit -> label.
-WINDOWS = {"15m": "15 minutes", "1h": "1 hour", "6h": "6 hours", "24h": "24 hours",
-           "7d": "7 days", "30d": "30 days"}
-DEFAULT_WINDOW = "1h"
+MARK_START, MARK_END = "\ue000", "\ue001"  # highlight tags (Unicode private use, never in logs)
+# Time ranges offered on the page, besides a custom one: OpenSearch date-math unit -> label.
+RANGES = {"15m": "15 minutes", "1h": "1 hour", "6h": "6 hours", "24h": "24 hours",
+          "7d": "7 days", "30d": "30 days"}
+DEFAULT_RANGE = "24h"
+ALL_PROGRAMS = "*"
 COMPUTE_BINARY = "nova-compute"
 DEBUG_BODY_LIMIT = 20000  # characters of each response body logged with OSVIZ_DEBUG=http
 
@@ -66,30 +67,30 @@ def get_path(doc, path):
     return get_path(doc.get(head), rest) if rest else None
 
 
-def host_filter(field, host):
-    """Match ``host`` whether the logs use its short name or its FQDN.
-
-    ``compute-01.example.com`` also matches ``compute-01``, and ``compute-01``
-    also matches ``compute-01.<anything>`` (but not ``compute-010``).
-    """
-    short = host.split(".", 1)[0]
-    should = [{"term": {field: {"value": host, "case_insensitive": True}}}]
-    if short != host:
-        should.append({"term": {field: {"value": short, "case_insensitive": True}}})
-    should.append({"prefix": {field: {"value": short + ".", "case_insensitive": True}}})
-    return {"bool": {"should": should, "minimum_should_match": 1}}
+def program_filter(field, program):
+    """``nova-api`` matches that program; ``nova*`` every program starting with ``nova``; ``*`` any."""
+    if not program or program == ALL_PROGRAMS:
+        return None
+    if program.endswith("*"):
+        return {"prefix": {field: {"value": program.rstrip("*"), "case_insensitive": True}}}
+    return {"match_phrase": {field: program}}
 
 
-def build_query(config, host=None, pattern=None, window=DEFAULT_WINDOW, case_insensitive=True):
+def build_query(config, host=None, program=None, pattern=None, start=f"now-{DEFAULT_RANGE}", end="now",
+                case_insensitive=True):
     """The ``_search`` request body.
 
-    ``pattern`` is a Lucene regular expression, matched anywhere in the
+    ``start`` and ``end`` are OpenSearch dates (``now-24h``, ``now`` or ISO
+    8601). ``pattern`` is a Lucene regular expression, matched anywhere in the
     message field (it is wrapped in ``.*( ).*``); the optional operators
     (``@ & ~ < > #``) are off, so those characters are literal.
     """
-    filters = [{"range": {config.timestamp_field: {"gte": f"now-{window}", "lte": "now"}}}]
+    filters = [{"range": {config.timestamp_field: {"gte": start, "lte": end}}}]
     if host:
-        filters.append(host_filter(config.host_field, host))
+        filters.append({"match_phrase": {config.host_field: host}})
+    by_program = program_filter(config.program_field, program)
+    if by_program:
+        filters.append(by_program)
     query = {"bool": {"filter": filters}}
     body = {
         "size": config.max_results,
@@ -117,6 +118,7 @@ def parse_hits(config, response):
             "id": h.get("_id"), "index": h.get("_index"),
             "timestamp": get_path(source, config.timestamp_field),
             "host": get_path(source, config.host_field),
+            "program": get_path(source, config.program_field),
             "message": message if isinstance(message, str) else ("" if message is None else str(message)),
             "highlight": "\n".join(highlight) if highlight else None,
             "source": source,
@@ -132,7 +134,7 @@ def parse_hits(config, response):
                         f"incomplete: {'; '.join(sorted(r for r in reasons if r)) or 'no reason given'}")
     if response.get("timed_out"):
         warnings.append(f"The search timed out after {int(config.timeout)} s, so results are incomplete; "
-                        f"narrow the time window or the host.")
+                        f"narrow the time range, the host or the program.")
     return {"hits": hits, "total": total.get("value", len(hits)), "total_relation": total.get("relation", "eq"),
             "took": response.get("took"), "warnings": warnings}
 
@@ -152,11 +154,28 @@ def _reason(error):
 def curl_command(config, url, body):
     """The request as a ``curl`` command to log, with placeholders for the credentials."""
     auth = (["-H", "Authorization: ApiKey <api_key>"] if config.api_key
-            else ["-u", f"{config.username}:<password>"])
+            else ["-u", f"{config.username}:<password>"] if config.username else [])
     tls = (["-k"] if config.verify is False
            else ["--cacert", config.verify] if isinstance(config.verify, str) else [])
     return shlex.join(["curl", "-sS", "-X", "POST", *tls, *auth, "-H", "Content-Type: application/json",
                        url, "-d", json.dumps(body)])
+
+
+def make_opensearch(config):
+    """An ``opensearchpy`` client for ``config``."""
+    from opensearchpy import OpenSearch
+
+    kwargs = {"hosts": [config.url], "timeout": config.timeout + 5}
+    if config.api_key:
+        kwargs["headers"] = config.headers()
+    elif config.username:
+        kwargs["http_auth"] = (config.username, config.password)
+    if config.url.startswith("https://"):
+        kwargs["verify_certs"] = config.verify is not False
+        kwargs["ssl_show_warn"] = config.verify is not False
+        if isinstance(config.verify, str):
+            kwargs["ca_certs"] = config.verify
+    return OpenSearch(**kwargs)
 
 
 def match_hosts(hosts, query, limit=20):
@@ -175,13 +194,16 @@ def match_hosts(hosts, query, limit=20):
 
 
 class LogBackend(Backend):
-    """OpenSearch over HTTP (its own credentials) plus the shared OpenStack connection for host names."""
+    """OpenSearch through ``opensearchpy`` (its own settings) plus the shared OpenStack connection for host names."""
 
-    def __init__(self, client, config_file=None, session=None, debug=None):
+    def __init__(self, client, config_file=None, factory=None, debug=None):
         super().__init__(client)
         self.debug = debug  # an osviz.apilog mode: OFF, API or HTTP
         self.config_file = config_file or ConfigFile()
-        self._session = session
+        self.factory = factory or make_opensearch
+        self._opensearch = None
+        self._opensearch_for = None
+        self._opensearch_lock = threading.Lock()
         self._hosts = None
         self._hosts_until = 0.0
         self._hosts_lock = threading.Lock()
@@ -197,13 +219,21 @@ class LogBackend(Backend):
         except ConfigError:
             return None
 
-    @property
-    def session(self):
-        if self._session is None:
-            import requests
+    def programs(self):
+        """The programs offered on the page, from the settings (or the defaults while they are broken)."""
+        try:
+            return self.config_file.load().programs
+        except ConfigError:
+            from .config import PROGRAMS
 
-            self._session = requests.Session()
-        return self._session
+            return PROGRAMS
+
+    def opensearch(self, config):
+        """The client for ``config``, rebuilt when the settings file changes."""
+        with self._opensearch_lock:
+            if self._opensearch is None or self._opensearch_for != config:
+                self._opensearch, self._opensearch_for = self.factory(config), config
+            return self._opensearch
 
     # -- hosts ------------------------------------------------------------------
 
@@ -253,43 +283,63 @@ class LogBackend(Backend):
 
     # -- search -----------------------------------------------------------------
 
-    def search(self, host=None, pattern=None, window=DEFAULT_WINDOW, case_insensitive=True):
+    def search(self, host=None, program=None, pattern=None, start=f"now-{DEFAULT_RANGE}", end="now",
+               case_insensitive=True):
         try:
             config = self.config_file.load()
         except ConfigError as exc:
             raise SearchError(str(exc), 503) from None
-        body = build_query(config, host, pattern, window, case_insensitive)
-        url = f"{config.url}/{quote(config.index, safe='*,-_.')}/_search"
+        body = build_query(config, host, program, pattern, start, end, case_insensitive)
         if self.debug:
+            url = f"{config.url}/{quote(config.index, safe='*,-_.')}/_search"
             debug_log.info("OpenSearch request as %s: %s", config.auth, curl_command(config, url, body))
         started = time.monotonic()
+        what = f"{config.index} host={host!r} program={program!r} pattern={pattern!r} {start}..{end}"
         try:
-            r = self.session.post(url, json=body, timeout=config.timeout + 5, verify=config.verify,
-                                  headers=config.headers())
-        except Exception as exc:  # noqa: BLE001 - connection, TLS and timeout errors from requests
-            log.warning("OpenSearch request to %s failed after %.0f ms: %s: %s", url,
-                        (time.monotonic() - started) * 1000, type(exc).__name__, exc)
-            raise SearchError(f"Couldn't reach OpenSearch at {config.url}: {exc}") from None
-        log.info("OpenSearch %s host=%r pattern=%r window=%s -> %s in %.0f ms", config.index, host, pattern,
-                 window, r.status_code, (time.monotonic() - started) * 1000)
-        if self.debug == apilog.HTTP:
-            text = r.text or ""
-            more = f" … ({len(text) - DEBUG_BODY_LIMIT} more characters)" if len(text) > DEBUG_BODY_LIMIT else ""
-            debug_log.info("OpenSearch response %s body: %s%s", r.status_code, text[:DEBUG_BODY_LIMIT], more)
-        try:
-            data = r.json()
-        except ValueError:
-            data = {}
-        if r.status_code == 401:
-            why = ("it may have expired or been revoked" if config.api_key
-                   else "check username: and password: in the settings file")
-            raise SearchError(f"OpenSearch refused the credentials for {config.auth} (401): {why}.")
-        if r.status_code == 403:
-            raise SearchError(f"{config.auth[0].upper()}{config.auth[1:]} may not search {config.index} (403): "
-                              f"{_reason(data.get('error'))}")
-        if r.status_code == 400:
-            raise SearchError(f"OpenSearch rejected the search: {_reason(data.get('error'))}", 400)
-        if r.status_code >= 300 or "hits" not in data:
-            reason = _reason(data.get("error")) or (r.text or "")[:300]
-            raise SearchError(f"OpenSearch search failed ({r.status_code}): {reason}")
+            data = self.opensearch(config).search(index=config.index, body=body)
+        except Exception as exc:  # noqa: BLE001 - opensearchpy's TransportError and its connection errors
+            ms = (time.monotonic() - started) * 1000
+            status = getattr(exc, "status_code", None)
+            info = getattr(exc, "info", None)
+            if not isinstance(status, int):
+                log.warning("OpenSearch %s failed after %.0f ms: %s: %s", what, ms, type(exc).__name__, exc)
+                raise SearchError(f"Couldn't reach OpenSearch at {config.url}: "
+                                  f"{getattr(exc, 'error', None) or exc}") from None
+            log.info("OpenSearch %s -> %s in %.0f ms", what, status, ms)
+            self._debug_body(status, info)
+            raise _search_error(config, status, info if isinstance(info, dict) else {},
+                                getattr(exc, "error", None)) from None
+        log.info("OpenSearch %s -> 200 in %.0f ms", what, (time.monotonic() - started) * 1000)
+        self._debug_body(200, data)
+        if not isinstance(data, dict) or "hits" not in data:
+            raise SearchError(f"OpenSearch returned something other than search results: {str(data)[:300]}")
         return parse_hits(config, data)
+
+    def _debug_body(self, status, body):
+        if self.debug != apilog.HTTP:
+            return
+        text = body if isinstance(body, str) else json.dumps(body, default=str)
+        more = f" … ({len(text) - DEBUG_BODY_LIMIT} more characters)" if len(text) > DEBUG_BODY_LIMIT else ""
+        debug_log.info("OpenSearch response %s body: %s%s", status, text[:DEBUG_BODY_LIMIT], more)
+
+
+def _search_error(config, status, data, error=None):
+    """The :class:`SearchError` for an OpenSearch error response."""
+    reason = _reason(data.get("error")) or error or "no reason given"
+    if status == 401:
+        why = ("it may have expired or been revoked" if config.api_key
+               else "check username: and password: in the settings file" if config.username
+               else "set username: and password: in the settings file")
+        return SearchError(f"OpenSearch refused the credentials for {config.auth} (401): {why}.")
+    if status == 403:
+        return SearchError(f"{config.auth[0].upper()}{config.auth[1:]} may not search {config.index} (403): "
+                           f"{reason}")
+    if status == 400:
+        return SearchError(f"OpenSearch rejected the search: {reason}", 400)
+    if status == 404:
+        if "index_not_found" in json.dumps(data.get("error")):
+            return SearchError(f"No index matches {config.index} on {config.url} (404): check index: in the "
+                               f"settings file.")
+        return SearchError(f"OpenSearch search failed (404): {reason}. Is url: ({config.url}) the OpenSearch "
+                           f"REST API, usually on port 9200, rather than OpenSearch Dashboards?")
+    return SearchError(f"OpenSearch search failed ({status}): {reason}")

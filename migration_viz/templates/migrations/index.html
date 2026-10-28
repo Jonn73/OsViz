@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Migrations · OpenStack Visualiser</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='osviz.css') }}">
+  <link rel="stylesheet" href="{{ url_for('migrations.static', filename='migrations.css') }}">
+  <noscript><meta http-equiv="refresh" content="{{ refresh }}"></noscript>
+  <script>document.documentElement.classList.add("js");</script>
+</head>
+<body>
+  {% include "osviz/_nav.html" %}
+  <header class="topbar">
+    <h1><a href="{{ url_for('migrations.index') }}">Instance migrations</a></h1>
+    <p class="refresh-status" aria-live="polite">
+      <span id="refresh-state">Refreshes every {{ refresh }} s</span>
+      <button type="button" id="refresh-now" class="button ghost">Refresh now</button>
+    </p>
+  </header>
+
+  <main>
+    <ul class="legend">
+      <li><span class="dot mig-running"></span>Running</li>
+      <li><span class="dot mig-queued"></span>Queued</li>
+      <li><span class="dot mig-failed"></span>Failed</li>
+      <li><span class="dot mig-waiting"></span>Awaiting resize confirmation</li>
+      <li><span class="dot mig-done"></span>Completed or cancelled</li>
+    </ul>
+    <div id="migration-data" data-url="{{ url_for('migrations.table') }}" data-refresh="{{ refresh }}">
+      {% include "migrations/_table.html" %}
+    </div>
+  </main>
+  <script src="{{ url_for('migrations.static', filename='migrations.js') }}" defer></script>
+</body>
+</html>

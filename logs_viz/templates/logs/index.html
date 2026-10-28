@@ -3,7 +3,8 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>{% if form.host or form.q %}{{ form.host }}{% if form.host and form.q %} · {% endif %}{{ form.q }} · {% endif %}Log search · OpenStack Visualiser</title>
+  {% set terms = [form.host, form.program if form.program != all_programs else "", form.q] | select | list %}
+  <title>{% if terms %}{{ terms | join(" · ") }} · {% endif %}Log search · OpenStack Visualiser</title>
   <link rel="stylesheet" href="{{ url_for('static', filename='osviz.css') }}">
   <link rel="stylesheet" href="{{ url_for('logs.static', filename='logs.css') }}">
   <script>document.documentElement.classList.add("js");</script>
@@ -21,13 +22,24 @@
                data-suggest="{{ url_for('logs.api_hosts') }}"{% if not view %} autofocus{% endif %}>
         <ul id="host-list" class="combo-list" role="listbox" aria-label="Matching hosts" hidden></ul>
       </div>
-      <label for="q" class="visually-hidden">Regular expression</label>
-      <input id="q" name="q" type="text" class="mono" value="{{ form.q }}" placeholder="Regular expression, e.g. No valid host|timed? ?out"
-             autocomplete="off" spellcheck="false" maxlength="990">
-      <label for="window" class="visually-hidden">Time window</label>
-      <select id="window" name="window" title="How far back to search">
-        {% for value, label in windows.items() %}<option value="{{ value }}"{% if value == form.window %} selected{% endif %}>Last {{ label }}</option>{% endfor %}
+      <label for="program" class="visually-hidden">Program</label>
+      <select id="program" name="program" title="Program (programname); name* matches every program starting with name">
+        <option value="{{ all_programs }}">All programs</option>
+        {% for p in programs %}<option value="{{ p }}"{% if p == form.program %} selected{% endif %}>{{ p }}</option>{% endfor %}
       </select>
+      <label for="q" class="visually-hidden">Regular expression</label>
+      <input id="q" name="q" type="text" class="mono" value="{{ form.q }}" placeholder="Regular expression (optional), e.g. No valid host|timed? ?out"
+             autocomplete="off" spellcheck="false" maxlength="990">
+      <label for="range" class="visually-hidden">Time range</label>
+      <select id="range" name="range" title="Time range to search">
+        {% for value, label in ranges.items() %}<option value="{{ value }}"{% if value == form.range %} selected{% endif %}>Last {{ label }}</option>{% endfor %}
+        <option value="{{ custom }}"{% if form.range == custom %} selected{% endif %}>Custom range…</option>
+      </select>
+      <span class="custom-range" id="custom-range">
+        <label>From <input type="datetime-local" name="from" value="{{ form['from'] }}" step="1"></label>
+        <label>to <input type="datetime-local" name="to" value="{{ form.to }}" step="1" title="Leave empty for now"></label>
+        <span class="muted small">UTC; an empty end means now</span>
+      </span>
       <input type="hidden" name="ci" value="0">
       <label class="check"><input type="checkbox" name="ci" value="1"{% if form.ci %} checked{% endif %}> Ignore case</label>
       <button type="submit">Search</button>
@@ -41,8 +53,11 @@
     {% if not view and not error %}
       <section class="intro">
         <p>Search the logs in OpenSearch. Start typing in the host box to choose a hypervisor or control node
-          from the hosts OpenStack knows (any host name is accepted), enter a regular expression to look for, or
-          both. The newest {{ settings.max_results if settings else "" }} matches are shown.</p>
+          from the hosts OpenStack knows (any host name is accepted), choose a program, and optionally enter a
+          regular expression to look for. The search covers the last 24 hours unless you choose another time
+          range, and the newest {{ settings.max_results if settings else "" }} matches are shown. A program
+          ending in <code>*</code> (such as <code>nova*</code>) matches every program starting with that
+          name.</p>
         <p>The expression uses OpenSearch's
           <a href="https://docs.opensearch.org/latest/query-dsl/regex-syntax/" rel="noopener">Lucene syntax</a>
           and is matched anywhere in the message: <code>.</code> <code>*</code> <code>+</code> <code>?</code>
@@ -55,7 +70,7 @@
     {% if settings %}
     <p class="settings muted small">
       Index <code>{{ settings.index }}</code> on {{ settings.url }} as {{ settings.auth }} · host field <code>{{ settings.host_field }}</code>
-      · matching <code>{{ settings.message_field }}</code>
+      · program field <code>{{ settings.program_field }}</code> · matching <code>{{ settings.message_field }}</code>
     </p>
     {% endif %}
 
@@ -63,20 +78,22 @@
       {% for w in view.warnings %}<div class="alert alert-soft">{{ w }}</div>{% endfor %}
       <p class="summary">
         <strong>{{ view.total_text }}</strong> match{{ "" if view.total == 1 else "es" }}
-        in the last {{ windows[form.window] }}{% if form.host %} on <strong>{{ form.host }}</strong>{% endif %}
+        in {{ range_text }}{% if form.host %} on <strong>{{ form.host }}</strong>{% endif %}{% if form.program != all_programs %} from <strong>{{ form.program }}</strong>{% endif %}
         {% if view.truncated %} · showing the newest {{ view.rows|length }}{% endif %}
         {% if view.took is not none %}<span class="muted"> · {{ view.took }} ms</span>{% endif %}
       </p>
       {% if view.rows %}
       <div class="table-scroll">
         <table class="grid logs">
-          <thead><tr><th>Time</th><th>Host</th><th>Message</th></tr></thead>
+          <thead><tr><th>Time</th><th>Host</th><th>Program</th><th>Message</th></tr></thead>
           <tbody>
             {% for r in view.rows %}
             <tr>
               <td class="mono nowrap">{{ r.time }}</td>
-              <td class="nowrap">{% if r.host %}<a href="{{ url_for('logs.index', host=r.host, q=form.q, window=form.window, ci=1 if form.ci else 0) }}"
+              <td class="nowrap">{% if r.host %}<a href="{{ url_for('logs.index', **dict(link_args, host=r.host)) }}"
                      title="Search this host only">{{ r.host }}</a>{% endif %}</td>
+              <td class="nowrap">{% if r.program in programs %}<a href="{{ url_for('logs.index', **dict(link_args, program=r.program)) }}"
+                     title="Search this program only">{{ r.program }}</a>{% else %}{{ r.program }}{% endif %}</td>
               <td>
                 <div class="msg">{% for s in r.segments %}{% if s.mark %}<mark>{{ s.text }}</mark>{% else %}{{ s.text }}{% endif %}{% endfor %}</div>
                 <details class="doc"><summary>Document</summary><div class="muted small">{{ r.where }}</div><pre>{{ r.doc }}</pre></details>
@@ -87,7 +104,7 @@
         </table>
       </div>
       {% else %}
-        <p class="empty">No log lines match. Try a longer time window{% if form.host %}, check the host name{% endif %}, or loosen the expression.</p>
+        <p class="empty">No log lines match. Try a longer time range{% if form.host %}, check the host name{% endif %}{% if form.program != all_programs %}, choose another program{% endif %}{% if form.q %}, or loosen the expression{% endif %}.</p>
       {% endif %}
     {% endif %}
   </main>

@@ -1,8 +1,9 @@
 """Demo hosts and log lines with the same shapes as :class:`LogBackend` output.
 
-Enabled with ``OSVIZ_MOCK=1``. The regular expression is applied with
-Python's ``re`` here, an approximation of OpenSearch's Lucene syntax; an
-invalid one is rejected with status 400 like OpenSearch would.
+Enabled with ``OSVIZ_MOCK=1``. The documents look like Kolla's fluentd logs
+(``Hostname``, ``programname``, ``Payload``). The regular expression is
+applied with Python's ``re`` here, an approximation of OpenSearch's Lucene
+syntax; an invalid one is rejected with status 400 like OpenSearch would.
 """
 
 import datetime
@@ -11,10 +12,10 @@ import time
 
 from osviz import mock_delay
 
-from .backend import DEFAULT_WINDOW, MARK_END, MARK_START, SearchError, match_hosts
+from .backend import ALL_PROGRAMS, DEFAULT_RANGE, MARK_END, MARK_START, SearchError, match_hosts
 from .config import Config
 
-CONFIG = Config(url="https://opensearch.example.com:9200", username="osviz", password="demo", index="logs-*")
+CONFIG = Config(url="http://opensearch.example.com:9200")
 
 _SERVICES = {
     "ctl-01": ["cinder-scheduler", "neutron-dhcp-agent", "neutron-metadata-agent", "nova-conductor",
@@ -35,14 +36,14 @@ _LINES = {
     "control": [
         ("nova-scheduler", "INFO", "Got no allowed hosts after filtering for instance 5e5e5e5e-0002-4000-8000-"
                                    "000000000001 (filters: ComputeFilter, AggregateInstanceExtraSpecsFilter)"),
-        ("nova-conductor", "WARNING", "Failed to compute_task_build_instances: No valid host was found. "
-                                      "There are not enough hosts available."),
+        ("nova-api", "WARNING", "Failed to compute_task_build_instances: No valid host was found. "
+                                "There are not enough hosts available."),
         ("neutron-dhcp-agent", "INFO", "Synchronizing state complete"),
-        ("cinder-scheduler", "ERROR", "Volume 3c3c3c3c-0000-4000-8000-000000000007 failed to schedule: "
-                                      "No valid backend was found. Insufficient free space for volume creation"),
+        ("cinder-volume", "ERROR", "Volume 3c3c3c3c-0000-4000-8000-000000000007 failed to schedule: "
+                                   "No valid backend was found. Insufficient free space for volume creation"),
         ("haproxy", "INFO", "Server keystone_back/ctl-02 is UP, reason: Layer7 check passed, code: 300"),
-        ("rabbitmq", "WARNING", "closing AMQP connection <0.3345.0> (10.10.0.21:51234 -> 10.10.0.11:5672): "
-                                "client unexpectedly closed TCP connection"),
+        ("rabbit", "WARNING", "closing AMQP connection <0.3345.0> (10.10.0.21:51234 -> 10.10.0.11:5672): "
+                              "client unexpectedly closed TCP connection"),
     ],
     "hypervisor": [
         ("nova-compute", "INFO", "Took 4.21 seconds to spawn the instance on the hypervisor."),
@@ -57,7 +58,6 @@ _LINES = {
                                  "used_vcpus=32"),
     ],
 }
-_WINDOW_SECONDS = {"m": 60, "h": 3600, "d": 86400}
 _STEP = 240  # seconds between rounds of demo log lines
 
 
@@ -72,11 +72,10 @@ def _documents(now):
             # i * 7 s stays within one step, so the documents remain newest first.
             ts = now - datetime.timedelta(seconds=tick * _STEP + i * 7)
             step += 1
-            docs.append({"_index": f"logs-{ts:%Y.%m.%d}", "_id": f"demo-{step:06d}", "_source": {
+            docs.append({"_index": f"flog-{ts:%Y.%m.%d}", "_id": f"demo-{step:06d}", "_source": {
                 "@timestamp": ts.isoformat(timespec="milliseconds").replace("+00:00", "Z"),
-                "host": {"name": f"{host['name']}.example.com"},
-                "process": {"name": program}, "log": {"level": level},
-                "message": f"{level} {program}: {message}",
+                "Hostname": host["name"], "programname": program, "log_level": level,
+                "Payload": message,
             }})
     return docs
 
@@ -100,29 +99,49 @@ class MockBackend:
     def suggest(self, query, limit=20):
         return {"hosts": match_hosts(self.hosts()["hosts"], query, limit), "warnings": []}
 
-    def search(self, host=None, pattern=None, window=DEFAULT_WINDOW, case_insensitive=True):
+    def programs(self):
+        return CONFIG.programs
+
+    def search(self, host=None, program=None, pattern=None, start=f"now-{DEFAULT_RANGE}", end="now",
+               case_insensitive=True):
         time.sleep(mock_delay())
-        self.searches.append((host, pattern, window, case_insensitive))
+        self.searches.append((host, program, pattern, start, end, case_insensitive))
         try:
             regex = re.compile(pattern, re.IGNORECASE if case_insensitive else 0) if pattern else None
         except re.error as exc:
             raise SearchError(f"OpenSearch rejected the search: invalid regular expression ({exc})", 400) from None
         now = datetime.datetime.now(datetime.timezone.utc)
-        since = now - datetime.timedelta(seconds=int(window[:-1]) * _WINDOW_SECONDS[window[-1]])
-        short = host.split(".", 1)[0].lower() if host else None
+        since, until = _when(start, now), _when(end, now)
         hits = []
         for doc in _documents(now):
             src = doc["_source"]
-            if datetime.datetime.fromisoformat(src["@timestamp"].replace("Z", "+00:00")) < since:
+            ts = datetime.datetime.fromisoformat(src["@timestamp"].replace("Z", "+00:00"))
+            if ts < since:
                 break
-            if short and src["host"]["name"].split(".", 1)[0] != short:
+            if ts > until:
                 continue
-            if regex and not regex.search(src["message"]):
+            if host and src["Hostname"].lower() != host.lower():
+                continue
+            if program and program != ALL_PROGRAMS and not (
+                    src["programname"].startswith(program[:-1]) if program.endswith("*")
+                    else src["programname"] == program):
+                continue
+            if regex and not regex.search(src["Payload"]):
                 continue
             hits.append({"id": doc["_id"], "index": doc["_index"], "timestamp": src["@timestamp"],
-                         "host": src["host"]["name"], "message": src["message"],
-                         "highlight": regex.sub(lambda m: MARK_START + m.group(0) + MARK_END, src["message"])
+                         "host": src["Hostname"], "program": src["programname"], "message": src["Payload"],
+                         "highlight": regex.sub(lambda m: MARK_START + m.group(0) + MARK_END, src["Payload"])
                          if regex else None,
                          "source": src})
         return {"hits": hits[:CONFIG.max_results], "total": len(hits), "total_relation": "eq", "took": 3,
                 "warnings": []}
+
+
+def _when(value, now):
+    """``now``, ``now-<n><unit>`` or an ISO timestamp (UTC) as a datetime."""
+    if value == "now":
+        return now
+    if value.startswith("now-"):
+        n, unit = int(value[4:-1]), value[-1]
+        return now - datetime.timedelta(seconds=n * {"m": 60, "h": 3600, "d": 86400}[unit])
+    return datetime.datetime.fromisoformat(value.replace("Z", "+00:00"))

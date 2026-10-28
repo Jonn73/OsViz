@@ -11,7 +11,8 @@ application credential. A portal page at `/` links to each tool:
 | `/aggregates/` | [Host aggregates](#host-aggregates): every Nova aggregate and its hypervisors |
 | `/usage/`      | [Hypervisor usage](#hypervisor-usage): instances and vCPUs per hypervisor, oversubscription, instances by flavor |
 | `/instance/`   | [Instance network](#instance-network): look up an instance by ID or name and draw its networks, routers, security groups, volumes and hypervisor |
-| `/logs/`       | [Log search](#log-search): search the cloud's logs in OpenSearch with a regular expression, optionally on one hypervisor or control node |
+| `/migrations/` | [Instance migrations](#instance-migrations): the last 24 hours of migrations, refreshing every 30 seconds |
+| `/logs/`       | [Log search](#log-search): search the cloud's logs in OpenSearch by hypervisor or control node, program, regular expression and time range |
 
 Every page has the same navigation bar, which shows the cloud and region in
 use. Pages are built from live OpenStack queries, so some take a while.
@@ -30,7 +31,8 @@ Contents:
 * [Configuration](#configuration)
 * The tools: [Octavia load balancers](#octavia-load-balancers),
   [Host aggregates](#host-aggregates), [Hypervisor usage](#hypervisor-usage),
-  [Instance network](#instance-network), [Log search](#log-search)
+  [Instance network](#instance-network), [Log search](#log-search),
+  [Instance migrations](#instance-migrations)
 * [Debugging OpenStack API calls](#debugging-openstack-api-calls),
   [Troubleshooting](#troubleshooting)
 * [Development](#development) and [Adding a tool](#adding-a-tool)
@@ -51,7 +53,8 @@ OSVIZ_MOCK=1 OSVIZ_MOCK_DELAY=5 flask --app wsgi run   # demo data that takes 5 
 Open http://127.0.0.1:5000/ and try
 http://127.0.0.1:5000/octavia/?q=203.0.113.25 and
 http://127.0.0.1:5000/instance/?q=web-01 (or `?q=app`, a name two demo
-instances share) and http://127.0.0.1:5000/logs/?host=ctl-01&q=No+valid+host&window=24h.
+instances share), http://127.0.0.1:5000/logs/?host=ctl-01&program=nova*&q=No+valid+host
+and http://127.0.0.1:5000/migrations/.
 
 To point a local run at a real cloud, use any openstacksdk configuration,
 e.g. `OS_CLOUD=mycloud flask --app wsgi run`.
@@ -78,7 +81,8 @@ summary on each tool's card.
 | Host aggregates | `admin` | Listing aggregates, hypervisors and compute services is admin-only in Nova's default policy |
 | Hypervisor usage | `admin` | Lists every server in every project, hypervisors, aggregates, Keystone projects and Placement inventories |
 | Instance network | `reader`, or `admin` for every project | Reads the instance, its ports, networks, subnets, routers, security groups, floating IPs and volumes. A project `reader` only finds its own project's instances, and sees no hypervisor, L3 or DHCP agents, or port bindings (the nodes running routers and DHCP), which are admin-only. |
-| Log search | `admin` for host suggestions | Suggests hosts from Nova compute services, Neutron agents and Cinder services, which are admin-only by default. Without them the host box still works, with no suggestions. The logs themselves are read with separate [OpenSearch credentials](#opensearch-credentials). |
+| Instance migrations | `admin` | Listing migrations (`os-migrations`) is admin-only in Nova's default policy; instance names need reading servers in every project |
+| Log search | `admin` for host suggestions | Suggests hosts from Nova compute services, Neutron agents and Cinder services, which are admin-only by default. Without them the host box still works, with no suggestions. The logs themselves are read with OpenSearch's own [settings](#settings) (and [credentials](#opensearch-credentials), if it needs any). |
 | Octavia load balancers | `reader` and `load-balancer_global_observer`, or `admin` | Reads Octavia, Neutron ports and floating IPs, and Nova servers. A plain `reader` only sees its own project's load balancers. Amphora details always need `admin`. |
 
 So for the whole suite, create the credential with the **`admin`** role,
@@ -215,8 +219,8 @@ openstack volume list --all-projects --limit 1     # instance tool
   Neutron and Octavia endpoints
 * an application credential in a `clouds.yaml` (see
   [OpenStack credentials](#openstack-credentials))
-* for the log search tool, network access to the OpenSearch REST API and
-  [OpenSearch credentials](#opensearch-credentials)
+* for the log search tool, network access to the OpenSearch REST API (and
+  [OpenSearch credentials](#opensearch-credentials), if it needs any)
 
 ### With deploy/install.sh
 
@@ -282,7 +286,7 @@ These are the steps the installer automates:
 ```bash
 sudo useradd --system --home-dir /opt/osviz --shell /usr/sbin/nologin osviz
 sudo mkdir -p /opt/osviz /etc/osviz
-sudo cp -r wsgi.py osviz octavia_viz aggregate_viz usage_viz instance_viz logs_viz requirements.txt /opt/osviz/
+sudo cp -r wsgi.py osviz octavia_viz aggregate_viz usage_viz instance_viz logs_viz migration_viz requirements.txt /opt/osviz/
 sudo python3 -m venv /opt/osviz/venv
 sudo /opt/osviz/venv/bin/pip install -r /opt/osviz/requirements.txt
 
@@ -297,7 +301,7 @@ sudo ln -s /etc/nginx/sites-available/osviz /etc/nginx/sites-enabled/
 sudo nginx -t && sudo systemctl reload nginx
 
 curl -s http://localhost/healthz -H 'Host: osviz.example.com'
-# {"status":"ok","tools":["octavia","aggregates","usage","instance","logs"]}
+# {"status":"ok","tools":["octavia","aggregates","usage","instance","logs","migrations"]}
 ```
 
 Copy `osviz` and **every package listed in `TOOL_MODULES`**
@@ -525,26 +529,34 @@ match the raw topology, as JSON.
 
 ## Log search
 
-Served at `/logs/`. It searches the logs your cloud ships to OpenSearch, with
-two boxes:
+Served at `/logs/`. It searches the logs your cloud ships to OpenSearch (by
+default Kolla's fluentd indices, `flog-*`), using the
+[`opensearch-py`](https://pypi.org/project/opensearch-py/) client:
 
 * **Host**: optional. Limits the search to one hypervisor or control node.
   As you type, it suggests the hosts OpenStack knows, labelled `hypervisor`
   (running `nova-compute`) or `control`, with the services each runs. Use
   the arrow keys and Enter, or click, to pick one. The suggestions come from
   Nova compute services, Neutron agents and Cinder services and are cached
-  for 10 minutes. Any host name can be typed. The logs may use the short name
-  or the FQDN: `compute-01` also finds `compute-01.example.com`, and the
-  reverse.
-* **Regular expression**: optional, but at least one of the two boxes is
-  needed. It is matched anywhere in the message field, so `No valid host`
-  finds lines containing that text.
+  for 10 minutes. Any host name can be typed. It is matched as a phrase
+  against the host field (`Hostname`).
+* **Program**: chosen from a list of OpenStack services (the `programname`
+  field), or **All programs**. Entries ending in `*`, like `nova*`, match
+  every program starting with that name (`nova-api`, `nova-compute`, …).
+  The list can be changed in the [settings](#settings).
+* **Regular expression**: optional. It is matched anywhere in the message
+  field (`Payload`), so `No valid host` finds lines containing that text.
+* **Time range**: the last 24 hours unless you choose another: the last 15
+  minutes to 30 days, or **Custom range…** with a start and an optional end
+  (in UTC; no end means now).
 
-Choose how far back to search (15 minutes to 30 days, default 1 hour) and
-whether to ignore case. The newest matches are listed (200 by default), with
-the matching text highlighted. Each line shows the full OpenSearch document
-under **Document**, and its host links to the same search on that host only.
-`GET /logs/api/search?host=…&q=…&window=1h&ci=1` returns the result as JSON, and
+Choose whether to ignore case and search. Every box is optional; with none
+filled in you get the newest lines in the time range. The newest matches
+are listed (200 by default), with the matching text highlighted. Each line
+shows the full OpenSearch document under **Document**, and its host and
+program link to the same search on that host or program only.
+`GET /logs/api/search?host=…&program=…&q=…&range=24h&ci=1` (or
+`range=custom&from=2026-10-27T09:00&to=…`) returns the result as JSON, and
 `GET /logs/api/hosts?q=…` returns the suggestions.
 
 The expression uses OpenSearch's Lucene regular expression syntax, not
@@ -556,23 +568,25 @@ Python's or PCRE:
   expression in `.*( ).*`, so it matches anywhere.
 * The optional Lucene operators are off, so `@ & ~ < > #` are plain
   characters.
-* If the message field is **analysed text** (the usual `message`), the
+* If the message field is **analysed text** (like Kolla's `Payload`), the
   expression is matched against **single words** after analysis. `timed out`
   then matches nothing, but `time[sd]` does. To match across whole lines,
-  set `message: message.keyword` in the settings, if your mapping has one.
-  Lines longer than that field's `ignore_above` (often 256) aren't indexed
-  there and won't be found.
+  set the message field to a keyword sub-field in the settings, if your
+  mapping has one. Lines longer than that field's `ignore_above` (often 256)
+  aren't indexed there and won't be found.
 
 Regular expressions starting with `.*` can't use the index, so a search reads
-every term in the time window. Narrow the window or pick a host if a search
-is slow.
+every term in the time range. Narrow the range or pick a host or program if
+a search is slow.
 
 ### OpenSearch credentials
 
-The tool reads OpenSearch with its own credentials, not the OpenStack ones:
-a **username and password** (HTTP basic auth), which works on any OpenSearch
-version, or on OpenSearch 3.7 and later an [API key](#an-api-key-opensearch-37).
-Give it a dedicated user that can only read the log indices.
+If OpenSearch accepts anonymous searches, the tool needs no credentials:
+leave them out of the settings. Otherwise it reads OpenSearch with its own
+credentials, not the OpenStack ones: a **username and password** (HTTP basic
+auth), which works on any OpenSearch version, or on OpenSearch 3.7 and later
+an [API key](#an-api-key-opensearch-37). Give it a dedicated user that can
+only read the log indices.
 
 #### A read-only user
 
@@ -587,7 +601,7 @@ PW=$(openssl rand -base64 24)    # the new user's password; keep it for opensear
 curl -u admin -X PUT "$OS/_plugins/_security/api/roles/osviz_logs_read" \
   -H 'Content-Type: application/json' -d '{
     "cluster_permissions": ["cluster_composite_ops_ro"],
-    "index_permissions": [{"index_patterns": ["logs-*"], "allowed_actions": ["read"]}]
+    "index_permissions": [{"index_patterns": ["flog-*"], "allowed_actions": ["read"]}]
   }'
 curl -u admin -X PUT "$OS/_plugins/_security/api/internalusers/osviz" \
   -H 'Content-Type: application/json' \
@@ -595,7 +609,7 @@ curl -u admin -X PUT "$OS/_plugins/_security/api/internalusers/osviz" \
 curl -u admin -X PUT "$OS/_plugins/_security/api/rolesmapping/osviz_logs_read" \
   -H 'Content-Type: application/json' -d '{"users": ["osviz"]}'
 
-curl -u "osviz:$PW" "$OS/logs-*/_search?size=0"   # check: the user can search
+curl -u "osviz:$PW" "$OS/flog-*/_search?size=0"   # check: the user can search
 ```
 
 List every index pattern the tool searches in `index_patterns`. If the
@@ -637,10 +651,10 @@ from a checkout on any machine that can reach OpenSearch. Give it the
 OpenSearch API URL; it prompts for the username and password:
 
 ```bash
-deploy/opensearch-token.py https://opensearch.example.com:9200 --index 'logs-*' --output opensearch.yaml
+deploy/opensearch-token.py https://opensearch.example.com:9200 --index 'flog-*' --output opensearch.yaml
 # OpenSearch username: admin
 # Password for admin:
-# Checked: the key can search logs-* (10000+ documents)
+# Checked: the key can search flog-* (10000+ documents)
 # Wrote opensearch.yaml. Install it with:
 #   sudo deploy/install.sh --opensearch-config opensearch.yaml
 ```
@@ -672,22 +686,57 @@ comments) or in OpenSearch Dashboards.
 `deploy/opensearch.yaml.example`:
 
 ```yaml
-url: https://opensearch.example.com:9200
-username: osviz
-password: "…"               # or, instead of both: api_key: "os_…" (OpenSearch 3.7+)
-index: "logs-*"             # comma-separated patterns
-verify: true                # or false, or a CA bundle path
+url: http://opensearch.example.com:9200   # the REST API (usually port 9200), not Dashboards
+#username: osviz            # only if OpenSearch needs credentials
+#password: "…"              # or, instead of both: api_key: "os_…" (OpenSearch 3.7+)
+index: "flog-*"             # comma-separated patterns
+verify: true                # for https: true, false, or a CA bundle path
 timeout: 30                 # seconds
 max_results: 200
 fields:
   timestamp: "@timestamp"
-  host: host.name           # must be a keyword field
-  message: message          # or message.keyword to match whole lines
+  host: Hostname
+  program: programname
+  message: Payload
+#programs: ["nova*", nova-api, nova-compute]   # the program list (default: OpenStack's services)
 ```
 
-Set `fields` to your log documents' field names, e.g. `host: hostname` for
-syslog-style documents. The page shows the index, the user and the fields
-in use, never the password or key.
+The defaults suit Kolla's fluentd logs. Set `fields` to your log documents'
+field names if they differ, and `programs` to replace the program list. The
+page shows the URL, the index, the user (or `anonymous`) and the fields in
+use, never the password or key.
+
+## Instance migrations
+
+Served at `/migrations/`. It lists every Nova migration updated in the
+**last 24 hours**: live migrations, cold migrations, resizes and
+evacuations. For each one it shows the instance (linked to the
+[instance tool](#instance-network) when that is enabled), the type, the
+**source and destination hypervisor** and the status:
+
+* **Running** (green): `pre-migrating`, `preparing`, `migrating`, `running`,
+  `post-migrating`, `confirming`, `reverting`, `cancelling`. The last column
+  shows **how long it has been running**, counting up every second.
+* **Queued** (yellow): `queued`, `accepted`, with how long it has waited. An
+  evacuation or live migration whose destination the scheduler hasn't
+  chosen yet shows "not chosen yet".
+* **Failed** (red): `error`, `failed`.
+* **Awaiting confirmation** (blue): `finished`, a cold migration or resize
+  that waits for the resize to be confirmed or reverted.
+* **Completed** (grey): `completed`, `confirmed`, `reverted`, `done`,
+  `cancelled`, with how long it took.
+
+Running migrations are listed first, longest-running at the top, then queued,
+failed and the rest, newest first. The counts at the top show how many there
+are of each. The table **refreshes every 30 seconds** without reloading the
+page, or on **Refresh now**. Refreshing pauses while the browser tab is hidden
+and catches up when you return. Without JavaScript, the whole page reloads
+every 30 seconds instead. Times are UTC and come from Nova's `created_at`.
+
+An instance deleted since its migration shows "not found (deleted?)".
+Instance names are cached for an hour, so each refresh makes one Nova call,
+plus one per instance it hasn't seen before. `GET /migrations/api/migrations`
+returns the migrations as JSON.
 
 ## Debugging OpenStack API calls
 
@@ -726,8 +775,8 @@ OpenSearch (logger `osviz.opensearch`) as a `curl` command with the exact
 query, so you can replay it or paste the body into Dashboards' Dev Tools:
 
 ```
-INFO osviz.opensearch: OpenSearch request as user osviz: curl -sS -X POST -u 'osviz:<password>' -H 'Content-Type: application/json' 'https://opensearch.example.com:9200/logs-*/_search' -d '{"size": 200, ... "query": {"bool": {"filter": [...], "must": [{"regexp": {"message": {"value": ".*(No valid host).*", ...}}}]}}, ...}'
-INFO logs_viz.backend: OpenSearch logs-* host='compute-01' pattern='No valid host' window=1h -> 200 in 412 ms
+INFO osviz.opensearch: OpenSearch request as anonymous: curl -sS -X POST -H 'Content-Type: application/json' 'http://opensearch.example.com:9200/flog-*/_search' -d '{"size": 200, ... "query": {"bool": {"filter": [...], "must": [{"regexp": {"Payload": {"value": ".*(No valid host).*", ...}}}]}}, ...}'
+INFO logs_viz.backend: OpenSearch flog-* host='compute-01' program='nova*' pattern='No valid host' now-24h..now -> 200 in 412 ms
 ```
 
 The password or API key is never logged: the command has `<password>` or
@@ -776,7 +825,13 @@ tool with `--tools`.
 install the settings with `--opensearch-config FILE`, as `root:osviz`
 `0640`. **`OpenSearch refused the credentials for user … (401)`**: the
 username or password is wrong (or, for an API key, it has expired or been
-revoked). Test with `curl -u osviz "$OS/logs-*/_search?size=0"`. **`User …
+revoked). Test with `curl -u osviz "$OS/flog-*/_search?size=0"`. **`OpenSearch
+search failed (404) … rather than OpenSearch Dashboards?`**: `url:` points at
+Dashboards (or a proxy), not the REST API; use the address and port (usually
+9200) that answers `curl "$OS/_cluster/health"`. **`No index matches …
+(404)`**: no index fits `index:`; list them with `curl "$OS/_cat/indices"`.
+**`Couldn't reach OpenSearch`**: check `url:`, the port and any firewall
+between the osviz host and OpenSearch. **`User …
 may not search … (403)`**: the user's role doesn't cover every pattern in
 `index:`; add them to the role's `index_patterns`, or for an API key create
 one with the right `--index`. **`OpenSearch rejected the search`**: usually an invalid
@@ -803,6 +858,7 @@ octavia_viz/                Octavia tool: resolve, backend, viewmodel, mock, tem
 aggregate_viz/              aggregates tool: backend, viewmodel, mock, templates, static
 usage_viz/                  usage tool: model, backend (background collection, file cache), mock, templates, static
 instance_viz/               instance tool: backend, viewmodel (cards, popups, edges), mock, templates, static
+migration_viz/              migrations tool: backend (os-migrations, cached instance names), viewmodel (states, durations), mock, templates, static
 logs_viz/                   log search tool: config (opensearch.yaml), backend (OpenSearch query, host list), viewmodel, mock, templates, static
 deploy/                     install.sh, systemd unit, nginx site, clouds.yaml and opensearch.yaml examples, opensearch-token.py
 tests/                      pytest suite (demo data and fake SDK connections; no cloud needed)
@@ -840,6 +896,8 @@ pytest
 * The instance tool shows routers attached to the instance's networks by an
   interface, not routers whose gateway is on them, which on a provider
   network could be hundreds.
+* The migrations tool only shows migrations updated in the last 24 hours, so
+  one stuck in `running` with no update for longer doesn't appear.
 * The log search tool shows at most `max_results` lines (the newest), with
   no paging, and the time window is relative to now.
 * The aggregates page renders every hypervisor, with its instance list, in

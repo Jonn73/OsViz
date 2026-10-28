@@ -1,10 +1,11 @@
 """OpenSearch log search tool, mounted at ``/logs/``.
 
-Search the cloud's logs in OpenSearch with a regular expression, optionally
-limited to one hypervisor or control node; the host box suggests the hosts
-OpenStack knows as you type. OpenSearch is reached with a username and
-password (or an API key) from its own configuration file; host names come from the suite's shared OpenStack
-connection (see :mod:`osviz`).
+Search the cloud's logs in OpenSearch by host (a hypervisor or control node,
+which the host box suggests from OpenStack as you type), program (chosen from
+a list), regular expression and time range (the last 24 hours unless changed).
+OpenSearch is reached with ``opensearchpy`` and the settings in its own file
+(URL, optional credentials, index, fields and the program list); host names
+come from the suite's shared OpenStack connection (see :mod:`osviz`).
 
 ``OSVIZ_OPENSEARCH_CONFIG``
     The OpenSearch settings file (default ``/etc/osviz/opensearch.yaml``; see
@@ -15,6 +16,7 @@ connection (see :mod:`osviz`).
     the response bodies (see :mod:`logs_viz.backend`).
 """
 
+import datetime
 import logging
 import os
 import re
@@ -24,7 +26,7 @@ from flask import Blueprint, jsonify, render_template, request
 from osviz.tools import Tool
 
 from . import viewmodel
-from .backend import DEFAULT_WINDOW, WINDOWS, SearchError
+from .backend import ALL_PROGRAMS, DEFAULT_RANGE, RANGES, SearchError
 
 log = logging.getLogger(__name__)
 
@@ -32,33 +34,90 @@ HOST_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,252}$")
 MAX_PATTERN = 990  # OpenSearch's index.max_regex_length is 1000, and the pattern is wrapped in .*( ).*
 
 
-def parse_args(args):
-    """The search form's fields from ``args``: ``(form, error)``."""
+CUSTOM = "custom"
+SEARCH_KEYS = ("host", "program", "q", "range")
+
+
+def parse_time(value):
+    """A ``datetime-local`` value (UTC) as an ISO timestamp for OpenSearch, or None if it isn't one."""
+    try:
+        t = datetime.datetime.fromisoformat(value)
+    except ValueError:
+        return None
+    if t.tzinfo:
+        t = t.astimezone(datetime.timezone.utc).replace(tzinfo=None)
+    return t.isoformat(timespec="seconds") + "Z"
+
+
+def blank_form():
+    return {"host": "", "program": ALL_PROGRAMS, "q": "", "range": DEFAULT_RANGE, "from": "", "to": "",
+            "ci": True, "start": f"now-{DEFAULT_RANGE}", "end": "now"}
+
+
+def parse_args(args, programs):
+    """The search form's fields from ``args``: ``(form, error)``.
+
+    ``form["start"]`` and ``form["end"]`` are the OpenSearch dates to search between.
+    """
     form = {
         "host": args.get("host", "").strip(),
+        "program": args.get("program", "").strip() or ALL_PROGRAMS,
         "q": args.get("q", "").strip(),
-        "window": args.get("window", DEFAULT_WINDOW),
+        "range": args.get("range", DEFAULT_RANGE),
+        "from": args.get("from", "").strip(),
+        "to": args.get("to", "").strip(),
         # A checkbox: absent when unticked, so the form also sends a hidden "ci=0".
         "ci": args.getlist("ci")[-1:] != ["0"],
+        "start": f"now-{DEFAULT_RANGE}",
+        "end": "now",
     }
-    if form["window"] not in WINDOWS:
-        return form, f"Unknown time window {form['window']!r}."
+    if form["range"] == CUSTOM:
+        start, end = parse_time(form["from"]), parse_time(form["to"]) if form["to"] else "now"
+        if not start:
+            return form, "Enter the start of the time range (UTC)."
+        if not end:
+            return form, "The end of the time range is not a date and time."
+        if end != "now" and end <= start:
+            return form, "The end of the time range must be after its start."
+        form["start"], form["end"] = start, end
+    elif form["range"] in RANGES:
+        form["start"] = f"now-{form['range']}"
+    else:
+        return form, f"Unknown time range {form['range']!r}."
+    if form["program"] != ALL_PROGRAMS and form["program"] not in programs:
+        return form, f"Unknown program {form['program']!r}: choose one from the list."
     if form["host"] and not HOST_RE.match(form["host"]):
         return form, "That is not a valid host name."
     if len(form["q"]) > MAX_PATTERN or any(ord(c) < 32 for c in form["q"]):
         return form, f"The regular expression must be one line of at most {MAX_PATTERN} characters."
-    if not form["host"] and not form["q"]:
-        return form, "Enter a host, a regular expression, or both."
     return form, None
+
+
+def describe_range(form):
+    """``the last 24 hours`` or ``2026-10-27 09:00 to now (UTC)``, for the result summary."""
+    if form["range"] in RANGES:
+        return f"the last {RANGES[form['range']]}"
+    end = "now" if form["end"] == "now" else form["end"].replace("T", " ").removesuffix("Z")
+    return f"{form['start'].replace('T', ' ').removesuffix('Z')} to {end} (UTC)"
+
+
+def link_args(form):
+    """The query string for a link to this search (with ``host`` or ``program`` replaced by the caller)."""
+    args = {"host": form["host"], "program": form["program"], "q": form["q"], "range": form["range"],
+            "ci": 1 if form["ci"] else 0}
+    if form["range"] == CUSTOM:
+        args.update({"from": form["from"], "to": form["to"]})
+    return args
 
 
 def search(backend, args):
     """Run the search described by ``args``: ``(form, result, error, status)``."""
-    form, error = parse_args(args)
+    form, error = parse_args(args, backend.programs())
     if error:
         return form, None, error, 400
     try:
-        result = backend.search(form["host"] or None, form["q"] or None, form["window"], form["ci"])
+        result = backend.search(form["host"] or None, form["program"], form["q"] or None, form["start"],
+                                form["end"], form["ci"])
     except SearchError as exc:
         return form, None, str(exc), exc.status
     except Exception as exc:  # noqa: BLE001 - surface anything unexpected to the user
@@ -72,13 +131,16 @@ def blueprint(backend):
                    static_folder="static", static_url_path="/static")
 
     def page(form, view=None, error=None, status=200):
-        return render_template("logs/index.html", form=form, view=view, error=error, windows=WINDOWS,
-                               problem=backend.problem(), settings=backend.describe()), status
+        return render_template("logs/index.html", form=form, view=view, error=error, ranges=RANGES,
+                               custom=CUSTOM, programs=backend.programs(), all_programs=ALL_PROGRAMS,
+                               range_text=describe_range(form), link_args=link_args(form),
+                               problem=backend.problem(),
+                               settings=backend.describe()), status
 
     @bp.get("/")
     def index():
-        if not any(k in request.args for k in ("host", "q")):
-            return page({"host": "", "q": "", "window": DEFAULT_WINDOW, "ci": True})
+        if not any(k in request.args for k in SEARCH_KEYS):
+            return page(blank_form())
         form, result, error, status = search(backend, request.args)
         return page(form, viewmodel.build(result) if result else None, error, status)
 
@@ -118,9 +180,9 @@ TOOL = Tool(
     slug="logs",
     title="Log search",
     nav="Logs",
-    description="Search the cloud's logs in OpenSearch with a regular expression, optionally limited to one "
-                "hypervisor or control node, which the host box suggests as you type.",
-    needs="An OpenSearch user (or API key) that may read the log indices, in /etc/osviz/opensearch.yaml. Host "
+    description="Search the cloud's logs in OpenSearch by hypervisor or control node (suggested as you type), "
+                "program, regular expression and time range.",
+    needs="The OpenSearch REST API URL (and credentials, if it needs any) in /etc/osviz/opensearch.yaml. Host "
           "suggestions list Nova compute services, Neutron agents and Cinder services (admin-only by default).",
     make_backend=_make_backend,
     make_mock=_make_mock,

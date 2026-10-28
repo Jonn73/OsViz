@@ -272,11 +272,12 @@ else
   put_file "$SRC/deploy/opensearch.yaml.example" "$ETC/opensearch.yaml" 0640 root "$SERVICE" || true
   if (( LOGS_ENABLED )); then
     warn "$( (( DRY_RUN )) && echo "would install" || echo "installed") the example $ETC/opensearch.yaml:" \
-         "fill in the OpenSearch URL and credentials, or re-run with --opensearch-config FILE"
+         "fill in the OpenSearch URL (and credentials, if it needs any), or re-run with --opensearch-config FILE"
   fi
 fi
-if (( LOGS_ENABLED )) && [[ -f $DESTDIR$ETC/opensearch.yaml ]] && grep -q REPLACE_ME "$DESTDIR$ETC/opensearch.yaml"; then
-  warn "$ETC/opensearch.yaml still contains REPLACE_ME placeholders (the log search tool won't work)"
+if (( LOGS_ENABLED )) && [[ -f $DESTDIR$ETC/opensearch.yaml ]] &&
+   grep -Eq '^[^#]*(REPLACE_ME|opensearch\.example\.com)' "$DESTDIR$ETC/opensearch.yaml"; then
+  warn "$ETC/opensearch.yaml still contains the example URL or REPLACE_ME placeholders (the log search tool won't work)"
 fi
 
 # ---------------------------------------------------------------------------

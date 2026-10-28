@@ -1,8 +1,9 @@
 """The log search tool's OpenSearch settings, read from a YAML file.
 
 The file (``OSVIZ_OPENSEARCH_CONFIG``, default ``/etc/osviz/opensearch.yaml``)
-holds the OpenSearch URL and credentials: a username and password (HTTP basic
-auth, e.g. an internal user) or an API key (OpenSearch 3.7+). Like
+holds the OpenSearch URL, the credentials if the cluster needs any (a username
+and password for HTTP basic auth, or an API key on OpenSearch 3.7+), the
+document field names and the programs offered on the page. Like
 ``clouds.yaml`` it is root:osviz 0640. It is re-read whenever it changes, so
 new credentials need no restart. See ``deploy/opensearch.yaml.example`` for
 every setting.
@@ -14,6 +15,27 @@ import os
 import threading
 
 DEFAULT_PATH = "/etc/osviz/opensearch.yaml"
+# The programs offered on the page (the programname field of Kolla's fluentd
+# logs). "name*" matches every program starting with name.
+PROGRAMS = (
+    "aodh*", "aodh-evaluator", "aodh_wsgi_access",
+    "barbican*", "barbican_api_uwsgi_access",
+    "ceilometer*", "ceilometer-agent-notification", "ceilometer-polling",
+    "cinder*", "cinder-api", "cinder-api-uwsgi", "cinder-volume",
+    "glance*", "glance-api",
+    "gnocchi*", "gnocchi-api-access",
+    "haproxy*", "haproxy",
+    "heat*", "heat-api", "heat-api-access", "heat-api-cfn-access",
+    "horizon*", "horizon-access",
+    "ironic*", "ironic-api-access", "ironic-conductor", "ironic-inspector",
+    "keystone*", "keystone", "keystone-apache-public-access", "keystone-apache-public-error",
+    "neutron*", "neutron-dhcp-agent", "neutron-l3-agent", "neutron-openvswitch-agent", "neutron-server",
+    "nova*", "nova-api", "nova-api-uwsgi", "nova-compute", "nova-compute-ironic", "nova-metadata-uwsgi",
+    "nova-scheduler",
+    "octavia*", "octavia-api-access",
+    "placement*", "placement-api", "placement-api-uwsgi",
+    "fluent", "rabbit",
+)
 
 
 class ConfigError(RuntimeError):
@@ -22,36 +44,41 @@ class ConfigError(RuntimeError):
 
 @dataclasses.dataclass(frozen=True)
 class Config:
-    url: str                      # e.g. https://opensearch.example.com:9200 (no trailing slash)
-    # Credentials: username and password (basic auth), or an API key ("Authorization: ApiKey <key>").
+    url: str                      # e.g. http://opensearch.example.com:9200 (no trailing slash)
+    # Credentials, if the cluster needs any: username and password (basic auth), or an API key
+    # ("Authorization: ApiKey <key>").
     username: str = None
     password: str = dataclasses.field(default=None, repr=False)
     api_key: str = dataclasses.field(default=None, repr=False)
-    index: str = "logs-*"         # index pattern(s) to search, comma-separated
+    index: str = "flog-*"         # index pattern(s) to search, comma-separated
     verify: object = True         # TLS verification: True, False or a CA bundle path
     timeout: float = 30.0         # seconds, for the HTTP request and the search itself
     max_results: int = 200        # newest matching documents shown
     timestamp_field: str = "@timestamp"
-    host_field: str = "host.name"     # a keyword field holding the host name
-    message_field: str = "message"    # the field the regular expression is matched against
+    host_field: str = "Hostname"      # the field holding the host name
+    program_field: str = "programname"  # the field holding the program (service) name
+    message_field: str = "Payload"    # the field the regular expression is matched against
+    programs: tuple = PROGRAMS        # offered in the program list
 
     @property
     def auth(self):
-        """How requests authenticate, for display and messages: ``user <name>`` or ``API key``."""
-        return "API key" if self.api_key else f"user {self.username}"
+        """How requests authenticate, for display and messages: ``user <name>``, ``API key`` or ``anonymous``."""
+        return "API key" if self.api_key else f"user {self.username}" if self.username else "anonymous"
 
     def headers(self):
-        """The ``Authorization`` header for every request."""
+        """The ``Authorization`` header for every request (none without credentials)."""
         if self.api_key:
             return {"Authorization": f"ApiKey {self.api_key}"}
-        pair = f"{self.username}:{self.password}".encode()
-        return {"Authorization": "Basic " + base64.b64encode(pair).decode()}
+        if self.username:
+            pair = f"{self.username}:{self.password}".encode()
+            return {"Authorization": "Basic " + base64.b64encode(pair).decode()}
+        return {}
 
     def describe(self):
         """The settings worth showing on the page (never the password or key)."""
         return {"url": self.url, "index": self.index, "auth": self.auth, "timestamp_field": self.timestamp_field,
-                "host_field": self.host_field, "message_field": self.message_field,
-                "max_results": self.max_results}
+                "host_field": self.host_field, "program_field": self.program_field,
+                "message_field": self.message_field, "max_results": self.max_results}
 
 
 def config_path():
@@ -61,20 +88,28 @@ def config_path():
 def parse(data, path="the configuration"):
     """Build a :class:`Config` from the parsed YAML ``data``, or raise :class:`ConfigError`."""
     if not isinstance(data, dict):
-        raise ConfigError(f"{path} must be a YAML mapping (url:, username:, password:, ...)")
+        raise ConfigError(f"{path} must be a YAML mapping (url:, index:, fields:, ...)")
     problems = []
     url = str(data.get("url") or "").strip().rstrip("/")
     if not url.startswith(("http://", "https://")):
-        problems.append("url: must be the OpenSearch API URL, e.g. https://opensearch.example.com:9200")
+        problems.append("url: must be the OpenSearch REST API URL, e.g. http://opensearch.example.com:9200")
     username, password, api_key = (_secret(data, k) for k in ("username", "password", "api_key"))
     if api_key and (username or password):
         problems.append("set either username: and password: or api_key:, not both")
-    elif not api_key and not (username and password):
-        problems.append("username: and password: (or api_key:) are not set")
+    elif bool(username) != bool(password):
+        problems.append("set both username: and password: (or neither, if OpenSearch needs no credentials)")
     fields = data.get("fields") or {}
     if not isinstance(fields, dict):
-        problems.append("fields: must be a mapping (timestamp:, host:, message:)")
+        problems.append("fields: must be a mapping (timestamp:, host:, program:, message:)")
         fields = {}
+    programs = data.get("programs")
+    if programs is None:
+        programs = PROGRAMS
+    elif isinstance(programs, list) and programs and all(isinstance(p, str) and p.strip() for p in programs):
+        programs = tuple(dict.fromkeys(p.strip() for p in programs))  # without duplicates, in order
+    else:
+        problems.append("programs: must be a list of program names")
+        programs = PROGRAMS
     verify = data.get("verify", True)
     if not isinstance(verify, (bool, str)):
         problems.append("verify: must be true, false or a CA bundle path")
@@ -96,7 +131,9 @@ def parse(data, path="the configuration"):
         verify=verify, timeout=timeout, max_results=max_results,
         timestamp_field=str(fields.get("timestamp") or Config.timestamp_field),
         host_field=str(fields.get("host") or Config.host_field),
+        program_field=str(fields.get("program") or Config.program_field),
         message_field=str(fields.get("message") or Config.message_field),
+        programs=programs,
     )
 
 

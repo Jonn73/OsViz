@@ -15,8 +15,11 @@ credentials) with a portal at `/` and one tool per sub-path:
 - `/instance/` (`instance_viz`): look up an instance by ID or name (a list to choose from when the name
   is shared) and draw its ports, networks/subnets, routers, security groups, volumes and hypervisor, with
   the L3/DHCP agent nodes.
-- `/logs/` (`logs_viz`): search OpenSearch logs with a regular expression, optionally limited to one
-  hypervisor or control node (autocompleted from OpenStack), using an OpenSearch username/password (or API key) from a file.
+- `/migrations/` (`migration_viz`): Nova migrations of the last 24 hours with source/destination
+  hypervisor and status (running green, queued yellow, failed red), refreshing every 30 seconds.
+- `/logs/` (`logs_viz`): search OpenSearch logs (Kolla's `flog-*` by default) by hypervisor or control node
+  (autocompleted from OpenStack), program (a list), regular expression and time range (default the last
+  24 hours), with `opensearch-py` and settings from a file.
 
 The README is user documentation for the current version only: creating the OpenStack application
 credential and the roles each tool needs, installing with `deploy/install.sh`, configuration, the tools,
@@ -172,24 +175,48 @@ Same `backend → viewmodel → template + JS` flow and API-name dicts as the Oc
   into the popup keeps it). Click, Enter or Space pins it, and ×, Esc or an outside click closes it. It
   highlights the hovered card's edges and draws edges like `octavia/diagram.js`.
 
+### Migrations tool (`migration_viz/`)
+
+- `backend.MigrationBackend.recent()`: one `conn.compute.migrations(changes_since=…)` call (the SDK
+  negotiates up to microversion 2.80; `changes-since` filters on `updated_at` from 2.59), filtered again
+  locally. Nova timestamps are naive UTC; `parse_time()` makes them aware. Instance names: an
+  in-memory cache per worker (`NAME_TTL`), filled by `get_server` per new UUID, or one
+  `servers(details=False, all_projects=True)` listing when more than `BULK_NAMES` are unknown. A 404
+  caches None (deleted); any other failure stops the lookups, adds one warning and isn't cached.
+- `viewmodel.state()` maps Nova statuses to `running`/`queued`/`failed`/`waiting` (`finished`, awaiting
+  resize confirmation)/`done`/`other`, which become the `mig-<state>` CSS classes (colour via `--mig`;
+  queued uses the tool's own yellow `--queued`). Running and queued rows have a ticking
+  `.elapsed[data-since]` (since `created_at`), others show `updated_at - created_at`.
+- `/migrations/table` renders only `_table.html`, which `index.html` also includes. `migrations.js`
+  swaps it in every `REFRESH_SECONDS` (paused while the tab is hidden), ticks the timers every second
+  using the server clock (`data-server-now`, to correct browser clock skew), and keeps a 502's error
+  fragment. A `<noscript>` meta refresh covers no-JS.
+
 ### Log search tool (`logs_viz/`)
 
-The only tool that talks to something besides OpenStack. OpenSearch is reached with `requests` and its
-own credentials, never the OpenStack credential: `username`/`password` (basic auth; the production
-cluster is OpenSearch 2.19, which has no API keys) or `api_key` (`Authorization: ApiKey <key>`, 3.7+),
-exactly one of the two (`Config.headers()`, `Config.auth` for display). OpenSearch failures raise
-`SearchError(message, status)` (400 when OpenSearch rejected the query, 503 for a config problem, else
-502) and do **not** call `backend.reset()`.
+The only tool that talks to something besides OpenStack. OpenSearch is reached with `opensearch-py`
+(`make_opensearch(config)`, one client per backend, rebuilt when the settings change; tests inject
+`LogBackend(factory=...)`) and its own settings, never the OpenStack credential. Credentials are optional
+(the production cluster, OpenSearch 2.19 on plain HTTP, accepts anonymous searches, `Config.auth ==
+"anonymous"`); otherwise `username`/`password` (basic auth, `http_auth`) or `api_key` (`Authorization:
+ApiKey <key>` header, 3.7+). The query shape follows a known-working opensearchpy script: `match_phrase`
+on the host and program fields. OpenSearch failures (opensearchpy `TransportError`, read duck-typed via
+`status_code`/`info`; a non-int status is a connection error) raise `SearchError(message, status)` (400
+when OpenSearch rejected the query, 503 for a config problem, else 502, with hints for a 404 from
+Dashboards or a missing index) and do **not** call `backend.reset()`.
 
 - `config.py`: `ConfigFile` parses `/etc/osviz/opensearch.yaml` (`OSVIZ_OPENSEARCH_CONFIG`) with
   PyYAML, re-parsing when its mtime changes, and reports problems via `problem()` (shown on the page; the
   app still starts). `Config.describe()` and `repr()` never include the password or key, and passwords
-  aren't stripped. `REPLACE_ME` counts as unset. Field names (`timestamp`, `host`,
-  `message`) are configurable; `get_path()` reads dotted paths from `_source`.
-- `backend.build_query()`: time `range` filter (`now-<window>`, windows in `WINDOWS`), `host_filter()`
-  (term on the host, term on its short name, prefix `short.`, all case-insensitive, so short names and
-  FQDNs match each other), and a `regexp` on the message field wrapped as `.*(<pattern>).*` with
-  `flags: NONE`. Highlights use the private-use characters `MARK_START`/`MARK_END`, and
+  aren't stripped. `REPLACE_ME` counts as unset. Field names (`timestamp`, `host`, `program`,
+  `message`; defaults are Kolla's `@timestamp`, `Hostname`, `programname`, `Payload`) and `programs` (the
+  program list, default `config.PROGRAMS`) are configurable; `get_path()` reads dotted paths from
+  `_source`.
+- `backend.build_query()`: time `range` filter between `start` and `end` (OpenSearch dates: `now-24h`,
+  `now` or ISO `…Z`), `match_phrase` on the host, `program_filter()` (`*` = none, `name*` = case-insensitive
+  `prefix`, else `match_phrase`), and an optional `regexp` on the message field wrapped as
+  `.*(<pattern>).*` with `flags: NONE`. The newest `max_results` hits come from one `search()`, not
+  `helpers.scan`. Highlights use the private-use characters `MARK_START`/`MARK_END`, and
   `viewmodel.segments()` splits on them, so the template escapes everything and OpenSearch never
   supplies markup.
 - `LogBackend.hosts()`: host suggestions from Nova compute services, Neutron agents and Cinder
@@ -197,9 +224,13 @@ exactly one of the two (`Config.headers()`, `Config.auth` for display). OpenSear
   `control`. Cached in memory for `HOSTS_TTL` (`HOSTS_RETRY` when every source failed, which also
   resets the OpenStack connection). `match_hosts()` ranks exact, prefix, then substring matches.
 - Routes: `/logs/` (form + results), `/logs/api/search`, `/logs/api/hosts?q=` (autocomplete).
-  `parse_args()` validates; the "Ignore case" checkbox is paired with a hidden `ci=0` and the last value
-  wins.
-- `static/logs.js`: an ARIA combobox on `#host` (debounced fetch, per-query cache, stale responses
+  `parse_args(args, programs)` validates and sets `form["start"]`/`form["end"]`: `range` is a key of
+  `RANGES` (default `24h`) or `custom` with `from`/`to` (`datetime-local` values read as UTC; an empty
+  `to` is `now`). The program must be `*` or in the program list. Every field is optional. The "Ignore
+  case" checkbox is paired with a hidden `ci=0` and the last value wins. `link_args()` gives result links
+  (host/program) the rest of the search.
+- `static/logs.js`: shows the From/To fields only for `custom` (disabled otherwise, so they aren't
+  submitted), and an ARIA combobox on `#host` (debounced fetch, per-query cache, stale responses
   dropped, Enter picks a suggestion with `preventDefault` instead of submitting).
 - `deploy/opensearch-token.py` (stdlib only, OpenSearch 3.7+ only): prompts for username and
   password, `POST /_plugins/_security/api/apitokens` with read-only permissions, tests the key with a

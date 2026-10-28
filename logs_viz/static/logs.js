@@ -1,3 +1,28 @@
+// Time range: the From/To fields are only shown for "Custom range…", which
+// starts from the last 24 hours (in UTC, like the server) when they are empty.
+(function () {
+  "use strict";
+  var range = document.getElementById("range");
+  var custom = document.getElementById("custom-range");
+  if (!range || !custom) return;
+  var from = custom.querySelector('[name="from"]');
+
+  function utc(ms) { return new Date(ms).toISOString().slice(0, 19); }
+
+  function sync(chosen) {
+    var on = range.value === "custom";
+    custom.hidden = !on;
+    custom.querySelectorAll("input").forEach(function (el) { el.disabled = !on; });
+    if (on && chosen && !from.value) {
+      from.value = utc(Date.now() - 24 * 3600 * 1000);
+      from.focus();
+    }
+  }
+
+  range.addEventListener("change", function () { sync(true); });
+  sync(false);
+})();
+
 // Host box autocomplete: as the user types, suggest the hypervisors and control
 // nodes OpenStack knows (GET data-suggest?q=). Arrow keys move through the
 // suggestions, Enter or a click picks one, Esc closes the list. Any host name

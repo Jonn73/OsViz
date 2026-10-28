@@ -1,34 +1,43 @@
 # /etc/osviz/opensearch.yaml  (chmod 640, owned root:osviz)
 # OpenSearch settings for the log search tool (/logs/). The file is re-read
-# when it changes, so new credentials need no restart.
+# when it changes, so changes need no restart.
 
-# The OpenSearch REST API.
-url: https://opensearch.example.com:9200
+# The OpenSearch REST API (usually port 9200), not OpenSearch Dashboards.
+url: http://opensearch.example.com:9200
 
-# Credentials: a user that may read the indices below, e.g. a dedicated
-# internal user mapped to a read-only role (sent as HTTP basic auth). Quote
-# the password if it contains YAML special characters (: # ' " etc.).
-username: osviz
-password: "REPLACE_ME"
+# Credentials, if the cluster needs any (leave them out if it doesn't): a user
+# that may read the indices below, sent as HTTP basic auth. Quote the password
+# if it contains YAML special characters (: # ' " etc.).
+#username: osviz
+#password: "REPLACE_ME"
 # Or, on OpenSearch 3.7+, an API key instead of username and password
 # (sent as "Authorization: ApiKey <key>"; see deploy/opensearch-token.py):
 #api_key: "os_..."
 
-# Index pattern(s) to search, comma-separated.
-index: "logs-*"
-# TLS certificate verification: true, false, or the path of a CA bundle.
+# Index pattern(s) to search, comma-separated (Kolla's fluentd writes flog-*).
+index: "flog-*"
+# TLS certificate verification for an https:// url: true, false, or the path
+# of a CA bundle.
 verify: true
 # Seconds before a search gives up.
 timeout: 30
 # How many of the newest matching log lines are shown.
 max_results: 200
 
-# Document fields. host must be a keyword field (an exact host name such as
-# compute-01 or compute-01.example.com; both forms are tried). The regular
-# expression is matched against message: on an analysed text field it matches
-# single words, while a keyword field (often message.keyword) matches whole
-# lines, but only lines shorter than the field's ignore_above.
+# Document fields (these are Kolla's). The host and program are matched as
+# phrases; the regular expression is matched against message: on an analysed
+# text field (like Payload) it matches single words, while a keyword field
+# matches whole lines, but only lines shorter than the field's ignore_above.
 fields:
   timestamp: "@timestamp"
-  host: host.name
-  message: message
+  host: Hostname
+  program: programname
+  message: Payload
+
+# The programs offered in the program list; "name*" matches every program
+# starting with name. Leave this out for the built-in list of OpenStack
+# services (aodh*, cinder-volume, nova-compute, neutron-server, rabbit, ...).
+#programs:
+#  - "nova*"
+#  - nova-api
+#  - nova-compute
