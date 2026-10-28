@@ -539,7 +539,7 @@ default Kolla's fluentd indices, `flog-*`), using the
   the arrow keys and Enter, or click, to pick one. The suggestions come from
   Nova compute services, Neutron agents and Cinder services and are cached
   for 10 minutes. Any host name can be typed. It is matched as a phrase
-  against the host field (`Hostname`).
+  against the host field (`Hostname`); an FQDN also matches its short name.
 * **Program**: chosen from a list of OpenStack services (the `programname`
   field), or **All programs**. Entries ending in `*`, like `nova*`, match
   every program starting with that name (`nova-api`, `nova-compute`, …).
@@ -830,7 +830,12 @@ search failed (404) … rather than OpenSearch Dashboards?`**: `url:` points at
 Dashboards (or a proxy), not the REST API; use the address and port (usually
 9200) that answers `curl "$OS/_cluster/health"`. **`No index matches …
 (404)`**: no index fits `index:`; list them with `curl "$OS/_cat/indices"`.
-**`Couldn't reach OpenSearch`**: check `url:`, the port and any firewall
+**No matches, with a warning that no index matches or a field doesn't
+exist**: the settings file names an index or fields the logs don't have,
+often a file kept from an older example (`index: logs-*`, `host: host.name`,
+`message: message`). Remove `index:` and `fields:` to use Kolla's defaults,
+or correct them. **`OpenSearch didn't answer within … s`**: the search was
+too slow; narrow it as the message says. **`Couldn't reach OpenSearch`**: check `url:`, the port and any firewall
 between the osviz host and OpenSearch. **`User …
 may not search … (403)`**: the user's role doesn't cover every pattern in
 `index:`; add them to the role's `index_patterns`, or for an API key create

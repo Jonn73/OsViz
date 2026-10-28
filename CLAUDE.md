@@ -216,7 +216,11 @@ Dashboards or a missing index) and do **not** call `backend.reset()`.
   `now` or ISO `…Z`), `match_phrase` on the host, `program_filter()` (`*` = none, `name*` = case-insensitive
   `prefix`, else `match_phrase`), and an optional `regexp` on the message field wrapped as
   `.*(<pattern>).*` with `flags: NONE`. The newest `max_results` hits come from one `search()`, not
-  `helpers.scan`. Highlights use the private-use characters `MARK_START`/`MARK_END`, and
+  `helpers.scan`. An FQDN host also matches its short name (`host_filter()`). An empty result gets
+  warnings from `explain_empty()`: no index matched (`_shards.total == 0`), or a configured field the search
+  used is missing (`field_caps`), because both otherwise return 0 hits silently. Only the message regex is
+  matched per token on an analysed field; whole-line matching on `Payload.keyword` worked on the real cluster
+  but took 17 s or more, so it is not done. Highlights use the private-use characters `MARK_START`/`MARK_END`, and
   `viewmodel.segments()` splits on them, so the template escapes everything and OpenSearch never
   supplies markup.
 - `LogBackend.hosts()`: host suggestions from Nova compute services, Neutron agents and Cinder

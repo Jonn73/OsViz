@@ -67,6 +67,15 @@ def get_path(doc, path):
     return get_path(doc.get(head), rest) if rest else None
 
 
+def host_filter(field, host):
+    """The host as a phrase; an FQDN also matches its short name (Kolla logs the short ``Hostname``)."""
+    short = host.split(".", 1)[0]
+    if short == host:
+        return {"match_phrase": {field: host}}
+    return {"bool": {"should": [{"match_phrase": {field: host}}, {"match_phrase": {field: short}}],
+                     "minimum_should_match": 1}}
+
+
 def program_filter(field, program):
     """``nova-api`` matches that program; ``nova*`` every program starting with ``nova``; ``*`` any."""
     if not program or program == ALL_PROGRAMS:
@@ -87,7 +96,7 @@ def build_query(config, host=None, program=None, pattern=None, start=f"now-{DEFA
     """
     filters = [{"range": {config.timestamp_field: {"gte": start, "lte": end}}}]
     if host:
-        filters.append({"match_phrase": {config.host_field: host}})
+        filters.append(host_filter(config.host_field, host))
     by_program = program_filter(config.program_field, program)
     if by_program:
         filters.append(by_program)
@@ -301,6 +310,11 @@ class LogBackend(Backend):
             ms = (time.monotonic() - started) * 1000
             status = getattr(exc, "status_code", None)
             info = getattr(exc, "info", None)
+            if status == "TIMEOUT":
+                log.warning("OpenSearch %s timed out after %.0f ms", what, ms)
+                raise SearchError(f"OpenSearch didn't answer within {int(config.timeout + 5)} s. Narrow the time "
+                                  f"range, choose a host or program, or simplify the regular expression "
+                                  f"(one starting with .* or a character class is slow).") from None
             if not isinstance(status, int):
                 log.warning("OpenSearch %s failed after %.0f ms: %s: %s", what, ms, type(exc).__name__, exc)
                 raise SearchError(f"Couldn't reach OpenSearch at {config.url}: "
@@ -313,7 +327,30 @@ class LogBackend(Backend):
         self._debug_body(200, data)
         if not isinstance(data, dict) or "hits" not in data:
             raise SearchError(f"OpenSearch returned something other than search results: {str(data)[:300]}")
-        return parse_hits(config, data)
+        result = parse_hits(config, data)
+        if not result["hits"]:
+            result["warnings"] += self.explain_empty(config, data, host, program, pattern)
+        return result
+
+    def explain_empty(self, config, data, host, program, pattern):
+        """Why a search may have found nothing: no such index, or fields the index doesn't have."""
+        if (data.get("_shards") or {}).get("total") == 0:
+            return [f"No index matches index: {config.index}, so nothing was searched. Check index: in the "
+                    f"settings file (Kolla's fluentd logs are in flog-*)."]
+        used = [("timestamp", config.timestamp_field, True), ("host", config.host_field, host),
+                ("program", config.program_field, program and program != ALL_PROGRAMS),
+                ("message", config.message_field, pattern)]
+        names = [field for _, field, wanted in used if wanted]
+        try:
+            caps = self.opensearch(config).field_caps(index=config.index, fields=",".join(names))
+        except Exception as exc:  # noqa: BLE001 - only an explanation; the search itself worked
+            log.info("Checking the fields of %s failed: %s", config.index, exc)
+            return []
+        present = caps.get("fields") or {}
+        return [f"The {label} field {field!r} doesn't exist in {config.index}, so nothing can match. Set "
+                f"fields: {label}: in the settings file to the right field name (Kolla's are @timestamp, "
+                f"Hostname, programname and Payload)."
+                for label, field, wanted in used if wanted and field not in present]
 
     def _debug_body(self, status, body):
         if self.debug != apilog.HTTP:

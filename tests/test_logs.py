@@ -101,6 +101,12 @@ def test_build_query_like_search_py():
     assert "Payload" in body["highlight"]["fields"]
 
 
+def test_fqdn_host_also_matches_short_name():
+    assert be.host_filter("Hostname", "node-1-5-1.example.com") == {"bool": {"should": [
+        {"match_phrase": {"Hostname": "node-1-5-1.example.com"}}, {"match_phrase": {"Hostname": "node-1-5-1"}}],
+        "minimum_should_match": 1}}
+
+
 @pytest.mark.parametrize("program,expected", [
     ("*", None), (None, None),
     ("nova*", {"prefix": {"programname": {"value": "nova", "case_insensitive": True}}}),
@@ -141,8 +147,12 @@ class TransportError(Exception):
 
 
 class FakeOpenSearch:
-    def __init__(self, response):
-        self.response, self.calls = response, []
+    def __init__(self, response, fields=("@timestamp", "Hostname", "programname", "Payload")):
+        self.response, self.calls, self.fields, self.caps = response, [], fields, []
+
+    def field_caps(self, *, index, fields):
+        self.caps.append((index, fields))
+        return {"indices": ["flog-2026.10.27"], "fields": {f: {"text": {}} for f in self.fields}}
 
     def search(self, *, index, body):
         self.calls.append((index, body))
@@ -243,6 +253,33 @@ def test_search_errors(status, info, code, text):
     with pytest.raises(be.SearchError, match=re.escape(text)) as exc:
         _backend(TransportError(status, "error", info)).search("ctl-01")
     assert exc.value.status == code
+
+
+EMPTY = {"took": 1, "_shards": {"total": 5, "successful": 5, "failed": 0},
+         "hits": {"total": {"value": 0, "relation": "eq"}, "hits": []}}
+
+
+def test_empty_result_explains_missing_index():
+    b = _backend({**EMPTY, "_shards": {"total": 0, "successful": 0, "failed": 0}},
+                 StaticConfig(Config(url="http://x:9200", index="logs-*")))
+    warnings = b.search("node-1-5-1", "nova-api")["warnings"]
+    assert warnings == ["No index matches index: logs-*, so nothing was searched. Check index: in the settings "
+                        "file (Kolla's fluentd logs are in flog-*)."]
+    assert b.fake.caps == []
+
+
+def test_empty_result_explains_missing_fields():
+    config = Config(url="http://x:9200", host_field="host.name", message_field="message")
+    b = _backend(EMPTY, StaticConfig(config))
+    warnings = b.search("node-1-5-1", "nova-api")["warnings"]
+    assert b.fake.caps == [("flog-*", "@timestamp,host.name,programname")]  # only the fields the search used
+    assert len(warnings) == 1 and warnings[0].startswith("The host field 'host.name' doesn't exist in flog-*")
+    assert _backend(EMPTY, StaticConfig(OPEN_CONFIG)).search("node-1-5-1", "nova-api")["warnings"] == []
+
+
+def test_timeout_is_not_reported_as_unreachable():
+    with pytest.raises(be.SearchError, match="didn't answer within 35 s. Narrow the time range"):
+        _backend(TransportError("TIMEOUT", "Read timed out", None)).search(pattern="x")
 
 
 def test_search_with_api_key_and_anonymous():
