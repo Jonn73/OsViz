@@ -27,9 +27,13 @@
         <option value="{{ all_programs }}">All programs</option>
         {% for p in programs %}<option value="{{ p }}"{% if p == form.program %} selected{% endif %}>{{ p }}</option>{% endfor %}
       </select>
-      <label for="q" class="visually-hidden">Regular expression</label>
-      <input id="q" name="q" type="text" class="mono" value="{{ form.q }}" placeholder="Regular expression (optional), e.g. No valid host|timed? ?out"
+      <label for="q" class="visually-hidden">Search text</label>
+      <input id="q" name="q" type="text" class="mono" value="{{ form.q }}" placeholder="Regular expression or text (optional)"
              autocomplete="off" spellcheck="false" maxlength="990">
+      <label for="mode" class="visually-hidden">Match as</label>
+      <select id="mode" name="mode" title="Regex: a Lucene regular expression, matched against single words. Text: these words in this order, e.g. an instance UUID or a phrase.">
+        {% for value, label in modes.items() %}<option value="{{ value }}"{% if value == form.mode %} selected{% endif %}>{{ label }}</option>{% endfor %}
+      </select>
       <label for="range" class="visually-hidden">Time range</label>
       <select id="range" name="range" title="Time range to search">
         {% for value, label in ranges.items() %}<option value="{{ value }}"{% if value == form.range %} selected{% endif %}>Last {{ label }}</option>{% endfor %}
@@ -54,16 +58,20 @@
       <section class="intro">
         <p>Search the logs in OpenSearch. Start typing in the host box to choose a hypervisor or control node
           from the hosts OpenStack knows (any host name is accepted), choose a program, and optionally enter a
-          regular expression to look for. The search covers the last 24 hours unless you choose another time
+          regular expression or text to look for. The search covers the last 24 hours unless you choose another time
           range, and the newest {{ settings.max_results if settings else "" }} matches are shown. A program
           ending in <code>*</code> (such as <code>nova*</code>) matches every program starting with that
           name.</p>
-        <p>The expression uses OpenSearch's
+        <p><strong>Text</strong> finds the words you type, in that order, ignoring case and punctuation
+          between them: use it for an instance or request ID (<code>638db9b2-d7e3-…</code>), an IP address or
+          a phrase such as <code>No valid host</code>.</p>
+        <p>A <strong>Regex</strong> uses OpenSearch's
           <a href="https://docs.opensearch.org/latest/query-dsl/regex-syntax/" rel="noopener">Lucene syntax</a>
           and is matched anywhere in the message: <code>.</code> <code>*</code> <code>+</code> <code>?</code>
           <code>|</code> <code>( )</code> <code>[ ]</code> <code>{ }</code> work as usual, but there are no
           anchors (<code>^ $</code>), and <code>@ &amp; ~ &lt; &gt; #</code> are plain characters. When the
-          message field is analysed text, the expression is matched against single words.</p>
+          message field is analysed text, the expression is matched against single words, so it can't span a
+          space, a hyphen or a slash: use Text for those.</p>
       </section>
     {% endif %}
 

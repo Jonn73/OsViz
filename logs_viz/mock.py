@@ -12,7 +12,7 @@ import time
 
 from osviz import mock_delay
 
-from .backend import ALL_PROGRAMS, DEFAULT_RANGE, MARK_END, MARK_START, SearchError, match_hosts
+from .backend import ALL_PROGRAMS, DEFAULT_MODE, DEFAULT_RANGE, MARK_END, MARK_START, SearchError, match_hosts
 from .config import Config
 
 CONFIG = Config(url="http://opensearch.example.com:9200")
@@ -103,9 +103,11 @@ class MockBackend:
         return CONFIG.programs
 
     def search(self, host=None, program=None, pattern=None, start=f"now-{DEFAULT_RANGE}", end="now",
-               case_insensitive=True):
+               case_insensitive=True, mode=DEFAULT_MODE):
         time.sleep(mock_delay())
-        self.searches.append((host, program, pattern, start, end, case_insensitive))
+        self.searches.append((host, program, pattern, start, end, case_insensitive, mode))
+        if pattern and mode == "text":  # a phrase: the text itself, ignoring case
+            pattern, case_insensitive = re.escape(pattern), True
         try:
             regex = re.compile(pattern, re.IGNORECASE if case_insensitive else 0) if pattern else None
         except re.error as exc:

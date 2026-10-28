@@ -1,5 +1,6 @@
 {# The refreshed part of the page: rendered into index.html and served alone at /migrations/table. #}
 {% set instance_tool = osviz_tools | selectattr("slug", "equalto", "instance") | list %}
+{% set logs_tool = osviz_tools | selectattr("slug", "equalto", "logs") | list %}
 {% if error %}<div class="alert">{{ error }}</div>{% endif %}
 {% if view %}
   {% for w in view.warnings %}<div class="alert alert-soft">{{ w }}</div>{% endfor %}
@@ -24,7 +25,10 @@
             <div class="mono muted small">{{ r.instance_id }}</div>
           </td>
           <td>{{ r.type }}</td>
-          <td class="host">{{ r.source or "—" }}{% if r.source_node and r.source_node != r.source %}<div class="mono muted small">{{ r.source_node }}</div>{% endif %}</td>
+          <td class="host">{{ r.source or "—" }}{% if r.source_node and r.source_node != r.source %}<div class="mono muted small">{{ r.source_node }}</div>{% endif %}
+            {% if logs_tool and r.source and r.instance_id and r.logs_from %}<div><a class="logs-link" href="{{ url_for('logs.index', host=r.source, q=r.instance_id, mode='text', range='custom', **{'from': r.logs_from, 'to': r.logs_to}) }}"
+               title="Log lines on {{ r.source }} mentioning {{ r.instance_id }}, from 15 minutes before the migration started to 15 minutes after it last changed (UTC)"
+               data-loading="Searching {{ r.source }}'s logs for {{ r.instance_id }}…">Logs for this instance</a></div>{% endif %}</td>
           <td class="arrow" aria-hidden="true">→</td>
           <td class="host">{% if r.dest %}{{ r.dest }}{% if r.dest_node and r.dest_node != r.dest %}<div class="mono muted small">{{ r.dest_node }}</div>{% endif %}
             {% else %}<span class="muted">not chosen yet</span>{% endif %}</td>

@@ -107,6 +107,12 @@ def test_fqdn_host_also_matches_short_name():
         "minimum_should_match": 1}}
 
 
+def test_text_mode_is_a_phrase():
+    body = be.build_query(OPEN_CONFIG, pattern="638db9b2-d7e3-4582-9b1f-1c39a7ad1fcf", mode="text")
+    assert body["query"]["bool"]["must"] == [{"match_phrase": {"Payload": "638db9b2-d7e3-4582-9b1f-1c39a7ad1fcf"}}]
+    assert "Payload" in body["highlight"]["fields"]
+
+
 @pytest.mark.parametrize("program,expected", [
     ("*", None), (None, None),
     ("nova*", {"prefix": {"programname": {"value": "nova", "case_insensitive": True}}}),
@@ -454,19 +460,19 @@ def test_search_page_marks_matches_and_escapes(client, mock):
     r = client.get("/logs/?host=ctl-01&program=nova*&q=No+valid+host&range=7d&ci=0&ci=1")
     html = r.get_data(as_text=True)
     assert r.status_code == 200
-    assert mock.searches[-1] == ("ctl-01", "nova*", "No valid host", "now-7d", "now", True)
+    assert mock.searches[-1] == ("ctl-01", "nova*", "No valid host", "now-7d", "now", True, "regex")
     assert "<mark>No valid host</mark>" in html and "in the last 7 days on <strong>ctl-01</strong> from " in html
     assert '<option value="nova*" selected>' in html
     assert '<th class="time">Time (UTC)</th><th>Host</th><th>Program</th><th>Payload</th>' in html
     assert re.search(r'<td class="time">\d{4}-\d\d-\d\d \d\d:\d\d:\d\d</td>', html)
     assert "<details" not in html
-    assert 'href="/logs/?host=ctl-01&amp;program=nova-api&amp;q=No+valid+host&amp;range=7d&amp;ci=1"' in html
+    assert 'href="/logs/?host=ctl-01&amp;program=nova-api&amp;q=No+valid+host&amp;mode=regex&amp;range=7d&amp;ci=1"' in html
 
 
 def test_defaults_to_last_24_hours_and_all_programs(client, mock):
     r = client.get("/logs/?host=compute-01&q=&ci=0")
     assert r.status_code == 200
-    assert mock.searches[-1] == ("compute-01", "*", None, "now-24h", "now", False)
+    assert mock.searches[-1] == ("compute-01", "*", None, "now-24h", "now", False, "regex")
 
 
 def test_custom_range(client, mock):
@@ -478,9 +484,17 @@ def test_custom_range(client, mock):
     assert mock.searches[-1][3:5] == ("2026-10-27T09:00:00Z", "now")
 
 
+def test_text_mode_finds_a_uuid(client, mock):
+    r = client.get("/logs/?host=compute-01&q=7B7B7B7B-0000-4000-8000-000000000003&mode=text&ci=0")
+    html = r.get_data(as_text=True)
+    assert r.status_code == 200 and mock.searches[-1][-1] == "text"
+    assert "<mark>7b7b7b7b-0000-4000-8000-000000000003</mark>" in html  # always ignores case
+    assert '<option value="text" selected>Text</option>' in html
+
+
 def test_search_with_no_terms_lists_newest_lines(client, mock):
     r = client.get("/logs/?host=&program=*&q=&range=15m")
-    assert r.status_code == 200 and mock.searches[-1] == (None, "*", None, "now-15m", "now", True)
+    assert r.status_code == 200 and mock.searches[-1] == (None, "*", None, "now-15m", "now", True, "regex")
 
 
 @pytest.mark.parametrize("query,text", [
@@ -488,6 +502,7 @@ def test_search_with_no_terms_lists_newest_lines(client, mock):
     ("q=a%0Ab", "one line"),
     ("q=x&range=2y", "Unknown time range"),
     ("q=x&program=sshd", "Unknown program"),
+    ("q=x&mode=fuzzy", "Unknown search mode"),
     ("q=x&range=custom", "Enter the start"),
     ("q=x&range=custom&from=yesterday", "Enter the start"),
     ("q=x&range=custom&from=2026-10-27T10:00&to=2026-10-27T09:00", "must be after its start"),

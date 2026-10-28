@@ -186,7 +186,9 @@ Same `backend → viewmodel → template + JS` flow and API-name dicts as the Oc
 - `viewmodel.state()` maps Nova statuses to `running`/`queued`/`failed`/`waiting` (`finished`, awaiting
   resize confirmation)/`done`/`other`, which become the `mig-<state>` CSS classes (colour via `--mig`;
   queued uses the tool's own yellow `--queued`). Running and queued rows have a ticking
-  `.elapsed[data-since]` (since `created_at`), others show `updated_at - created_at`.
+  `.elapsed[data-since]` (since `created_at`), others show `updated_at - created_at`. When the logs tool is
+  enabled, the source cell links to a Text log search for the instance UUID on the source host over
+  `log_window()` (`LOG_MARGIN` either side; `to` empty, meaning now, while it runs).
 - `/migrations/table` renders only `_table.html`, which `index.html` also includes. `migrations.js`
   swaps it in every `REFRESH_SECONDS` (paused while the tab is hidden), ticks the timers every second
   using the server clock (`data-server-now`, to correct browser clock skew), and keeps a 502's error
@@ -215,7 +217,9 @@ Dashboards or a missing index) and do **not** call `backend.reset()`.
 - `backend.build_query()`: time `range` filter between `start` and `end` (OpenSearch dates: `now-24h`,
   `now` or ISO `…Z`), `match_phrase` on the host, `program_filter()` (`*` = none, `name*` = case-insensitive
   `prefix`, else `match_phrase`), and an optional `regexp` on the message field wrapped as
-  `.*(<pattern>).*` with `flags: NONE`. The newest `max_results` hits come from one `search()`, not
+  `.*(<pattern>).*` with `flags: NONE`, or in `text` mode (`mode=text`, `MODES`) a `match_phrase` on the
+  message field: a regex can't match a UUID on the analysed `Payload` (it is split at the hyphens into
+  several tokens), but a phrase can. The newest `max_results` hits come from one `search()`, not
   `helpers.scan`. An FQDN host also matches its short name (`host_filter()`). An empty result gets
   warnings from `explain_empty()`: no index matched (`_shards.total == 0`), or a configured field the search
   used is missing (`field_caps`), because both otherwise return 0 hits silently. Only the message regex is

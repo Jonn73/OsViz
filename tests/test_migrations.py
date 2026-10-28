@@ -182,6 +182,33 @@ def test_index_shows_states_colours_and_refresh(client):
     assert "not found (deleted?)" in html and "not chosen yet" in html
 
 
+def test_log_window():
+    created, updated = NOW - datetime.timedelta(hours=1), NOW - datetime.timedelta(minutes=50)
+    assert viewmodel.log_window(created, updated, False) == ("2026-10-27T10:45:00", "2026-10-27T11:25:00")
+    assert viewmodel.log_window(created, updated, True) == ("2026-10-27T10:45:00", "")  # still running: until now
+    assert viewmodel.log_window(None, updated, False) == ("", "")
+
+
+def test_source_log_link_only_with_the_logs_tool(client):
+    assert "Logs for this instance" not in client.get("/migrations/").get_data(as_text=True)
+    c = create_app(backends={"migrations": MockBackend()}, tools=["migrations", "logs"]).test_client()
+    html = c.get("/migrations/").get_data(as_text=True)
+    links = re.findall(r'<a class="logs-link" href="([^"]+)"', html)
+    assert len(links) == 12
+    first = links[0].replace("&amp;", "&")  # the longest-running live migration
+    assert re.fullmatch(r"/logs/\?host=compute-\d\d&q=[0-9a-f-]{36}&mode=text&range=custom"
+                        r"&from=\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d&to=", first), first
+    finished = [u for u in links if not u.endswith("to=")]
+    assert finished and all(re.search(r"&amp;to=\d{4}-", u) for u in finished)
+    # The link's search runs: same host, the instance id as text, a custom range.
+    from logs_viz.mock import MockBackend as Logs
+    logs = Logs()
+    app = create_app(backends={"migrations": MockBackend(), "logs": logs}, tools=["migrations", "logs"])
+    assert app.test_client().get(first).status_code == 200
+    host, _, text, start, end, _, mode = logs.searches[-1]
+    assert (host, mode, end) == (first.split("host=")[1].split("&")[0], "text", "now") and len(text) == 36
+
+
 def test_table_fragment_is_the_table_only(client):
     r = client.get("/migrations/table")
     html = r.get_data(as_text=True)

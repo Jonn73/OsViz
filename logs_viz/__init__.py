@@ -26,7 +26,7 @@ from flask import Blueprint, jsonify, render_template, request
 from osviz.tools import Tool
 
 from . import viewmodel
-from .backend import ALL_PROGRAMS, DEFAULT_RANGE, RANGES, SearchError
+from .backend import ALL_PROGRAMS, DEFAULT_MODE, DEFAULT_RANGE, MODES, RANGES, SearchError
 
 log = logging.getLogger(__name__)
 
@@ -50,7 +50,8 @@ def parse_time(value):
 
 
 def blank_form():
-    return {"host": "", "program": ALL_PROGRAMS, "q": "", "range": DEFAULT_RANGE, "from": "", "to": "",
+    return {"host": "", "program": ALL_PROGRAMS, "q": "", "mode": DEFAULT_MODE, "range": DEFAULT_RANGE,
+            "from": "", "to": "",
             "ci": True, "start": f"now-{DEFAULT_RANGE}", "end": "now"}
 
 
@@ -63,6 +64,7 @@ def parse_args(args, programs):
         "host": args.get("host", "").strip(),
         "program": args.get("program", "").strip() or ALL_PROGRAMS,
         "q": args.get("q", "").strip(),
+        "mode": args.get("mode", DEFAULT_MODE),
         "range": args.get("range", DEFAULT_RANGE),
         "from": args.get("from", "").strip(),
         "to": args.get("to", "").strip(),
@@ -84,12 +86,14 @@ def parse_args(args, programs):
         form["start"] = f"now-{form['range']}"
     else:
         return form, f"Unknown time range {form['range']!r}."
+    if form["mode"] not in MODES:
+        return form, f"Unknown search mode {form['mode']!r}."
     if form["program"] != ALL_PROGRAMS and form["program"] not in programs:
         return form, f"Unknown program {form['program']!r}: choose one from the list."
     if form["host"] and not HOST_RE.match(form["host"]):
         return form, "That is not a valid host name."
     if len(form["q"]) > MAX_PATTERN or any(ord(c) < 32 for c in form["q"]):
-        return form, f"The regular expression must be one line of at most {MAX_PATTERN} characters."
+        return form, f"The search text must be one line of at most {MAX_PATTERN} characters."
     return form, None
 
 
@@ -103,7 +107,8 @@ def describe_range(form):
 
 def link_args(form):
     """The query string for a link to this search (with ``host`` or ``program`` replaced by the caller)."""
-    args = {"host": form["host"], "program": form["program"], "q": form["q"], "range": form["range"],
+    args = {"host": form["host"], "program": form["program"], "q": form["q"], "mode": form["mode"],
+            "range": form["range"],
             "ci": 1 if form["ci"] else 0}
     if form["range"] == CUSTOM:
         args.update({"from": form["from"], "to": form["to"]})
@@ -117,7 +122,7 @@ def search(backend, args):
         return form, None, error, 400
     try:
         result = backend.search(form["host"] or None, form["program"], form["q"] or None, form["start"],
-                                form["end"], form["ci"])
+                                form["end"], form["ci"], form["mode"])
     except SearchError as exc:
         return form, None, str(exc), exc.status
     except Exception as exc:  # noqa: BLE001 - surface anything unexpected to the user
@@ -132,7 +137,7 @@ def blueprint(backend):
 
     def page(form, view=None, error=None, status=200):
         return render_template("logs/index.html", form=form, view=view, error=error, ranges=RANGES,
-                               custom=CUSTOM, programs=backend.programs(), all_programs=ALL_PROGRAMS,
+                               custom=CUSTOM, modes=MODES, programs=backend.programs(), all_programs=ALL_PROGRAMS,
                                range_text=describe_range(form), link_args=link_args(form),
                                message_label=(backend.describe() or {}).get("message_field", "Payload")
                                .removesuffix(".keyword"),

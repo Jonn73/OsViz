@@ -54,6 +54,7 @@ table.migrations tbody tr { box-shadow: inset 4px 0 0 var(--mig); }
 table.migrations tr.mig-running, table.migrations tr.mig-queued, table.migrations tr.mig-failed {
   background: color-mix(in srgb, var(--mig) 9%, var(--surface)); }
 table.migrations td a { text-decoration: none; }
+.logs-link { font-size: 12px; }
 td.arrow { color: var(--muted); padding-left: 0; padding-right: 0; }
 .pill { display: inline-block; padding: 1px 9px; border-radius: 10px; font-size: 12px; font-weight: 600;
   white-space: nowrap; color: var(--text); border: 1px solid var(--mig);

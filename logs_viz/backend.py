@@ -42,6 +42,9 @@ debug_log = logging.getLogger("osviz.opensearch")
 HOSTS_TTL = 600          # seconds the host list is reused
 HOSTS_RETRY = 60         # ... or, when every source failed, until it is retried
 MARK_START, MARK_END = "\ue000", "\ue001"  # highlight tags (Unicode private use, never in logs)
+# How the search box is matched against the message field.
+MODES = {"regex": "Regex", "text": "Text"}
+DEFAULT_MODE = "regex"
 # Time ranges offered on the page, besides a custom one: OpenSearch date-math unit -> label.
 RANGES = {"15m": "15 minutes", "1h": "1 hour", "6h": "6 hours", "24h": "24 hours",
           "7d": "7 days", "30d": "30 days"}
@@ -86,13 +89,17 @@ def program_filter(field, program):
 
 
 def build_query(config, host=None, program=None, pattern=None, start=f"now-{DEFAULT_RANGE}", end="now",
-                case_insensitive=True):
+                case_insensitive=True, mode=DEFAULT_MODE):
     """The ``_search`` request body.
 
     ``start`` and ``end`` are OpenSearch dates (``now-24h``, ``now`` or ISO
-    8601). ``pattern`` is a Lucene regular expression, matched anywhere in the
-    message field (it is wrapped in ``.*( ).*``); the optional operators
-    (``@ & ~ < > #``) are off, so those characters are literal.
+    8601). In ``regex`` mode, ``pattern`` is a Lucene regular expression,
+    matched anywhere in the message field (it is wrapped in ``.*( ).*``); the
+    optional operators (``@ & ~ < > #``) are off, so those characters are
+    literal. On an analysed field it is matched against single words. In
+    ``text`` mode, ``pattern`` is matched as a phrase: its words, in order, so
+    a UUID (split at its hyphens) or several words are found, always ignoring
+    case.
     """
     filters = [{"range": {config.timestamp_field: {"gte": start, "lte": end}}}]
     if host:
@@ -108,9 +115,12 @@ def build_query(config, host=None, program=None, pattern=None, start=f"now-{DEFA
         "timeout": f"{int(config.timeout)}s",
         "query": query,
     }
-    if pattern:
+    if pattern and mode == "text":
+        query["bool"]["must"] = [{"match_phrase": {config.message_field: pattern}}]
+    elif pattern:
         query["bool"]["must"] = [{"regexp": {config.message_field: {
             "value": f".*({pattern}).*", "flags": "NONE", "case_insensitive": bool(case_insensitive)}}}]
+    if pattern:
         body["highlight"] = {"pre_tags": [MARK_START], "post_tags": [MARK_END],
                              "fields": {config.message_field: {"number_of_fragments": 0}}}
     return body
@@ -293,17 +303,17 @@ class LogBackend(Backend):
     # -- search -----------------------------------------------------------------
 
     def search(self, host=None, program=None, pattern=None, start=f"now-{DEFAULT_RANGE}", end="now",
-               case_insensitive=True):
+               case_insensitive=True, mode=DEFAULT_MODE):
         try:
             config = self.config_file.load()
         except ConfigError as exc:
             raise SearchError(str(exc), 503) from None
-        body = build_query(config, host, program, pattern, start, end, case_insensitive)
+        body = build_query(config, host, program, pattern, start, end, case_insensitive, mode)
         if self.debug:
             url = f"{config.url}/{quote(config.index, safe='*,-_.')}/_search"
             debug_log.info("OpenSearch request as %s: %s", config.auth, curl_command(config, url, body))
         started = time.monotonic()
-        what = f"{config.index} host={host!r} program={program!r} pattern={pattern!r} {start}..{end}"
+        what = f"{config.index} host={host!r} program={program!r} {mode}={pattern!r} {start}..{end}"
         try:
             data = self.opensearch(config).search(index=config.index, body=body)
         except Exception as exc:  # noqa: BLE001 - opensearchpy's TransportError and its connection errors

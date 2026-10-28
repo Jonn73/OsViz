@@ -1,5 +1,7 @@
 """Turn recent migrations into table rows, grouped by state."""
 
+import datetime
+
 from .backend import parse_time
 
 # Nova migration statuses by the state the page shows. Cold migrations and
@@ -14,6 +16,8 @@ DONE = {"completed", "confirmed", "reverted", "done", "cancelled"}
 STATES = (("running", "Running"), ("queued", "Queued"), ("failed", "Failed"),
           ("waiting", "Awaiting confirmation"), ("done", "Completed"), ("other", "Other"))
 TYPES = {"live-migration": "Live", "migration": "Cold", "resize": "Resize", "evacuation": "Evacuation"}
+# The source-host log search linked from each row covers the migration plus this margin either side.
+LOG_MARGIN = datetime.timedelta(minutes=15)
 
 
 def state(status):
@@ -41,6 +45,15 @@ def stamp(t):
     return t.strftime("%Y-%m-%d %H:%M:%S") if t else ""
 
 
+def log_window(created, updated, ticking):
+    """``(from, to)`` for the log search (UTC ``datetime-local`` values); ``to`` is empty (now) while it runs."""
+    if not created:
+        return "", ""
+    fmt = "%Y-%m-%dT%H:%M:%S"
+    end = "" if ticking or not updated else (updated + LOG_MARGIN).strftime(fmt)
+    return (created - LOG_MARGIN).strftime(fmt), end
+
+
 def build(data):
     now = parse_time(data["now"])
     order = {name: i for i, (name, _) in enumerate(STATES)}
@@ -55,6 +68,7 @@ def build(data):
         else:
             elapsed = (updated - created).total_seconds() if created and updated else None
             ticking = False
+        logs_from, logs_to = log_window(created, updated, ticking)
         rows.append({
             "id": m.get("uuid") or m.get("id"),
             "state": st,
@@ -71,6 +85,8 @@ def build(data):
             "updated": stamp(updated),
             "elapsed": duration(elapsed),
             "ticking": ticking and created is not None,
+            "logs_from": logs_from,
+            "logs_to": logs_to,
             "_sort": (order[st], -(created.timestamp() if created else 0)),
         })
     # Running ones longest-running first; every other group newest first.

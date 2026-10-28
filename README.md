@@ -544,8 +544,14 @@ default Kolla's fluentd indices, `flog-*`), using the
   field), or **All programs**. Entries ending in `*`, like `nova*`, match
   every program starting with that name (`nova-api`, `nova-compute`, …).
   The list can be changed in the [settings](#settings).
-* **Regular expression**: optional. It is matched anywhere in the message
-  field (`Payload`), so `No valid host` finds lines containing that text.
+* **Search text**: optional, matched against the message field (`Payload`)
+  in one of two ways:
+  * **Regex** (the default): a regular expression, matched anywhere in a
+    word (see the syntax below).
+  * **Text**: the words you type, in that order, ignoring case and the
+    punctuation between them. Use it for anything a regex can't find in an
+    analysed field: an instance or request UUID, an IP address, a path such
+    as `servers/detail`, or a phrase such as `No valid host`.
 * **Time range**: the last 24 hours unless you choose another: the last 15
   minutes to 30 days, or **Custom range…** with a start and an optional end
   (in UTC; no end means now).
@@ -555,7 +561,7 @@ filled in you get the newest lines in the time range. The newest matches
 are listed (200 by default): the time (UTC, `YYYY-MM-DD HH:MM:SS`), host,
 program and the `Payload` text, with the matching text highlighted. The host
 and program link to the same search on that host or program only.
-`GET /logs/api/search?host=…&program=…&q=…&range=24h&ci=1` (or
+`GET /logs/api/search?host=…&program=…&q=…&mode=regex&range=24h&ci=1` (or
 `range=custom&from=2026-10-27T09:00&to=…`) returns the result as JSON, and
 `GET /logs/api/hosts?q=…` returns the suggestions.
 
@@ -732,6 +738,12 @@ are of each. The table **refreshes every 30 seconds** without reloading the
 page, or on **Refresh now**. Refreshing pauses while the browser tab is hidden
 and catches up when you return. Without JavaScript, the whole page reloads
 every 30 seconds instead. Times are UTC and come from Nova's `created_at`.
+
+When the [log search](#log-search) tool is enabled, each migration's source
+hypervisor has a **Logs for this instance** link. It searches that host's
+logs for the instance UUID (as Text), from 15 minutes before the migration
+started to 15 minutes after it last changed, or until now while it is still
+running or queued.
 
 An instance deleted since its migration shows "not found (deleted?)".
 Instance names are cached for an hour, so each refresh makes one Nova call,
