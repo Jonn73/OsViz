@@ -12,6 +12,14 @@ credentials) with a portal at `/` and one tool per sub-path:
   group.
 - `/usage/` (`usage_viz`): instances and vCPUs per hypervisor by aggregate, oversubscription against
   Placement, instances by flavor, and instances not on any hypervisor.
+- `/instance/` (`instance_viz`): look up an instance by ID or name (a list to choose from when the name
+  is shared) and draw its ports, networks/subnets, routers, security groups, volumes and hypervisor, with
+  the L3/DHCP agent nodes.
+- `/migrations/` (`migration_viz`): Nova migrations of the last 24 hours with source/destination
+  hypervisor and status (running green, queued yellow, failed red), refreshing every 30 seconds.
+- `/logs/` (`logs_viz`): search OpenSearch logs (Kolla's `flog-*` by default) by hypervisor or control node
+  (autocompleted from OpenStack), program (a list), regular expression and time range (default the last
+  24 hours), with `opensearch-py` and settings from a file.
 
 The README is user documentation for the current version only: creating the OpenStack application
 credential and the roles each tool needs, installing with `deploy/install.sh`, configuration, the tools,
@@ -32,6 +40,12 @@ OSVIZ_MOCK=1 gunicorn -b 127.0.0.1:8000 wsgi:app
 ```
 
 There is no linter or build step configured.
+
+Configuration is all environment variables, documented in the module docstrings of
+`osviz/__init__.py` (suite-wide: `OSVIZ_CLOUD` overrides `OS_CLOUD`, `OSVIZ_REGION`, `OSVIZ_MOCK`,
+`OSVIZ_DEBUG`, `OSVIZ_TOOLS`, `OSVIZ_MOCK_DELAY`, `OSVIZ_HORIZON_URL`) and `usage_viz/__init__.py`
+(`OSVIZ_USAGE_CACHE_MINUTES`, `OSVIZ_CACHE_DIR`) and `logs_viz/__init__.py` (`OSVIZ_OPENSEARCH_CONFIG`).
+Document new variables there and in the README.
 
 ## Architecture
 
@@ -70,6 +84,10 @@ There is no linter or build step configured.
   seen.
 - `templates/osviz/_nav.html` is included at the top of every page. `static/osviz.css` holds the
   colour tokens (light/dark), base page, nav and portal styles. Tool CSS only adds tool-specific rules.
+
+Adding a tool: create the package (exposing `TOOL`, a `blueprint(backend)` factory, a `Backend`
+subclass and a `MockBackend`) and add its module name to `TOOL_MODULES`. The portal, nav,
+`install.sh` and nginx pick it up with no other change.
 
 Each tool's blueprint uses its own `templates/<slug>/` folder (template names are global across
 blueprints) and its own static files at `/<slug>/static/`. Templates must use `url_for` for links,
@@ -128,6 +146,110 @@ by tests. `MockBackend(delay)` has the same interface. **Bump
 Templates import macros `with context` (they need `fmt`). `static/usage.js` uses event delegation, not
 inline handlers.
 
+### Instance tool (`instance_viz/`)
+
+Same `backend → viewmodel → template + JS` flow and API-name dicts as the Octavia tool.
+
+- `backend.InstanceBackend.search(query)`: a UUID is tried with `get_server` first, then the name is
+  matched with Nova's regex filter (`name_pattern()` anchors it and escapes only metacharacters) in
+  `all_projects`, falling back to the own project on 403. Exact matches win over case-insensitive ones.
+  Candidates carry `project_name` from Keystone (None if forbidden). `lookup()` in `__init__.py` returns
+  candidates, and a topology only when there is exactly one.
+- `topology(server_id)`: ports by `device_id`; per network, subnets, `network:dhcp` ports and
+  `network_hosting_dhcp_agents`; routers found from interface ports (`ROUTER_INTERFACE_OWNERS`, one
+  query per owner) with `routers_hosting_l3_agents` and `network:router_gateway` ports (their
+  `binding:host_id` is the OVN chassis). Security groups come from the ports' `security_groups`, and
+  volumes from `os-extended-volumes:volumes_attached`. The hypervisor is found by
+  `hypervisor_hostname_pattern` (microversion ≤ 2.87) and matched exactly. Everything after the server
+  and its ports goes through `optional()`, so a failure becomes one warning per label.
+  `SERVER_HIDDEN` strips `user_data` and `adminPass`.
+- `viewmodel.build()`: cards keep little on screen (kind, title, `sub`, badges, chips). Their details
+  go in popups (`pops`: sections of `rows`, `table`, `text` or collapsed `raw`), rendered once each as
+  `<template id="pop-N">` and referenced by `pop_id`. Chips (L3/DHCP hosts, FIPs, flavor) can have
+  their own. **Don't name a dict key `pop`, `items`, `keys` or `values`**, because Jinja resolves
+  `n.pop` to the dict method. Horizon links go into the card's popup. Only subnets used by the instance
+  or a router get cards. The others are listed in the network popup. Edges: router → subnet (falling
+  back to the network card), subnet → port, port → instance, instance → sg / hypervisor / volume.
+  Host chips beyond `MAX_HOST_CHIPS` fold into "+N more".
+- `static/instance.js`: one `#pop` element. Hover or focus shows a popup after a short delay (moving
+  into the popup keeps it). Click, Enter or Space pins it, and ×, Esc or an outside click closes it. It
+  highlights the hovered card's edges and draws edges like `octavia/diagram.js`.
+
+### Migrations tool (`migration_viz/`)
+
+- `backend.MigrationBackend.recent()`: one `conn.compute.migrations(changes_since=…)` call (the SDK
+  negotiates up to microversion 2.80; `changes-since` filters on `updated_at` from 2.59), filtered again
+  locally. Nova timestamps are naive UTC; `parse_time()` makes them aware. Instance names: an
+  in-memory cache per worker (`NAME_TTL`), filled by `get_server` per new UUID, or one
+  `servers(details=False, all_projects=True)` listing when more than `BULK_NAMES` are unknown. A 404
+  caches None (deleted); any other failure stops the lookups, adds one warning and isn't cached.
+- `viewmodel.state()` maps Nova statuses to `running`/`queued`/`failed`/`waiting` (`finished`, awaiting
+  resize confirmation)/`done`/`other`, which become the `mig-<state>` CSS classes (colour via `--mig`;
+  queued uses the tool's own yellow `--queued`). Running and queued rows have a ticking
+  `.elapsed[data-since]` (since `created_at`), others show `updated_at - created_at`. When the logs tool is
+  enabled, the source cell links to a Text log search for the instance UUID on the source host over
+  `log_window()` (`LOG_MARGIN` either side; `to` empty, meaning now, while it runs).
+- `/migrations/table` renders only `_table.html`, which `index.html` also includes. `migrations.js`
+  swaps it in every `REFRESH_SECONDS` (paused while the tab is hidden), ticks the timers every second
+  using the server clock (`data-server-now`, to correct browser clock skew), and keeps a 502's error
+  fragment. A `<noscript>` meta refresh covers no-JS.
+
+### Log search tool (`logs_viz/`)
+
+The only tool that talks to something besides OpenStack. OpenSearch is reached with `opensearch-py`
+(`make_opensearch(config)`, one client per backend, rebuilt when the settings change; tests inject
+`LogBackend(factory=...)`) and its own settings, never the OpenStack credential. Credentials are optional
+(the production cluster, OpenSearch 2.19 on plain HTTP, accepts anonymous searches, `Config.auth ==
+"anonymous"`); otherwise `username`/`password` (basic auth, `http_auth`) or `api_key` (`Authorization:
+ApiKey <key>` header, 3.7+). The query shape follows a known-working opensearchpy script: `match_phrase`
+on the host and program fields. OpenSearch failures (opensearchpy `TransportError`, read duck-typed via
+`status_code`/`info`; a non-int status is a connection error) raise `SearchError(message, status)` (400
+when OpenSearch rejected the query, 503 for a config problem, else 502, with hints for a 404 from
+Dashboards or a missing index) and do **not** call `backend.reset()`.
+
+- `config.py`: `ConfigFile` parses `/etc/osviz/opensearch.yaml` (`OSVIZ_OPENSEARCH_CONFIG`) with
+  PyYAML, re-parsing when its mtime changes, and reports problems via `problem()` (shown on the page; the
+  app still starts). `Config.describe()` and `repr()` never include the password or key, and passwords
+  aren't stripped. `REPLACE_ME` counts as unset. Field names (`timestamp`, `host`, `program`,
+  `message`; defaults are Kolla's `@timestamp`, `Hostname`, `programname`, `Payload`) and `programs` (the
+  program list, default `config.PROGRAMS`) are configurable; `get_path()` reads dotted paths from
+  `_source`.
+- `backend.build_query()`: time `range` filter between `start` and `end` (OpenSearch dates: `now-24h`,
+  `now` or ISO `…Z`), `match_phrase` on the host, `program_filter()` (`*` = none, `name*` = case-insensitive
+  `prefix`, else `match_phrase`), and an optional `regexp` on the message field wrapped as
+  `.*(<pattern>).*` with `flags: NONE`, or in `text` mode (`mode=text`, `MODES`) a `match_phrase` on the
+  message field: a regex can't match a UUID on the analysed `Payload` (it is split at the hyphens into
+  several tokens), but a phrase can. The newest `max_results` hits come from one `search()`, not
+  `helpers.scan`. An FQDN host also matches its short name (`host_filter()`). An empty result gets
+  warnings from `explain_empty()`: no index matched (`_shards.total == 0`), or a configured field the search
+  used is missing (`field_caps`), because both otherwise return 0 hits silently. Only the message regex is
+  matched per token on an analysed field; whole-line matching on `Payload.keyword` worked on the real cluster
+  but took 17 s or more, so it is not done. Highlights use the private-use characters `MARK_START`/`MARK_END`, and
+  `viewmodel.segments()` splits on them, so the template escapes everything and OpenSearch never
+  supplies markup.
+- `LogBackend.hosts()`: host suggestions from Nova compute services, Neutron agents and Cinder
+  services (each optional, `host@backend` stripped), role `hypervisor` if it runs `nova-compute`, else
+  `control`. Cached in memory for `HOSTS_TTL` (`HOSTS_RETRY` when every source failed, which also
+  resets the OpenStack connection). `match_hosts()` ranks exact, prefix, then substring matches.
+- Routes: `/logs/` (form + results), `/logs/api/search`, `/logs/api/hosts?q=` (autocomplete).
+  `parse_args(args, programs)` validates and sets `form["start"]`/`form["end"]`: `range` is a key of
+  `RANGES` (default `24h`) or `custom` with `from`/`to` (`datetime-local` values read as UTC; an empty
+  `to` is `now`). The program must be `*` or in the program list. Every field is optional. The "Ignore
+  case" checkbox is paired with a hidden `ci=0` and the last value wins. `link_args()` gives result links
+  (host/program) the rest of the search.
+- `static/logs.js`: shows the From/To fields only for `custom` (disabled otherwise, so they aren't
+  submitted), and an ARIA combobox on `#host` (debounced fetch, per-query cache, stale responses
+  dropped, Enter picks a suggestion with `preventDefault` instead of submitting).
+- `deploy/opensearch-token.py` (stdlib only, OpenSearch 3.7+ only): prompts for username and
+  password, `POST /_plugins/_security/api/apitokens` with read-only permissions, tests the key with a
+  `_search`, and prints the key or writes a complete `opensearch.yaml` (`--output`, mode 0600).
+- Debug logging: `LogBackend(debug=apilog.parse_mode(OSVIZ_DEBUG))`, set in `_make_backend()`, because
+  OpenSearch doesn't go through the SDK session that `apilog.instrument()` wraps. Each request is logged
+  on `osviz.opensearch` as a replayable `curl` command (`curl_command()`, with `<password>`/`<api_key>`
+  placeholders, never the secret). `http` mode adds response bodies up to `DEBUG_BODY_LIMIT`. One
+  summary line per search is always logged on `logs_viz.backend`.
+- The mock applies Python `re` as an approximation of Lucene regex.
+
 ### Octavia tool (`octavia_viz/`)
 
 The request flow is `resolve → backend → viewmodel → template + JS`, and each layer only exchanges
@@ -183,7 +305,13 @@ in sync whenever a backend's output shape changes**, because tests and demo mode
 `deploy/osviz.service` and `deploy/nginx-osviz.conf` with `sed` substitutions. **Keep the literal
 strings it matches**: `/opt/osviz`, `Group=www-data`, `Environment=OS_CLOUD=osviz`, the commented
 `#Environment=OSVIZ_HORIZON_URL=` and `#Environment=OSVIZ_TOOLS=` lines, and
-`server_name osviz.example.com;`. It reads the tool packages from `TOOL_MODULES` with `ast`, so
+`server_name osviz.example.com;` (on both server blocks). The nginx site serves HTTPS on 443 from
+`/etc/osviz/tls/{fullchain,privkey}.pem` and answers ACME challenges on port 80 from
+`/var/www/letsencrypt`, redirecting everything else. These paths aren't substituted but must match
+`TLS_DIR`/`ACME_ROOT` in `install.sh`. Its TLS step links `TLS_DIR` to `--tls-cert`/`--tls-key`, else
+`/etc/letsencrypt/live/<server name>/`, else keeps what is there, else makes a 30-day self-signed pair
+so nginx can start and serve the challenge. `--opensearch-config FILE` installs `/etc/osviz/opensearch.yaml`
+(root:osviz 0640, kept like `clouds.yaml`). It reads the tool packages from `TOOL_MODULES` with `ast`, so
 there's no list to maintain. Test it without root using
 `deploy/install.sh --destdir /tmp/stage --skip-venv` (it writes files only), or with `--dry-run`. It
 passes `shellcheck`.
@@ -201,4 +329,6 @@ passes `shellcheck`.
 - Tests: `tests/conftest.py` has `FakeClient(conn)` for constructing backends against a fake SDK
   connection. The tests for `apilog` and `config_problem` use a real keystoneauth session and the
   openstacksdk config loader (`importorskip`). Other tests run against `MockBackend` and need only
-  Flask.
+  Flask. Note `tests/test_instances.py` tests the **Octavia** tool's member → port/instance lookup;
+  the instance tool's tests are in `tests/test_instance_tool.py`. The app's shared client is
+  `app.config["OSVIZ_CLIENT"]`.

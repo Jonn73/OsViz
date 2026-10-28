@@ -15,18 +15,21 @@ def test_portal_lists_every_tool(client):
     assert r.status_code == 200
     html = r.get_data(as_text=True)
     cards = re.findall(r'<a class="tool-card" href="([^"]+)"', html)
-    assert cards == ["/octavia/", "/aggregates/", "/usage/"]
+    assert cards == ["/octavia/", "/aggregates/", "/usage/", "/instance/", "/logs/", "/migrations/"]
     assert "Demo data" in html
 
 
 @pytest.mark.parametrize("path,title", [("/octavia/", "Octavia load balancers"),
                                         ("/aggregates/", "Host aggregates"),
-                                        ("/usage/", "Hypervisor usage")])
+                                        ("/usage/", "Hypervisor usage"),
+                                        ("/instance/", "Instance network"),
+                                        ("/logs/", "Log search"),
+                                        ("/migrations/", "Instance migrations")])
 def test_tools_share_nav_and_styles(client, path, title):
     html = client.get(path).get_data(as_text=True)
     assert title in html
     nav = html.split('<nav class="suite-nav"', 1)[1].split("</nav>", 1)[0]
-    assert re.findall(r'href="([^"]+)"', nav) == ["/", "/octavia/", "/aggregates/", "/usage/"]
+    assert re.findall(r'href="([^"]+)"', nav) == ["/", "/octavia/", "/aggregates/", "/usage/", "/instance/", "/logs/", "/migrations/"]
     assert re.search(rf'href="{path}"[^>]* aria-current="page"', nav)
     assert re.search(rf'href="{path}" data-loading="[^"]+"', nav)  # loading overlay message
     assert 'src="/static/loading.js"' in html
@@ -54,7 +57,7 @@ def test_one_shared_client(monkeypatch):
     app = create_app(mock=False)
     client = app.config["OSVIZ_CLIENT"]
     backends = [app.view_functions[f"{t.slug}.index"] for t in tools.load()]
-    assert client is not None and len(backends) == 3
+    assert client is not None and len(backends) == 6
     # Every tool backend holds the same client (one set of credentials, one connection).
     held = {id(cell.cell_contents.client) for fn in backends for cell in fn.__closure__
             if hasattr(cell.cell_contents, "client")}

@@ -1,0 +1,148 @@
+{% from "instance/_macros.html" import card, pop %}
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% if query %}{{ query }} · {% endif %}Instance network · OpenStack Visualiser</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='osviz.css') }}">
+  <link rel="stylesheet" href="{{ url_for('instance.static', filename='instance.css') }}">
+  <script>document.documentElement.classList.add("js");</script>
+</head>
+<body>
+  {% include "osviz/_nav.html" %}
+  <header class="topbar">
+    <h1><a href="{{ url_for('instance.index') }}">Instance network</a></h1>
+    <form class="search" method="get" action="{{ url_for('instance.index') }}"
+          data-loading="Looking up the instance and querying Nova, Neutron and Cinder…">
+      <label for="q" class="visually-hidden">Instance ID or name</label>
+      <input id="q" name="q" type="text" value="{{ query }}" placeholder="Instance ID or name, e.g. web-01"
+             autocomplete="off" spellcheck="false" required{% if not diagram %} autofocus{% endif %}>
+      <button type="submit">Look up</button>
+    </form>
+  </header>
+
+  <main>
+    {% if not result %}
+      <section class="intro">
+        <p>Enter an instance's ID or name. If several instances share the name, choose one from the list.</p>
+        <p>The diagram shows the instance's ports and the networks and subnets they are on, the routers attached
+          to those networks, its security groups, attached volumes and hypervisor. It also shows the nodes that
+          run the routers (L3 agents) and DHCP for each subnet. Hover over a card or chip for its details, or
+          click it to keep them open.</p>
+      </section>
+    {% elif result.error %}
+      <div class="alert">{{ result.error }}</div>
+    {% endif %}
+
+    {% if result and result.candidates|length > 1 %}
+    <section class="choose" aria-labelledby="choose-title">
+      <h2 id="choose-title">{{ result.candidates|length }} instances are called “{{ query }}”</h2>
+      <p class="hint">Choose one to see its diagram.</p>
+      <div class="table-scroll">
+        <table class="grid choices">
+          <thead><tr><th>Name</th><th>Instance ID</th><th>Project</th><th>Status</th><th>Addresses</th><th>Hypervisor</th><th>Created</th></tr></thead>
+          <tbody>
+            {% for c in result.candidates %}
+            <tr>
+              <td><a href="{{ url_for('instance.index', q=c.id) }}" data-loading="Querying Nova, Neutron and Cinder for {{ c.name }}…">{{ c.name }}</a></td>
+              <td class="mono">{{ c.id }}</td>
+              <td>{{ c.project_name or "—" }}<div class="mono muted small">{{ c.project_id }}</div></td>
+              <td>{{ c.status }}</td>
+              <td class="mono">{{ c.addresses | join(", ") or "—" }}</td>
+              <td>{{ c.hypervisor or "—" }}</td>
+              <td>{{ c.created or "—" }}</td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </section>
+    {% endif %}
+
+    {% if diagram %}
+    {% set d = diagram %}
+    <section class="result" data-instance="{{ d.id }}">
+      <div class="result-head">
+        <h2>{{ d.instance.title }}</h2>
+        <span class="muted">{% if d.project.name %}project <strong>{{ d.project.name }}</strong> · {% endif %}<code>{{ d.id }}</code></span>
+      </div>
+      {% for w in d.warnings %}<div class="alert alert-soft">{{ w }}</div>{% endfor %}
+
+      <ul class="legend">
+        <li><span class="dot st-ok"></span>Active / alive</li>
+        <li><span class="dot st-warn"></span>Warning</li>
+        <li><span class="dot st-bad"></span>Down / error</li>
+        <li><span class="dot st-off"></span>Stopped / disabled</li>
+        <li><span class="dot st-pending"></span>In progress</li>
+        <li class="hint-item">Hover a card or chip for details; click to pin.</li>
+      </ul>
+
+      <div class="diagram-scroll">
+        <div class="diagram">
+          <svg class="edges" aria-hidden="true"></svg>
+          <div class="tier">
+            <div class="tier-title">Routers</div>
+            <div class="tier-row">
+              {% for r in d.routers %}{{ card(r) }}{% else %}<p class="empty">No routers on these networks</p>{% endfor %}
+            </div>
+          </div>
+          <div class="tier">
+            <div class="tier-title">Networks &amp; subnets</div>
+            <div class="tier-row">
+              {% for n in d.networks %}
+              <div class="cluster net-cluster">
+                {{ card(n.network) }}
+                {% if n.subnets %}<div class="cluster-children">{% for s in n.subnets %}{{ card(s) }}{% endfor %}</div>{% endif %}
+              </div>
+              {% else %}<p class="empty">No networks visible</p>{% endfor %}
+            </div>
+          </div>
+          <div class="tier">
+            <div class="tier-title">Ports</div>
+            <div class="tier-row">
+              {% for p in d.ports %}{{ card(p) }}{% else %}<p class="empty">No ports visible</p>{% endfor %}
+            </div>
+          </div>
+          <div class="tier">
+            <div class="tier-title">Instance</div>
+            <div class="tier-row">{{ card(d.instance) }}</div>
+          </div>
+          <div class="tier">
+            <div class="tier-row bottom-row">
+              <div class="cluster">
+                <div class="cluster-title">Security groups</div>
+                <div class="cluster-children">
+                  {% for g in d.security_groups %}{{ card(g) }}{% else %}<p class="empty small">None visible</p>{% endfor %}
+                </div>
+                {% if d.nova_only_groups %}<p class="empty small">Nova also lists {{ d.nova_only_groups | join(", ") }}, not on a visible port.</p>{% endif %}
+              </div>
+              <div class="cluster">
+                <div class="cluster-title">Hypervisor</div>
+                <div class="cluster-children">{{ card(d.hypervisor) }}</div>
+              </div>
+              <div class="cluster">
+                <div class="cluster-title">Volumes</div>
+                <div class="cluster-children">
+                  {% for v in d.volumes %}{{ card(v) }}{% else %}<p class="empty small">No volumes attached</p>{% endfor %}
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+      <script type="application/json" class="edge-data">{{ d.edges | tojson }}</script>
+      <div class="pop-templates">{% for p in d.pops %}{{ pop(p) }}{% endfor %}</div>
+    </section>
+    {% endif %}
+  </main>
+
+  <!-- Popup: filled by instance.js from a card's or chip's <template> on hover; click pins it. -->
+  <div id="pop" class="pop" hidden role="dialog" aria-label="Details">
+    <button type="button" class="pop-close" aria-label="Close details">×</button>
+    <div class="pop-body"></div>
+  </div>
+  <noscript><p class="alert alert-soft">The details popups need JavaScript.</p></noscript>
+  <script src="{{ url_for('instance.static', filename='instance.js') }}"></script>
+</body>
+</html>

@@ -1,0 +1,58 @@
+{# A diagram card: only kind, badges, title, subtitle and chips are on screen;
+   the rest is in its popup (data-pop names a <template> rendered by pop()).
+   Elements with a popup get no title attribute, so no native tooltip covers it. #}
+{% macro card(n) -%}
+<div class="node node-{{ n.kind }} st-{{ n.status }}{% if n.dim %} dim{% endif %}" id="{{ n.dom_id }}"
+     {% if n.pop_id %}data-pop="{{ n.pop_id }}" tabindex="0" role="button" aria-haspopup="dialog"{% endif %}>
+  <div class="node-head">
+    <span class="node-kind">{{ n.kind_label }}</span>
+    {% if n.badges %}<span class="badges">{% for b in n.badges %}<span class="badge b-{{ b.status }}">{{ b.text }}</span>{% endfor %}</span>{% endif %}
+  </div>
+  <div class="node-title"{% if not n.pop_id %} title="{{ n.title }}"{% endif %}>{{ n.title }}</div>
+  {% if n.sub %}<div class="node-sub"{% if not n.pop_id %} title="{{ n.sub }}"{% endif %}>{{ n.sub }}</div>{% endif %}
+  {% if n.chips %}
+  <ul class="chips">
+    {% for c in n.chips %}
+    <li class="chip st-{{ c.status }}"{% if c.pop_id %} data-pop="{{ c.pop_id }}" tabindex="0" role="button" aria-haspopup="dialog"{% endif %}{% if c.title and not c.pop_id %} title="{{ c.title }}"{% endif %}>{{ c.text }}</li>
+    {% endfor %}
+  </ul>
+  {% endif %}
+</div>
+{%- endmacro %}
+
+{% macro kv(rows) -%}
+<table class="kv">
+  {% for r in rows %}<tr><th>{{ r.key }}</th><td>{% if r.pre %}<pre>{{ r.value }}</pre>{% else %}{{ r.value }}{% endif %}</td></tr>{% endfor %}
+</table>
+{%- endmacro %}
+
+{# Popup content, cloned into #pop by instance.js. #}
+{% macro pop(p) -%}
+<template id="{{ p.id }}">
+  <div class="pop-kind">{{ p.kind }}</div>
+  <div class="pop-title">{{ p.title }}</div>
+  {% for s in p.sections %}
+  {% if s.raw %}
+  <details class="pop-raw">
+    <summary>{{ s.title }} ({{ s.raw|length }})</summary>
+    {{ kv(s.raw) }}
+  </details>
+  {% else %}
+  <div class="pop-section">
+    <div class="section-title">{{ s.title }}</div>
+    {% if s.rows %}{{ kv(s.rows) }}{% endif %}
+    {% if s.text %}<p class="pop-text">{{ s.text }}</p>{% endif %}
+    {% if s.table %}
+      {% if s.table.rows %}
+      <table class="grid">
+        <thead><tr>{% for h in s.table.head %}<th>{{ h }}</th>{% endfor %}</tr></thead>
+        <tbody>{% for r in s.table.rows %}<tr>{% for c in r %}<td>{{ c if c is not none else "—" }}</td>{% endfor %}</tr>{% endfor %}</tbody>
+      </table>
+      {% else %}<p class="pop-text">{{ s.empty }}</p>{% endif %}
+    {% endif %}
+  </div>
+  {% endif %}
+  {% endfor %}
+  {% if p.links %}<p class="pop-links">{% for l in p.links %}<a href="{{ l.href }}" target="_blank" rel="noopener">{{ l.label }} ↗</a>{% endfor %}</p>{% endif %}
+</template>
+{%- endmacro %}

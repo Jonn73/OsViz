@@ -5,4 +5,5 @@ __pycache__/
 .pytest_cache/
 # Real credentials never belong in the repo; only the .example is tracked.
 clouds.yaml
+opensearch.yaml
 *.htpasswd

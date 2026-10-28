@@ -1,3 +1,5 @@
 flask>=3.0
-gunicorn>=22.0
+gunicorn>=25.1
 openstacksdk>=4.0
+PyYAML>=6.0
+opensearch-py>=2.4
