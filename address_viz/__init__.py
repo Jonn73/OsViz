@@ -1,4 +1,4 @@
-"""Address to instance tool, mounted at ``/address/``.
+"""Instance search tool, mounted at ``/address/``.
 
 Enter an IP address or host name and get the Nova instance(s) it belongs to:
 instance ID (linked to the instance tool when that is enabled), name, owner
@@ -77,7 +77,7 @@ def _make_mock():
 
 TOOL = Tool(
     slug="address",
-    title="Address to instance",
+    title="Instance Search",
     nav="Address",
     description="Find the instance behind an IP address or host name: its ID, name, owner and project. "
                 "Every match is listed when the address or name isn't unique.",

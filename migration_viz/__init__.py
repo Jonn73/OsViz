@@ -73,7 +73,7 @@ def _make_mock():
 
 TOOL = Tool(
     slug="migrations",
-    title="Instance migrations",
+    title="Migration Status",
     nav="Migrations",
     description="Live, cold, resize and evacuation migrations of the last 24 hours, with source and "
                 "destination hypervisors: running in green, queued in yellow, failed in red. Refreshes "

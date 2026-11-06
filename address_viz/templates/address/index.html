@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>{% if query %}{{ query }} · {% endif %}Address to instance · OpenStack Visualiser</title>
+  <title>{% if query %}{{ query }} · {% endif %}Instance Search · OpenStack Visualiser</title>
   <link rel="stylesheet" href="{{ url_for('static', filename='osviz.css') }}">
   <link rel="stylesheet" href="{{ url_for('address.static', filename='address.css') }}">
 </head>
@@ -11,7 +11,7 @@
   {% include "osviz/_nav.html" %}
   {% set instance_tool = osviz_tools | selectattr("slug", "equalto", "instance") | list %}
   <header class="topbar">
-    <h1><a href="{{ url_for('address.index') }}">Address to instance</a></h1>
+    <h1><a href="{{ url_for('address.index') }}">Instance Search</a></h1>
     <form class="search" method="get" action="{{ url_for('address.index') }}"
           data-loading="Looking up the address in Neutron and Nova…">
       <label for="q" class="visually-hidden">IP address or host name</label>

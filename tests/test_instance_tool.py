@@ -249,7 +249,7 @@ def test_openstack_failure_resets_connection():
 
 def test_portal_lists_tool():
     html = create_app(mock=True).test_client().get("/").get_data(as_text=True)
-    assert "Instance network" in html and 'href="/instance/"' in html
+    assert "Instance Network Visualisation" in html and 'href="/instance/"' in html
 
 
 # -- backend against a fake SDK connection -------------------------------------

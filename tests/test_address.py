@@ -1,4 +1,4 @@
-"""The address to instance tool: backend (against a fake SDK connection), mock and pages."""
+"""The instance search tool (address_viz): backend (against a fake SDK connection), mock and pages."""
 
 import re
 from types import SimpleNamespace as NS

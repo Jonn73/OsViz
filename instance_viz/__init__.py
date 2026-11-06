@@ -86,7 +86,7 @@ def _make_mock():
 
 TOOL = Tool(
     slug="instance",
-    title="Instance network",
+    title="Instance Network Visualisation",
     nav="Instance",
     description="Look up an instance by ID or name and see its ports, networks, subnets and routers, its "
                 "security groups and volumes, and the nodes running its hypervisor, routers and DHCP.",

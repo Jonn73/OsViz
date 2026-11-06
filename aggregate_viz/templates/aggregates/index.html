@@ -17,7 +17,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Aggregates · OpenStack Visualiser</title>
+  <title>Aggregate Capacity · OpenStack Visualiser</title>
   <link rel="stylesheet" href="{{ url_for('static', filename='osviz.css') }}">
   <link rel="stylesheet" href="{{ url_for('aggregates.static', filename='aggregates.css') }}">
   <script>document.documentElement.classList.add("js");</script>
@@ -25,7 +25,7 @@
 <body>
   {% include "osviz/_nav.html" %}
   <header class="topbar">
-    <h1><a href="{{ url_for('aggregates.index') }}">Host aggregates</a></h1>
+    <h1><a href="{{ url_for('aggregates.index') }}">Aggregate Capacity</a></h1>
     {% if view %}
     <p class="totals">
       <span><strong>{{ view.totals.aggregates }}</strong> aggregates</span>

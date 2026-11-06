@@ -4,7 +4,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>{% if query %}{{ query }} · {% endif %}Load balancers · OpenStack Visualiser</title>
+  <title>{% if query %}{{ query }} · {% endif %}Octavia Visualisation · OpenStack Visualiser</title>
   <link rel="stylesheet" href="{{ url_for('static', filename='osviz.css') }}">
   <link rel="stylesheet" href="{{ url_for('octavia.static', filename='style.css') }}">
   <script>document.documentElement.classList.add("js");</script>
@@ -12,7 +12,7 @@
 <body>
   {% include "osviz/_nav.html" %}
   <header class="topbar">
-    <h1><a href="{{ url_for('octavia.index') }}">Octavia load balancers</a></h1>
+    <h1><a href="{{ url_for('octavia.index') }}">Octavia Visualisation</a></h1>
     <form class="search" method="get" action="{{ url_for('octavia.index') }}"
           data-loading="Looking up the load balancer: resolving the address and querying Octavia, Neutron and Nova…">
       <label for="q" class="visually-hidden">IP address or DNS name</label>

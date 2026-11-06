@@ -19,13 +19,13 @@ def test_portal_lists_every_tool(client):
     assert "Demo data" in html
 
 
-@pytest.mark.parametrize("path,title", [("/octavia/", "Octavia load balancers"),
-                                        ("/aggregates/", "Host aggregates"),
+@pytest.mark.parametrize("path,title", [("/octavia/", "Octavia Visualisation"),
+                                        ("/aggregates/", "Aggregate Capacity"),
                                         ("/usage/", "Hypervisor usage"),
-                                        ("/instance/", "Instance network"),
-                                        ("/address/", "Address to instance"),
+                                        ("/instance/", "Instance Network Visualisation"),
+                                        ("/address/", "Instance Search"),
                                         ("/logs/", "Log search"),
-                                        ("/migrations/", "Instance migrations")])
+                                        ("/migrations/", "Migration Status")])
 def test_tools_share_nav_and_styles(client, path, title):
     html = client.get(path).get_data(as_text=True)
     assert title in html
