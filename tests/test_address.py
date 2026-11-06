@@ -385,3 +385,95 @@ def test_csv_neutralises_formulas():
     from address_viz import to_csv
     text = to_csv([{"id": "x", "name": "=HYPERLINK(1)", "user_name": "-1+1", "matched_by": ["name"]}])
     assert "'=HYPERLINK(1)" in text and "'-1+1" in text
+
+
+# -- result cache for the CSV export ------------------------------------------------
+
+class CountingMock(MockBackend):
+    def __init__(self):
+        self.calls = []
+
+    def find(self, query, mode="address"):
+        self.calls.append((query, mode))
+        return super().find(query, mode)
+
+
+def test_csv_export_uses_the_cached_search(tmp_path, monkeypatch):
+    import address_viz
+    from address_viz.cache import ResultCache
+
+    backend = CountingMock()
+
+    def app_with(cache):
+        """One gunicorn worker: its own app and cache object, the same cache directory."""
+        monkeypatch.setattr(address_viz, "make_cache", lambda b: cache)
+        return create_app(backends={"address": backend}, tools=["address"]).test_client()
+
+    page_worker, export_worker = (app_with(ResultCache(str(tmp_path), 600, "cloud|region")) for _ in range(2))
+
+    assert page_worker.get("/address/?q=10.20.0.8").status_code == 200
+    assert backend.calls == [("10.20.0.8", "address")]
+    r = export_worker.get("/address/export.csv?q=10.20.0.8&mode=address")  # another worker, same files
+    assert r.status_code == 200 and r.get_data(as_text=True).count("\r\n") == 3
+    assert backend.calls == [("10.20.0.8", "address")]  # no second search
+    # Not cached yet (another query or mode): searches, then caches.
+    export_worker.get("/address/export.csv?q=app&mode=regex")
+    export_worker.get("/address/export.csv?q=app&mode=regex")
+    assert backend.calls[1:] == [("app", "regex")]
+    # A 404 is cached too; errors are not.
+    page_worker.get("/address/?q=10.99.0.1")
+    export_worker.get("/address/export.csv?q=10.99.0.1")
+    assert backend.calls.count(("10.99.0.1", "address")) == 1
+    export_worker.get("/address/export.csv?q=web(&mode=regex")
+    export_worker.get("/address/export.csv?q=web(&mode=regex")
+    assert backend.calls.count(("web(", "regex")) == 2
+
+
+def test_cache_expiry_scope_and_files(tmp_path):
+    import os
+    import stat
+
+    from address_viz.cache import SUBDIR, ResultCache
+
+    cache = ResultCache(str(tmp_path), 600, "cloud-a|r1")
+    cache.put("address", "10.0.0.1", {"result": {"instances": [1]}, "status": 200})
+    assert cache.get("address", "10.0.0.1") == {"result": {"instances": [1]}, "status": 200}
+    assert cache.get("regex", "10.0.0.1") is None
+    assert ResultCache(str(tmp_path), 600, "cloud-b|r1").get("address", "10.0.0.1") is None  # other cloud
+    files = [f for f in os.listdir(tmp_path / SUBDIR)]
+    assert len(files) == 1 and files[0].endswith(".json") and "10.0.0.1" not in files[0]
+    assert stat.S_IMODE(os.stat(tmp_path / SUBDIR / files[0]).st_mode) == 0o600
+    old = 1_000_000
+    os.utime(tmp_path / SUBDIR / files[0], (old, old))
+    assert cache.get("address", "10.0.0.1") is None  # expired
+    cache._purged = 0
+    cache.put("address", "other", {"result": {}, "status": 404})  # sweeps the stale file
+    assert len(os.listdir(tmp_path / SUBDIR)) == 1
+
+
+def test_cache_off_and_memory_fallback(tmp_path):
+    import os
+
+    from address_viz.cache import ResultCache
+
+    off = ResultCache(str(tmp_path), 0, "")
+    off.put("address", "q", {"status": 200})
+    assert off.get("address", "q") is None and not (tmp_path / "instance-search").exists()
+
+    blocked = tmp_path / "file"
+    blocked.write_text("not a directory")
+    mem = ResultCache(str(blocked), 600, "")
+    assert mem.problem and not mem.on_disk
+    mem.put("address", "q", {"status": 200})
+    assert mem.get("address", "q") == {"status": 200}
+
+
+@pytest.mark.parametrize("value,minutes", [(None, 10.0), ("3", 3.0), ("0", 0.0), ("-1", 0.0), ("x", 10.0)])
+def test_cache_minutes(monkeypatch, value, minutes):
+    from address_viz.cache import cache_minutes
+
+    if value is None:
+        monkeypatch.delenv("OSVIZ_SEARCH_CACHE_MINUTES", raising=False)
+    else:
+        monkeypatch.setenv("OSVIZ_SEARCH_CACHE_MINUTES", value)
+    assert cache_minutes() == minutes

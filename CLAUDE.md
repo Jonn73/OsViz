@@ -47,7 +47,8 @@ There is no linter or build step configured.
 Configuration is all environment variables, documented in the module docstrings of
 `osviz/__init__.py` (suite-wide: `OSVIZ_CLOUD` overrides `OS_CLOUD`, `OSVIZ_REGION`, `OSVIZ_MOCK`,
 `OSVIZ_DEBUG`, `OSVIZ_TOOLS`, `OSVIZ_MOCK_DELAY`, `OSVIZ_HORIZON_URL`) and `usage_viz/__init__.py`
-(`OSVIZ_USAGE_CACHE_MINUTES`, `OSVIZ_CACHE_DIR`) and `logs_viz/__init__.py` (`OSVIZ_OPENSEARCH_CONFIG`).
+(`OSVIZ_USAGE_CACHE_MINUTES`, `OSVIZ_CACHE_DIR`) and `logs_viz/__init__.py` (`OSVIZ_OPENSEARCH_CONFIG`)
+and `address_viz/__init__.py` (`OSVIZ_SEARCH_CACHE_MINUTES`).
 Document new variables there and in the README.
 
 ## Architecture
@@ -204,6 +205,13 @@ Same `backend → viewmodel → template + JS` flow and API-name dicts as the Oc
   `templates/address/_copy_icon.html` (`fill="currentColor"`, so it follows the theme). Feedback is only
   the background: the last-copied button keeps `.in-clipboard` (one at a time), a failure flashes
   `.failed`; never change the button's content.
+- `cache.ResultCache`: the page and `/api/lookup` always search afresh and `put()` 200/404 results; the
+  CSV export `get()`s them (else searches and caches). Files are `<cache dir>/instance-search/<sha256 of
+  scope, mode, query>.json` (scope = `client.describe()`, `"demo"` for the mock), written atomically
+  with mode 0600, so any gunicorn worker can serve the export. Expiry by mtime against the TTL;
+  `_purge()` sweeps stale files at most once a minute. Unusable directory → per-worker memory. The
+  blueprint gets it from `make_cache(backend)` (tests patch it, or pass `blueprint(backend, cache)`).
+  `tests/conftest.py` points `OSVIZ_CACHE_DIR` at a temporary directory for every test.
 - The template links the ID to `instance.index` only when the instance tool is enabled (`osviz_tools`).
 - `mock.py` reuses the instance tool's demo server IDs so the links work in demo mode.
 

@@ -393,7 +393,8 @@ local runs:
 | `OSVIZ_TOOLS`           | Comma-separated tools to enable, e.g. `octavia` (default: all) |
 | `OSVIZ_HORIZON_URL`     | Horizon base URL, e.g. `https://horizon.example.com/dashboard`; links resources to Horizon |
 | `OSVIZ_USAGE_CACHE_MINUTES` | How long the usage tool reuses collected data (default 15; `0` = until refreshed) |
-| `OSVIZ_CACHE_DIR`       | Where the usage cache lives (default: systemd `CacheDirectory`, else `~/.cache/osviz`) |
+| `OSVIZ_SEARCH_CACHE_MINUTES` | How long an instance search result is kept for its CSV export (default 10; `0` = off) |
+| `OSVIZ_CACHE_DIR`       | Where the usage cache and instance search results live (default: systemd `CacheDirectory`, else `~/.cache/osviz`) |
 | `OSVIZ_OPENSEARCH_CONFIG` | The log search tool's settings file (default `/etc/osviz/opensearch.yaml`) |
 | `OSVIZ_DEBUG`           | `1` logs every OpenStack API request and OpenSearch query; `http` also logs headers and bodies |
 | `OSVIZ_MOCK`            | `1` serves built-in demo data in every tool         |
@@ -615,6 +616,13 @@ with the columns `instance_id`, `instance_name`, `owner`, `owner_id`,
 `project`, `project_id`, `status`, `addresses` (space-separated) and
 `matched_by`. Values starting with `=`, `+`, `-` or `@` get a leading `'` so
 spreadsheets don't treat them as formulas.
+
+The export uses the result the page has just shown, so it downloads at once
+instead of querying OpenStack again. Each search's result is kept for 10
+minutes (`OSVIZ_SEARCH_CACHE_MINUTES`; `0` turns this off) in
+`instance-search/` under the cache directory, which all gunicorn workers
+share. After that, or for a search the page hasn't run, the export searches
+afresh. The page itself always searches afresh.
 
 ## Log search
 

@@ -8,6 +8,18 @@ matched against instance names. The ``regex`` mode instead matches instance
 names against a regular expression. Every match is listed when there are several.
 Uses the suite's shared OpenStack connection (see :mod:`osviz` for
 configuration).
+
+Each search's result is cached for a few minutes (see :mod:`.cache`), so
+**Export to CSV** downloads what the page showed without searching again.
+
+Configuration (environment variables):
+
+``OSVIZ_SEARCH_CACHE_MINUTES``
+    How long a search result is kept for the CSV export (default 10; 0
+    turns the cache off, so every export searches again).
+``OSVIZ_CACHE_DIR``
+    The suite's cache directory (see :mod:`usage_viz`); results go in its
+    ``instance-search/`` subdirectory, shared by all workers.
 """
 
 import csv
@@ -73,9 +85,28 @@ def lookup(backend, query, mode="address"):
     return result, 200
 
 
-def blueprint(backend):
+def make_cache(backend):
+    """The result cache for this backend's cloud and region, configured from the environment."""
+    from usage_viz.backend import default_cache_dir
+
+    from .cache import ResultCache, cache_minutes
+
+    client = getattr(backend, "client", None)
+    scope = "|".join(str(p) for p in client.describe()) if client is not None else "demo"
+    return ResultCache(default_cache_dir(), cache_minutes() * 60, scope)
+
+
+def blueprint(backend, cache=None):
     bp = Blueprint("address", __name__, template_folder="templates",
                    static_folder="static", static_url_path="/static")
+    cache = make_cache(backend) if cache is None else cache
+
+    def search(query, mode):
+        """A fresh lookup, cached (when it worked) for the CSV export."""
+        result, status = lookup(backend, query, mode)
+        if status in (200, 404):
+            cache.put(mode, query, {"result": result, "status": status})
+        return result, status
 
     def args():
         return request.args.get("q", "").strip(), request.args.get("mode", "address")
@@ -86,14 +117,18 @@ def blueprint(backend):
         page = {"query": query, "mode": mode, "modes": MODES}
         if not query:
             return render_template("address/index.html", result=None, **page)
-        result, status = lookup(backend, query, mode)
+        result, status = search(query, mode)
         return render_template("address/index.html", result=result, **page), status
 
     @bp.get("/export.csv")
     def export_csv():
-        """The results as CSV (just the header row when nothing matched)."""
+        """The results as CSV (just the header row when nothing matched).
+
+        Uses the result the page just showed when it is still cached, else searches again.
+        """
         query, mode = args()
-        result, status = lookup(backend, query, mode)
+        cached = cache.get(mode, query)
+        result, status = (cached["result"], cached["status"]) if cached else search(query, mode)
         if status not in (200, 404):
             return Response(result["error"] + "\n", status=status, mimetype="text/plain")
         return Response(to_csv(result["instances"]), mimetype="text/csv", headers={
@@ -101,7 +136,8 @@ def blueprint(backend):
 
     @bp.get("/api/lookup")
     def api_lookup():
-        result, status = lookup(backend, *args())
+        query, mode = args()
+        result, status = search(query, mode)
         return jsonify(result), status
 
     return bp

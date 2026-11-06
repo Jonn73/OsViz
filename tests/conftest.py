@@ -1,5 +1,13 @@
 import contextlib
 
+import pytest
+
+
+@pytest.fixture(autouse=True)
+def _private_cache_dir(tmp_path, monkeypatch):
+    """Keep every test's cache files (e.g. instance search results) out of ~/.cache and apart."""
+    monkeypatch.setenv("OSVIZ_CACHE_DIR", str(tmp_path / "cache"))
+
 
 class FakeClient:
     """Stands in for osviz.client.OpenStackClient: hands backends a fake SDK connection."""
