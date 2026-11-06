@@ -535,8 +535,8 @@ listed under "warnings while collecting".
 ## Instance network
 
 Served at `/instance/`. Enter an instance's **ID or name**. Names are matched
-exactly, in every project the credential can list, falling back to a
-case-insensitive match. If several instances have the name, a list shows each
+whole but ignoring case, in every project the credential can list (exact-case
+matches are listed first). If several instances have the name, a list shows each
 one's name, ID, **project name**, status, addresses, hypervisor and creation
 time; choose one to see its diagram.
 

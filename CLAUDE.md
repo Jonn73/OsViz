@@ -151,8 +151,9 @@ inline handlers.
 Same `backend → viewmodel → template + JS` flow and API-name dicts as the Octavia tool.
 
 - `backend.InstanceBackend.search(query)`: a UUID is tried with `get_server` first, then the name is
-  matched with Nova's regex filter (`name_pattern()` anchors it and escapes only metacharacters) in
-  `all_projects`, falling back to the own project on 403. Exact matches win over case-insensitive ones.
+  matched with Nova's regex filter (`name_pattern()` anchors it, escapes only metacharacters and turns letters into `[xX]` classes, since
+  the database decides whether Nova's regex ignores case) in `all_projects`, falling back to the own
+  project on 403. Names match ignoring case; exact-case matches sort first.
   Candidates carry `project_name` from Keystone (None if forbidden). `lookup()` in `__init__.py` returns
   candidates, and a topology only when there is exactly one.
 - `topology(server_id)`: ports by `device_id`; per network, subnets, `network:dhcp` ports and

@@ -53,12 +53,23 @@ HYPERVISOR_MICROVERSION = "2.87"
 
 
 def name_pattern(name):
-    """An anchored Nova name filter matching ``name`` literally.
+    """An anchored Nova name filter matching ``name`` literally, ignoring case.
 
-    Nova matches names as a database regular expression; only regex
-    metacharacters are escaped (``re.escape`` would also escape ``-``).
+    Nova matches names as a database regular expression, which is
+    case-sensitive or not depending on the database and its collation, so
+    each cased letter becomes a class (``[wW]``). Only regex metacharacters
+    are escaped (``re.escape`` would also escape ``-``).
     """
-    return "^" + re.sub(r"([.^$*+?()\[\]{}|\\])", r"\\\1", name) + "$"
+    out = []
+    for c in name:
+        lo, up = c.lower(), c.upper()
+        if len(lo) == len(up) == 1 and lo != up:
+            out.append(f"[{lo}{up}]")
+        elif c in ".^$*+?()[]{}|\\":
+            out.append("\\" + c)
+        else:
+            out.append(c)
+    return "^" + "".join(out) + "$"
 
 
 def _is_not_found(exc):
@@ -77,9 +88,9 @@ class InstanceBackend(Backend):
     def search(self, query):
         """Instances whose ID or name is ``query``.
 
-        A UUID is looked up directly. Names are matched exactly, in every
-        project when the credential may list them (otherwise in its own
-        project); if nothing matches exactly, a case-insensitive match is used.
+        A UUID is looked up directly. Names are matched ignoring case, in
+        every project when the credential may list them (otherwise in its own
+        project); exact matches are listed first.
         """
         compute = self.conn.compute
         found = []
@@ -99,8 +110,8 @@ class InstanceBackend(Backend):
                         raise
                     log.info("Listing servers in all projects is not allowed; searching own project")
                     servers = list(compute.servers(name=pattern))
-                exact = [s for s in servers if s.name == query]
-                found = exact or [s for s in servers if (s.name or "").lower() == query.lower()]
+                found = sorted((s for s in servers if (s.name or "").lower() == query.lower()),
+                               key=lambda s: s.name != query)
             projects = {}
             return [self._candidate(to_plain(s), projects) for s in found]
 
