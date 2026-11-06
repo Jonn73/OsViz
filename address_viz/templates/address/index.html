@@ -13,9 +13,13 @@
   <header class="topbar">
     <h1><a href="{{ url_for('address.index') }}">Instance Search</a></h1>
     <form class="search" method="get" action="{{ url_for('address.index') }}"
-          data-loading="Looking up the address in Neutron and Nova…">
-      <label for="q" class="visually-hidden">IP address or host name</label>
-      <input id="q" name="q" type="text" value="{{ query }}" placeholder="IP address or host name, e.g. 10.10.0.15"
+          data-loading="Searching Neutron and Nova…">
+      <label for="mode" class="visually-hidden">Search by</label>
+      <select id="mode" name="mode" title="Address or host name: matched through Neutron ports, DNS and exact instance names. Name (regex): a regular expression searched for in instance names, ignoring case.">
+        {% for value, label in modes.items() %}<option value="{{ value }}"{% if value == mode %} selected{% endif %}>{{ label }}</option>{% endfor %}
+      </select>
+      <label for="q" class="visually-hidden">IP address, host name or name regex</label>
+      <input id="q" name="q" type="text" value="{{ query }}" placeholder="10.10.0.15, web-01.example.com, or ^web-\d+$ as a regex"
              autocomplete="off" spellcheck="false" required autofocus>
       <button type="submit">Look up</button>
     </form>
@@ -24,11 +28,15 @@
   <main>
     {% if not result %}
       <section class="intro">
-        <p>Enter an IP address or host name to find the instance it belongs to.</p>
+        <p>Enter an IP address or host name to find the instance it belongs to, or choose
+          <strong>Name (regex)</strong> to find instances by a regular expression on their names.</p>
         <p>An IP address is matched against the fixed and floating IPs of Neutron ports. A host name is
           resolved through DNS and its addresses matched the same way; it is also matched against instance
           names, both whole and by its first label (<code>web-01</code> for <code>web-01.example.com</code>).
           If more than one instance matches, all of them are listed.</p>
+        <p>A name regex is a Python regular expression searched for anywhere in the name, ignoring case:
+          <code>web</code> matches <code>web-01</code> and <code>old-web</code>, <code>^web-\d+$</code> only
+          <code>web-</code> and digits. At most 100 instances are listed.</p>
       </section>
     {% else %}
       {% if result.error %}<div class="alert">{{ result.error }}</div>{% endif %}

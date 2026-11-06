@@ -247,7 +247,7 @@ def test_openstack_failure_resets_connection():
     class Broken(MockBackend):
         resets = 0
 
-        def find(self, query):
+        def find(self, query, mode="address"):
             raise RuntimeError("boom")
 
         def reset(self):
@@ -270,3 +270,80 @@ def test_mock_matches_backend_keys():
     mock = MockBackend().find("10.10.0.15")
     assert set(real) == set(mock)
     assert set(real["instances"][0]) == set(mock["instances"][0])
+
+
+# -- name regex mode ------------------------------------------------------------
+
+class ListingCompute:
+    """Only what regex mode uses: the ID-and-name listing and get_server."""
+
+    def __init__(self, servers, all_projects=True):
+        self.server_map = {s.id: s for s in servers}
+        self.all_projects, self.listings = all_projects, []
+
+    def servers(self, details=True, all_projects=False):
+        self.listings.append((details, all_projects))
+        if all_projects and not self.all_projects:
+            raise ForbiddenException("forbidden")
+        return [NS(id=s.id, name=s.name) for s in self.server_map.values()]
+
+    def get_server(self, sid):
+        return self.server_map[sid]
+
+
+def _regex_backend(names, all_projects=True):
+    servers = [_server(f"s{i}", n, "p", "u", []) for i, n in enumerate(names)]
+    conn = FakeConn()
+    conn.compute = ListingCompute(servers, all_projects)
+    return _backend(conn), conn.compute
+
+
+def test_regex_searches_names_ignoring_case():
+    b, compute = _regex_backend(["web-01", "WEB-02", "old-web", "db-01", "web-x"])
+    r = b.find(r"^web-\d+$", "regex")
+    assert r["kind"] == "regex" and r["addresses"] == []
+    assert [i["name"] for i in r["instances"]] == ["web-01", "WEB-02"]
+    assert all(i["matched_by"] == ["name regex"] for i in r["instances"])
+    assert compute.listings == [(False, True)]  # one ID-and-name listing of every project
+    assert [i["name"] for i in b.find("web", "regex")["instances"]] == ["old-web", "web-01", "WEB-02", "web-x"]
+
+
+def test_regex_falls_back_to_own_project():
+    b, compute = _regex_backend(["web-01"], all_projects=False)
+    assert len(b.find("web", "regex")["instances"]) == 1
+    assert compute.listings == [(False, True), (False, False)]
+
+
+def test_regex_caps_matches_with_a_note(monkeypatch):
+    monkeypatch.setattr(addr_backend, "MAX_REGEX_MATCHES", 3)
+    b, _ = _regex_backend([f"vm-{n}" for n in range(5)])
+    r = b.find("^vm", "regex")
+    assert [i["name"] for i in r["instances"]] == ["vm-0", "vm-1", "vm-2"]
+    assert r["notes"] == ["5 instances match; showing the first 3 by name. Narrow the expression to see the rest."]
+
+
+@pytest.mark.parametrize("pattern", ["", "web(", "[a-", "x" * 201, "a\tb"])
+def test_regex_rejects_bad_patterns(pattern):
+    with pytest.raises(InvalidQuery):
+        addr_backend.compile_pattern(pattern)
+
+
+def test_unknown_mode_is_rejected():
+    with pytest.raises(InvalidQuery):
+        _regex_backend([])[0].find("web", "glob")
+
+
+def test_regex_pages(client):
+    r = client.get("/address/?q=%5E(web%7Capp)&mode=regex")  # ^(web|app)
+    html = r.get_data(as_text=True)
+    assert r.status_code == 200 and "3 instances match" in html
+    assert '<option value="regex" selected>' in html
+    assert html.count("<td class=\"small\">name regex</td>") == 3
+    data = client.get("/address/api/lookup?q=batch&mode=regex").get_json()
+    assert [i["name"] for i in data["instances"]] == ["batch-01", "batch-02", "batch-03", "batch-04"]
+    bad = client.get("/address/api/lookup?q=web(&mode=regex")
+    assert bad.status_code == 400 and "not a valid regular expression" in bad.get_json()["error"]
+    assert client.get("/address/api/lookup?q=zzz&mode=regex").status_code == 404
+    assert client.get("/address/api/lookup?q=web&mode=glob").status_code == 400
+    # Address mode stays the default, and regex characters are still invalid there.
+    assert client.get("/address/api/lookup?q=%5Eapp").status_code == 400

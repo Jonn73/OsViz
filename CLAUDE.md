@@ -15,8 +15,9 @@ credentials) with a portal at `/` and one tool per sub-path:
 - `/instance/` (`instance_viz`): look up an instance by ID or name (a list to choose from when the name
   is shared) and draw its ports, networks/subnets, routers, security groups, volumes and hypervisor, with
   the L3/DHCP agent nodes.
-- `/address/` (`address_viz`): map an IP address or host name to instance(s) (ID linked to the instance
-  tool, name, owner, project), listing every match when it isn't unique.
+- `/address/` (`address_viz`, "Instance Search"): map an IP address or host name, or a regular expression
+  on instance names, to instance(s) (ID linked to the instance tool, name, owner, project), listing every
+  match.
 - `/migrations/` (`migration_viz`): Nova migrations of the last 24 hours with source/destination
   hypervisor and status (running green, queued yellow, failed red), refreshing every 30 seconds.
 - `/logs/` (`logs_viz`): search OpenSearch logs (Kolla's `flog-*` by default) by hypervisor or control node
@@ -189,6 +190,10 @@ Same `backend → viewmodel → template + JS` flow and API-name dicts as the Oc
   name (whole and first label, `instance_viz.backend.name_pattern`, all projects with 403 fallback). Rows
   carry `user_name`/`project_name` from Keystone (None if forbidden) and `matched_by` reasons. `dns_error`
   is only shown when nothing matched. Reuses `instance_viz`'s `SERVER_HIDDEN`.
+- `find(query, mode)`: `MODES` is `address` (default) or `regex`. Regex mode (`kind == "regex"`):
+  `compile_pattern()` (Python `re`, `IGNORECASE`, `search`, ≤ `MAX_PATTERN`; else `InvalidQuery`), applied
+  locally by `regex_matches()` to `_all_names()` (`servers(details=False, all_projects=True)`, 403 → own
+  project), never Nova's DB-regex name filter. Capped at `MAX_REGEX_MATCHES` with a note.
 - The template links the ID to `instance.index` only when the instance tool is enabled (`osviz_tools`).
 - `mock.py` reuses the instance tool's demo server IDs so the links work in demo mode.
 

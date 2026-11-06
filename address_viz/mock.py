@@ -9,6 +9,8 @@ instances, so their links open there:
 * ``10.20.0.8``: the fixed IP of both ``app`` instances, on different networks
 * ``app``: two instances share the name
 * ``10.10.0.1``: a router interface, not an instance
+* regex mode: ``^app$`` or ``^(web|app)`` match the instances above (and
+  ``.`` also the extra ``batch-*`` instances, which only regex mode finds)
 """
 
 import time
@@ -16,7 +18,7 @@ import time
 from instance_viz.mock import _APP_A, _APP_B, _WEB01, PROJECTS
 from osviz import mock_delay
 
-from .backend import name_candidates, parse, sort_instances
+from .backend import MODES, InvalidQuery, compile_pattern, name_candidates, parse, regex_matches, sort_instances
 
 _WEB, _BATCH = list(PROJECTS)
 USERS = {"u-0001": "alice", "u-0002": "bob"}
@@ -29,6 +31,12 @@ INSTANCES = {
     _APP_B: {"id": _APP_B, "name": "app", "status": "SHUTOFF", "user_id": "u-0002", "project_id": _BATCH,
              "addresses": ["10.20.0.8"]},
 }
+# Instances only a regex search finds: their addresses are in no lookup table above.
+INSTANCES.update({
+    f"b0b0b0b0-0000-4000-8000-00000000000{n}": {
+        "id": f"b0b0b0b0-0000-4000-8000-00000000000{n}", "name": f"batch-{n:02d}", "status": "ACTIVE",
+        "user_id": "u-0002", "project_id": _BATCH, "addresses": [f"10.40.0.{10 + n}"]}
+    for n in range(1, 5)})
 FIXED = {"10.10.0.15": [_WEB01], "10.30.0.21": [_WEB01], "fd00:10::15": [_WEB01], "10.20.0.8": [_APP_A, _APP_B]}
 FLOATING = {"203.0.113.40": _WEB01}
 OTHER_PORTS = {"10.10.0.1": ("r0r0r0r0-0000-4000-8000-000000000001", "network:router_interface")}
@@ -39,12 +47,22 @@ class MockBackend:
     def reset(self):
         pass
 
-    def find(self, query):
+    def find(self, query, mode="address"):
         time.sleep(mock_delay())
-        kind, value = parse(query)
+        if mode not in MODES:
+            raise InvalidQuery(f"Unknown search mode {mode!r}.")
+        if mode == "regex":
+            rx = compile_pattern(query)
+            kind, value = "regex", query.strip()
+        else:
+            kind, value = parse(query)
         result = {"query": query, "kind": kind, "addresses": [], "instances": [], "notes": [], "dns_error": None}
         matches = {}
-        if kind == "ip":
+        if kind == "regex":
+            servers = [(sid, inst["name"]) for sid, inst in INSTANCES.items()]
+            for sid, _name in regex_matches(rx, servers, result["notes"]):
+                matches[sid] = ["name regex"]
+        elif kind == "ip":
             result["addresses"] = [value]
         elif value.lower() in DNS:
             result["addresses"] = list(DNS[value.lower()])

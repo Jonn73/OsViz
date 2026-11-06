@@ -4,7 +4,8 @@ Enter an IP address or host name and get the Nova instance(s) it belongs to:
 instance ID (linked to the instance tool when that is enabled), name, owner
 (the user who created it) and project. Addresses are matched through Neutron
 ports (fixed and floating IPs); a host name is resolved through DNS and also
-matched against instance names. Every match is listed when there are several.
+matched against instance names. The ``regex`` mode instead matches instance
+names against a regular expression. Every match is listed when there are several.
 Uses the suite's shared OpenStack connection (see :mod:`osviz` for
 configuration).
 """
@@ -15,12 +16,12 @@ from flask import Blueprint, jsonify, render_template, request
 
 from osviz.tools import Tool
 
-from .backend import InvalidQuery
+from .backend import MODES, InvalidQuery
 
 log = logging.getLogger(__name__)
 
 
-def lookup(backend, query):
+def lookup(backend, query, mode="address"):
     """Return ``(result, status)``.
 
     ``result`` is the backend's output plus ``error``. Status is 400 for
@@ -29,7 +30,7 @@ def lookup(backend, query):
     """
     empty = {"query": query, "kind": None, "addresses": [], "instances": [], "notes": [], "dns_error": None}
     try:
-        result = backend.find(query)
+        result = backend.find(query, mode)
     except InvalidQuery as exc:
         return {**empty, "error": str(exc)}, 400
     except Exception as exc:  # noqa: BLE001 - surface any SDK/auth failure to the user
@@ -47,17 +48,21 @@ def blueprint(backend):
     bp = Blueprint("address", __name__, template_folder="templates",
                    static_folder="static", static_url_path="/static")
 
+    def args():
+        return request.args.get("q", "").strip(), request.args.get("mode", "address")
+
     @bp.get("/")
     def index():
-        query = request.args.get("q", "").strip()
+        query, mode = args()
+        page = {"query": query, "mode": mode, "modes": MODES}
         if not query:
-            return render_template("address/index.html", query="", result=None)
-        result, status = lookup(backend, query)
-        return render_template("address/index.html", query=query, result=result), status
+            return render_template("address/index.html", result=None, **page)
+        result, status = lookup(backend, query, mode)
+        return render_template("address/index.html", result=result, **page), status
 
     @bp.get("/api/lookup")
     def api_lookup():
-        result, status = lookup(backend, request.args.get("q", "").strip())
+        result, status = lookup(backend, *args())
         return jsonify(result), status
 
     return bp
@@ -79,8 +84,8 @@ TOOL = Tool(
     slug="address",
     title="Instance Search",
     nav="Address",
-    description="Find the instance behind an IP address or host name: its ID, name, owner and project. "
-                "Every match is listed when the address or name isn't unique.",
+    description="Find the instance behind an IP address or host name, or the instances whose names match "
+                "a regular expression: ID, name, owner and project. Every match is listed.",
     needs="Neutron and Nova read access in every project (admin) to search the whole cloud, and Keystone "
           "user and project reads for the owner and project names.",
     make_backend=_make_backend,

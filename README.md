@@ -11,7 +11,7 @@ application credential. A portal page at `/` links to each tool:
 | `/aggregates/` | [Aggregate Capacity](#aggregate-capacity): every Nova aggregate and its hypervisors |
 | `/usage/`      | [Hypervisor usage](#hypervisor-usage): instances and vCPUs per hypervisor, oversubscription, instances by flavor |
 | `/instance/`   | [Instance Network Visualisation](#instance-network-visualisation): look up an instance by ID or name and draw its networks, routers, security groups, volumes and hypervisor |
-| `/address/`    | [Instance Search](#instance-search): find the instance(s) behind an IP address or host name, with owner and project |
+| `/address/`    | [Instance Search](#instance-search): find the instance(s) behind an IP address or host name, or whose names match a regular expression, with owner and project |
 | `/migrations/` | [Migration Status](#migration-status): the last 24 hours of migrations, refreshing every 30 seconds |
 | `/logs/`       | [Log search](#log-search): search the cloud's logs in OpenSearch by hypervisor or control node, program, regular expression and time range |
 
@@ -589,13 +589,22 @@ instance it belongs to:
   way. It is also matched against **instance names**, whole and by its first
   label (`web-01` for `web-01.example.com`), ignoring case, so instances
   whose names aren't in DNS are still found.
+* **Name (regex)**, chosen in the box beside the search field: a Python
+  regular expression searched for anywhere in each instance's name, ignoring
+  case. `web` matches `web-01` and `old-web`; anchor it, as in `^web-\d+$`,
+  to match whole names. It is checked against one listing of every
+  instance's ID and name (in every project the credential can list), not
+  Nova's own name filter, whose regex dialect and case handling depend on
+  Nova's database. At most 100 instances are listed, by name, with a note
+  when more match. An invalid expression is reported as such.
 
 Each match is listed with its **instance ID** (a link to the
 [instance tool](#instance-network-visualisation) when that is enabled), **name**,
 **owner** (the user who created it), **project**, status, addresses and what
 it matched by. When the address or name isn't unique, every matching
 instance is listed. `GET /address/api/lookup?q=<address or name>` returns
-the same as JSON (404 when nothing matched).
+the same as JSON (404 when nothing matched); add `&mode=regex` for a name
+regex.
 
 ## Log search
 
