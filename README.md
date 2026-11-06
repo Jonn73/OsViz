@@ -6,7 +6,7 @@ application credential. A portal page at `/` links to each tool:
 
 | Path           | Tool                                                                      |
 |----------------|---------------------------------------------------------------------------|
-| `/`            | Portal: a card per tool, what each needs, and a warning if the credentials can't be found |
+| `/`            | Portal: a card per tool, and a warning if the credentials can't be found |
 | `/octavia/`    | [Octavia Visualisation](#octavia-visualisation): look up a load balancer by IP or DNS name and draw its topology |
 | `/aggregates/` | [Aggregate Capacity](#aggregate-capacity): every Nova aggregate and its hypervisors |
 | `/usage/`      | [Hypervisor usage](#hypervisor-usage): instances and vCPUs per hypervisor, oversubscription, instances by flavor |
@@ -76,8 +76,7 @@ of that user's roles. It's the right kind of credential for a service:
 ### Which roles it needs
 
 The suite only reads, but all tools share the one credential, so it needs
-what the most demanding **enabled** tool needs. The portal shows the same
-summary on each tool's card.
+what the most demanding **enabled** tool needs.
 
 | Tool | Needs | Why |
 |---|---|---|
