@@ -11,7 +11,7 @@ application credential. A portal page at `/` links to each tool:
 | `/aggregates/` | [Aggregate Capacity](#aggregate-capacity): every Nova aggregate and its hypervisors |
 | `/usage/`      | [Hypervisor usage](#hypervisor-usage): instances and vCPUs per hypervisor, oversubscription, instances by flavor |
 | `/instance/`   | [Instance Network Visualisation](#instance-network-visualisation): look up an instance by ID or name and draw its networks, routers, security groups, volumes and hypervisor |
-| `/address/`    | [Instance Search](#instance-search): find the instance(s) behind an IP address or host name, with owner and project |
+| `/address/`    | [Instance Search](#instance-search): find the instance(s) behind an IP address or host name, or whose names match a regular expression, with owner and project |
 | `/migrations/` | [Migration Status](#migration-status): the last 24 hours of migrations, refreshing every 30 seconds |
 | `/logs/`       | [Log search](#log-search): search the cloud's logs in OpenSearch by hypervisor or control node, program, regular expression and time range |
 
@@ -393,7 +393,8 @@ local runs:
 | `OSVIZ_TOOLS`           | Comma-separated tools to enable, e.g. `octavia` (default: all) |
 | `OSVIZ_HORIZON_URL`     | Horizon base URL, e.g. `https://horizon.example.com/dashboard`; links resources to Horizon |
 | `OSVIZ_USAGE_CACHE_MINUTES` | How long the usage tool reuses collected data (default 15; `0` = until refreshed) |
-| `OSVIZ_CACHE_DIR`       | Where the usage cache lives (default: systemd `CacheDirectory`, else `~/.cache/osviz`) |
+| `OSVIZ_SEARCH_CACHE_MINUTES` | How long an instance search result is kept for its CSV export (default 10; `0` = off) |
+| `OSVIZ_CACHE_DIR`       | Where the usage cache and instance search results live (default: systemd `CacheDirectory`, else `~/.cache/osviz`) |
 | `OSVIZ_OPENSEARCH_CONFIG` | The log search tool's settings file (default `/etc/osviz/opensearch.yaml`) |
 | `OSVIZ_DEBUG`           | `1` logs every OpenStack API request and OpenSearch query; `http` also logs headers and bodies |
 | `OSVIZ_MOCK`            | `1` serves built-in demo data in every tool         |
@@ -589,13 +590,39 @@ instance it belongs to:
   way. It is also matched against **instance names**, whole and by its first
   label (`web-01` for `web-01.example.com`), ignoring case, so instances
   whose names aren't in DNS are still found.
+* **Name (regex)**, chosen in the box beside the search field: a Python
+  regular expression searched for anywhere in each instance's name, ignoring
+  case. `web` matches `web-01` and `old-web`; anchor it, as in `^web-\d+$`,
+  to match whole names. It is checked against one listing of every
+  instance's ID and name (in every project the credential can list), not
+  Nova's own name filter, whose regex dialect and case handling depend on
+  Nova's database. At most 100 instances are listed, by name, with a note
+  when more match. An invalid expression is reported as such.
 
 Each match is listed with its **instance ID** (a link to the
 [instance tool](#instance-network-visualisation) when that is enabled), **name**,
 **owner** (the user who created it), **project**, status, addresses and what
 it matched by. When the address or name isn't unique, every matching
 instance is listed. `GET /address/api/lookup?q=<address or name>` returns
-the same as JSON (404 when nothing matched).
+the same as JSON (404 when nothing matched); add `&mode=regex` for a name
+regex.
+
+Each instance ID has a **copy** button (a clipboard icon) that puts the ID on
+the clipboard (it needs JavaScript, and the clipboard works best over HTTPS).
+The button of the ID you copied last stays highlighted in green, so you can
+see which one is on the clipboard; it flashes red if copying failed.
+**Export to CSV**, below the results, downloads them (`/address/export.csv`, same `q` and `mode`)
+with the columns `instance_id`, `instance_name`, `owner`, `owner_id`,
+`project`, `project_id`, `status`, `addresses` (space-separated) and
+`matched_by`. Values starting with `=`, `+`, `-` or `@` get a leading `'` so
+spreadsheets don't treat them as formulas.
+
+The export uses the result the page has just shown, so it downloads at once
+instead of querying OpenStack again. Each search's result is kept for 10
+minutes (`OSVIZ_SEARCH_CACHE_MINUTES`; `0` turns this off) in
+`instance-search/` under the cache directory, which all gunicorn workers
+share. After that, or for a search the page hasn't run, the export searches
+afresh. The page itself always searches afresh.
 
 ## Log search
 

@@ -21,6 +21,14 @@ An address matches an instance through a Neutron port: a fixed IP on the
 port, or a floating IP associated with it. A host name is resolved through
 DNS, and also matched against instance names (the whole name, and its first
 label), so instances whose names aren't in DNS are still found.
+
+In ``regex`` mode the query is a Python regular expression, searched for
+anywhere in each instance name and ignoring case (anchor it with ``^``/``$``).
+It is applied here to one ID-and-name listing of the servers rather than
+sent to Nova, whose name filter is a database regex whose dialect and case
+sensitivity depend on the database. At most :data:`MAX_REGEX_MATCHES`
+instances are looked up; a note says when there were more. ``kind`` is then
+``"regex"``.
 """
 
 import ipaddress
@@ -36,6 +44,10 @@ log = logging.getLogger(__name__)
 # Neutron device_owner prefixes of ports that belong to Nova servers.
 SERVER_OWNERS = ("compute:", "baremetal:")
 MAX_QUERY = 253
+MAX_PATTERN = 200
+MAX_REGEX_MATCHES = 100
+# Search modes: query parameter value -> label.
+MODES = {"address": "Address or host name", "regex": "Name (regex)"}
 # RFC 1123 host name: dot-separated labels of letters, digits and hyphens.
 _LABEL = r"(?!-)[A-Za-z0-9-]{1,63}(?<!-)"
 # Instance names may also contain underscores, which DNS doesn't allow.
@@ -60,6 +72,29 @@ def parse(query):
     if not _HOSTNAME_RE.match(query):
         raise InvalidQuery(f"{query!r} is not a valid IP address or host name.")
     return "dns", query.rstrip(".")
+
+
+def compile_pattern(pattern):
+    """The name regular expression, compiled to ignore case; :class:`InvalidQuery` if it isn't one."""
+    pattern = (pattern or "").strip()
+    if not pattern:
+        raise InvalidQuery("Enter a regular expression for the instance name.")
+    if len(pattern) > MAX_PATTERN or any(ord(c) < 32 for c in pattern):
+        raise InvalidQuery(f"The regular expression must be at most {MAX_PATTERN} printable characters.")
+    try:
+        return re.compile(pattern, re.IGNORECASE)
+    except re.error as exc:
+        raise InvalidQuery(f"{pattern!r} is not a valid regular expression: {exc}.") from exc
+
+
+def regex_matches(rx, servers, notes):
+    """``[(id, name)]`` of the servers whose name matches, sorted by name, capped at MAX_REGEX_MATCHES."""
+    found = sorted(((sid, name) for sid, name in servers if rx.search(name or "")),
+                   key=lambda s: ((s[1] or "").lower(), s[0]))
+    if len(found) > MAX_REGEX_MATCHES:
+        notes.append(f"{len(found)} instances match; showing the first {MAX_REGEX_MATCHES} by name. "
+                     "Narrow the expression to see the rest.")
+    return found[:MAX_REGEX_MATCHES]
 
 
 def name_candidates(hostname):
@@ -106,8 +141,14 @@ class AddressBackend(Backend):
     def resolve(self, hostname):
         return resolve_dns(hostname)
 
-    def find(self, query):
-        kind, value = parse(query)
+    def find(self, query, mode="address"):
+        if mode not in MODES:
+            raise InvalidQuery(f"Unknown search mode {mode!r}.")
+        if mode == "regex":
+            rx = compile_pattern(query)
+            kind, value = "regex", query.strip()
+        else:
+            kind, value = parse(query)
         result = {"query": query, "kind": kind, "addresses": [], "instances": [], "notes": [], "dns_error": None}
         matches = {}  # server id -> ["fixed IP 10.0.0.5", ...]
 
@@ -117,7 +158,10 @@ class AddressBackend(Backend):
                 reasons.append(reason)
 
         with self.timed(query, lambda: f"{len(result['instances'])} instance(s)"):
-            if kind == "ip":
+            if kind == "regex":
+                for server_id, _name in regex_matches(rx, self._all_names(), result["notes"]):
+                    match(server_id, "name regex")
+            elif kind == "ip":
                 result["addresses"] = [value]
             else:
                 result["addresses"], result["dns_error"] = self.resolve(value)
@@ -182,6 +226,18 @@ class AddressBackend(Backend):
                 if (s.name or "").lower() == name.lower():
                     found[s.id] = {"id": s.id, "name": s.name}
         return list(found.values())
+
+    def _all_names(self):
+        """``[(id, name)]`` of every server the credential can list (its own project if not all)."""
+        compute = self.conn.compute
+        try:
+            servers = list(compute.servers(details=False, all_projects=True))
+        except Exception as exc:  # noqa: BLE001
+            if not _is_forbidden(exc):
+                raise
+            log.info("Listing servers in all projects is not allowed; searching own project")
+            servers = list(compute.servers(details=False))
+        return [(s.id, s.name) for s in servers]
 
     def _server(self, server_id):
         try:

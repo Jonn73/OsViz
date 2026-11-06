@@ -15,8 +15,9 @@ credentials) with a portal at `/` and one tool per sub-path:
 - `/instance/` (`instance_viz`): look up an instance by ID or name (a list to choose from when the name
   is shared) and draw its ports, networks/subnets, routers, security groups, volumes and hypervisor, with
   the L3/DHCP agent nodes.
-- `/address/` (`address_viz`): map an IP address or host name to instance(s) (ID linked to the instance
-  tool, name, owner, project), listing every match when it isn't unique.
+- `/address/` (`address_viz`, "Instance Search"): map an IP address or host name, or a regular expression
+  on instance names, to instance(s) (ID linked to the instance tool, name, owner, project), listing every
+  match.
 - `/migrations/` (`migration_viz`): Nova migrations of the last 24 hours with source/destination
   hypervisor and status (running green, queued yellow, failed red), refreshing every 30 seconds.
 - `/logs/` (`logs_viz`): search OpenSearch logs (Kolla's `flog-*` by default) by hypervisor or control node
@@ -46,7 +47,8 @@ There is no linter or build step configured.
 Configuration is all environment variables, documented in the module docstrings of
 `osviz/__init__.py` (suite-wide: `OSVIZ_CLOUD` overrides `OS_CLOUD`, `OSVIZ_REGION`, `OSVIZ_MOCK`,
 `OSVIZ_DEBUG`, `OSVIZ_TOOLS`, `OSVIZ_MOCK_DELAY`, `OSVIZ_HORIZON_URL`) and `usage_viz/__init__.py`
-(`OSVIZ_USAGE_CACHE_MINUTES`, `OSVIZ_CACHE_DIR`) and `logs_viz/__init__.py` (`OSVIZ_OPENSEARCH_CONFIG`).
+(`OSVIZ_USAGE_CACHE_MINUTES`, `OSVIZ_CACHE_DIR`) and `logs_viz/__init__.py` (`OSVIZ_OPENSEARCH_CONFIG`)
+and `address_viz/__init__.py` (`OSVIZ_SEARCH_CACHE_MINUTES`).
 Document new variables there and in the README.
 
 ## Architecture
@@ -77,6 +79,9 @@ Document new variables there and in the README.
   keystoneauth session (`conn.config.get_session().session`). This logs every HTTP call (logger
   `osviz.api`), including auth and failed connections, plus a per-lookup summary. `http` mode also
   enables keystoneauth wire logging.
+- Static files are cached by browsers for an hour (`SEND_FILE_MAX_AGE_DEFAULT`), so `static_version()`
+  (a `url_defaults` hook) adds `?v=<file mtime>` to every `url_for('static' | '<tool>.static', ...)`. A
+  changed JS/CSS file therefore gets a new URL at once. Always link static files with `url_for`.
 - `display.py`: `fmt()` and `rows()` for key/value tables.
 - `static/loading.js` (loaded by `_nav.html`, so on every page): a `window`-level click/submit listener
   that runs after the page's own handlers and skips anything `defaultPrevented`. It shows a loading
@@ -189,6 +194,24 @@ Same `backend → viewmodel → template + JS` flow and API-name dicts as the Oc
   name (whole and first label, `instance_viz.backend.name_pattern`, all projects with 403 fallback). Rows
   carry `user_name`/`project_name` from Keystone (None if forbidden) and `matched_by` reasons. `dns_error`
   is only shown when nothing matched. Reuses `instance_viz`'s `SERVER_HIDDEN`.
+- `find(query, mode)`: `MODES` is `address` (default) or `regex`. Regex mode (`kind == "regex"`):
+  `compile_pattern()` (Python `re`, `IGNORECASE`, `search`, ≤ `MAX_PATTERN`; else `InvalidQuery`), applied
+  locally by `regex_matches()` to `_all_names()` (`servers(details=False, all_projects=True)`, 403 → own
+  project), never Nova's DB-regex name filter. Capped at `MAX_REGEX_MATCHES` with a note.
+- `/address/export.csv` (`to_csv()`, `CSV_COLUMNS`, formula-neutralising `_cell()`): header-only CSV when
+  nothing matched, plain-text error for 400/502. The link has `download`, which `loading.js` skips.
+  `static/address.js` handles `button.copy[data-copy]` by delegation (clipboard API, `execCommand`
+  fallback outside secure contexts); the buttons are hidden unless `html.js`. Their icon is the inline SVG
+  `templates/address/_copy_icon.html` (`fill="currentColor"`, so it follows the theme). Feedback is only
+  the background: the last-copied button keeps `.in-clipboard` (one at a time), a failure flashes
+  `.failed`; never change the button's content.
+- `cache.ResultCache`: the page and `/api/lookup` always search afresh and `put()` 200/404 results; the
+  CSV export `get()`s them (else searches and caches). Files are `<cache dir>/instance-search/<sha256 of
+  scope, mode, query>.json` (scope = `client.describe()`, `"demo"` for the mock), written atomically
+  with mode 0600, so any gunicorn worker can serve the export. Expiry by mtime against the TTL;
+  `_purge()` sweeps stale files at most once a minute. Unusable directory → per-worker memory. The
+  blueprint gets it from `make_cache(backend)` (tests patch it, or pass `blueprint(backend, cache)`).
+  `tests/conftest.py` points `OSVIZ_CACHE_DIR` at a temporary directory for every test.
 - The template links the ID to `instance.index` only when the instance tool is enabled (`osviz_tools`).
 - `mock.py` reuses the instance tool's demo server IDs so the links work in demo mode.
 

@@ -18,7 +18,8 @@ Group=www-data
 SupplementaryGroups=osviz
 WorkingDirectory=/opt/osviz
 RuntimeDirectory=osviz
-# /var/cache/osviz: the usage tool's collected data, shared by all workers
+# /var/cache/osviz: the usage tool's collected data and recent instance search
+# results (for the CSV export), shared by all workers
 # (exported to the app as $CACHE_DIRECTORY; writable despite ProtectSystem).
 CacheDirectory=osviz
 # Owned by User= (osviz); 0700 because the cache holds instance and project names.
@@ -33,6 +34,8 @@ Environment=OS_CLOUD=osviz
 #Environment=OSVIZ_OPENSEARCH_CONFIG=/etc/osviz/opensearch.yaml
 # How long the usage tool reuses collected data (minutes; 0 = until refreshed).
 #Environment=OSVIZ_USAGE_CACHE_MINUTES=15
+# How long an instance search result is kept for its CSV export (minutes; 0 = off).
+#Environment=OSVIZ_SEARCH_CACHE_MINUTES=10
 # Log every OpenStack API request and OpenSearch query (1), or also full
 # headers/bodies (http).
 #Environment=OSVIZ_DEBUG=1

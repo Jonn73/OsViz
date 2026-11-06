@@ -450,7 +450,7 @@ def test_index_without_query_shows_form(client):
     r = client.get("/logs/")
     html = r.get_data(as_text=True)
     assert r.status_code == 200 and 'role="combobox"' in html and 'data-suggest="/logs/api/hosts"' in html
-    assert 'src="/logs/static/logs.js"' in html and "Lucene syntax" in html
+    assert re.search(r'src="/logs/static/logs\.js\?v=\d+"', html) and "Lucene syntax" in html
     assert "as anonymous" in html and "program field <code>programname</code>" in html
     assert '<option value="24h" selected>Last 24 hours</option>' in html
     assert '<option value="*">All programs</option>' in html and '<option value="nova-compute">' in html

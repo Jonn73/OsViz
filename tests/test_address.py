@@ -247,7 +247,7 @@ def test_openstack_failure_resets_connection():
     class Broken(MockBackend):
         resets = 0
 
-        def find(self, query):
+        def find(self, query, mode="address"):
             raise RuntimeError("boom")
 
         def reset(self):
@@ -270,3 +270,210 @@ def test_mock_matches_backend_keys():
     mock = MockBackend().find("10.10.0.15")
     assert set(real) == set(mock)
     assert set(real["instances"][0]) == set(mock["instances"][0])
+
+
+# -- name regex mode ------------------------------------------------------------
+
+class ListingCompute:
+    """Only what regex mode uses: the ID-and-name listing and get_server."""
+
+    def __init__(self, servers, all_projects=True):
+        self.server_map = {s.id: s for s in servers}
+        self.all_projects, self.listings = all_projects, []
+
+    def servers(self, details=True, all_projects=False):
+        self.listings.append((details, all_projects))
+        if all_projects and not self.all_projects:
+            raise ForbiddenException("forbidden")
+        return [NS(id=s.id, name=s.name) for s in self.server_map.values()]
+
+    def get_server(self, sid):
+        return self.server_map[sid]
+
+
+def _regex_backend(names, all_projects=True):
+    servers = [_server(f"s{i}", n, "p", "u", []) for i, n in enumerate(names)]
+    conn = FakeConn()
+    conn.compute = ListingCompute(servers, all_projects)
+    return _backend(conn), conn.compute
+
+
+def test_regex_searches_names_ignoring_case():
+    b, compute = _regex_backend(["web-01", "WEB-02", "old-web", "db-01", "web-x"])
+    r = b.find(r"^web-\d+$", "regex")
+    assert r["kind"] == "regex" and r["addresses"] == []
+    assert [i["name"] for i in r["instances"]] == ["web-01", "WEB-02"]
+    assert all(i["matched_by"] == ["name regex"] for i in r["instances"])
+    assert compute.listings == [(False, True)]  # one ID-and-name listing of every project
+    assert [i["name"] for i in b.find("web", "regex")["instances"]] == ["old-web", "web-01", "WEB-02", "web-x"]
+
+
+def test_regex_falls_back_to_own_project():
+    b, compute = _regex_backend(["web-01"], all_projects=False)
+    assert len(b.find("web", "regex")["instances"]) == 1
+    assert compute.listings == [(False, True), (False, False)]
+
+
+def test_regex_caps_matches_with_a_note(monkeypatch):
+    monkeypatch.setattr(addr_backend, "MAX_REGEX_MATCHES", 3)
+    b, _ = _regex_backend([f"vm-{n}" for n in range(5)])
+    r = b.find("^vm", "regex")
+    assert [i["name"] for i in r["instances"]] == ["vm-0", "vm-1", "vm-2"]
+    assert r["notes"] == ["5 instances match; showing the first 3 by name. Narrow the expression to see the rest."]
+
+
+@pytest.mark.parametrize("pattern", ["", "web(", "[a-", "x" * 201, "a\tb"])
+def test_regex_rejects_bad_patterns(pattern):
+    with pytest.raises(InvalidQuery):
+        addr_backend.compile_pattern(pattern)
+
+
+def test_unknown_mode_is_rejected():
+    with pytest.raises(InvalidQuery):
+        _regex_backend([])[0].find("web", "glob")
+
+
+def test_regex_pages(client):
+    r = client.get("/address/?q=%5E(web%7Capp)&mode=regex")  # ^(web|app)
+    html = r.get_data(as_text=True)
+    assert r.status_code == 200 and "3 instances match" in html
+    assert '<option value="regex" selected>' in html
+    assert html.count("<td class=\"small\">name regex</td>") == 3
+    data = client.get("/address/api/lookup?q=batch&mode=regex").get_json()
+    assert [i["name"] for i in data["instances"]] == ["batch-01", "batch-02", "batch-03", "batch-04"]
+    bad = client.get("/address/api/lookup?q=web(&mode=regex")
+    assert bad.status_code == 400 and "not a valid regular expression" in bad.get_json()["error"]
+    assert client.get("/address/api/lookup?q=zzz&mode=regex").status_code == 404
+    assert client.get("/address/api/lookup?q=web&mode=glob").status_code == 400
+    # Address mode stays the default, and regex characters are still invalid there.
+    assert client.get("/address/api/lookup?q=%5Eapp").status_code == 400
+
+
+# -- copy buttons and CSV export ---------------------------------------------------
+
+def test_copy_buttons_and_export_link(client):
+    html = client.get("/address/?q=10.20.0.8").get_data(as_text=True)
+    assert html.count('<button type="button" class="copy" data-copy="') == 2
+    assert f'data-copy="{_APP_A}"' in html and f'data-copy="{_APP_B}"' in html
+    export = '<a href="/address/export.csv?q=10.20.0.8&amp;mode=address" download>Export to CSV</a>'
+    assert export in html and html.index(export) > html.index("</table>")  # below the results
+    assert html.count('<svg class="icon" viewBox="0 0 32 32"') == 2 and 'fill="currentColor"' in html
+    assert re.search(r'src="/address/static/address\.js\?v=\d+"', html)
+    assert client.get("/address/static/address.js").status_code == 200
+
+
+def test_csv_export(client):
+    import csv
+    import io
+    r = client.get("/address/export.csv?q=%5E(web%7Capp)&mode=regex")
+    assert r.status_code == 200 and r.mimetype == "text/csv"
+    assert r.headers["Content-Disposition"] == 'attachment; filename="instances-web_app.csv"'
+    rows = list(csv.DictReader(io.StringIO(r.get_data(as_text=True))))
+    assert [row["instance_name"] for row in rows] == ["app", "app", "web-01"]
+    web = rows[-1]
+    assert web["instance_id"] == _WEB01 and web["owner"] == "alice" and web["project"] == "web-team"
+    assert web["addresses"] == "10.10.0.15 10.30.0.21 203.0.113.40 fd00:10::15"
+    assert web["matched_by"] == "name regex"
+    empty = client.get("/address/export.csv?q=10.99.0.1")
+    assert empty.status_code == 200 and empty.get_data(as_text=True).startswith("instance_id,instance_name,owner")
+    assert empty.get_data(as_text=True).count("\r\n") == 1
+    bad = client.get("/address/export.csv?q=web(&mode=regex")
+    assert bad.status_code == 400 and bad.mimetype == "text/plain"
+
+
+def test_csv_neutralises_formulas():
+    from address_viz import to_csv
+    text = to_csv([{"id": "x", "name": "=HYPERLINK(1)", "user_name": "-1+1", "matched_by": ["name"]}])
+    assert "'=HYPERLINK(1)" in text and "'-1+1" in text
+
+
+# -- result cache for the CSV export ------------------------------------------------
+
+class CountingMock(MockBackend):
+    def __init__(self):
+        self.calls = []
+
+    def find(self, query, mode="address"):
+        self.calls.append((query, mode))
+        return super().find(query, mode)
+
+
+def test_csv_export_uses_the_cached_search(tmp_path, monkeypatch):
+    import address_viz
+    from address_viz.cache import ResultCache
+
+    backend = CountingMock()
+
+    def app_with(cache):
+        """One gunicorn worker: its own app and cache object, the same cache directory."""
+        monkeypatch.setattr(address_viz, "make_cache", lambda b: cache)
+        return create_app(backends={"address": backend}, tools=["address"]).test_client()
+
+    page_worker, export_worker = (app_with(ResultCache(str(tmp_path), 600, "cloud|region")) for _ in range(2))
+
+    assert page_worker.get("/address/?q=10.20.0.8").status_code == 200
+    assert backend.calls == [("10.20.0.8", "address")]
+    r = export_worker.get("/address/export.csv?q=10.20.0.8&mode=address")  # another worker, same files
+    assert r.status_code == 200 and r.get_data(as_text=True).count("\r\n") == 3
+    assert backend.calls == [("10.20.0.8", "address")]  # no second search
+    # Not cached yet (another query or mode): searches, then caches.
+    export_worker.get("/address/export.csv?q=app&mode=regex")
+    export_worker.get("/address/export.csv?q=app&mode=regex")
+    assert backend.calls[1:] == [("app", "regex")]
+    # A 404 is cached too; errors are not.
+    page_worker.get("/address/?q=10.99.0.1")
+    export_worker.get("/address/export.csv?q=10.99.0.1")
+    assert backend.calls.count(("10.99.0.1", "address")) == 1
+    export_worker.get("/address/export.csv?q=web(&mode=regex")
+    export_worker.get("/address/export.csv?q=web(&mode=regex")
+    assert backend.calls.count(("web(", "regex")) == 2
+
+
+def test_cache_expiry_scope_and_files(tmp_path):
+    import os
+    import stat
+
+    from address_viz.cache import SUBDIR, ResultCache
+
+    cache = ResultCache(str(tmp_path), 600, "cloud-a|r1")
+    cache.put("address", "10.0.0.1", {"result": {"instances": [1]}, "status": 200})
+    assert cache.get("address", "10.0.0.1") == {"result": {"instances": [1]}, "status": 200}
+    assert cache.get("regex", "10.0.0.1") is None
+    assert ResultCache(str(tmp_path), 600, "cloud-b|r1").get("address", "10.0.0.1") is None  # other cloud
+    files = [f for f in os.listdir(tmp_path / SUBDIR)]
+    assert len(files) == 1 and files[0].endswith(".json") and "10.0.0.1" not in files[0]
+    assert stat.S_IMODE(os.stat(tmp_path / SUBDIR / files[0]).st_mode) == 0o600
+    old = 1_000_000
+    os.utime(tmp_path / SUBDIR / files[0], (old, old))
+    assert cache.get("address", "10.0.0.1") is None  # expired
+    cache._purged = 0
+    cache.put("address", "other", {"result": {}, "status": 404})  # sweeps the stale file
+    assert len(os.listdir(tmp_path / SUBDIR)) == 1
+
+
+def test_cache_off_and_memory_fallback(tmp_path):
+    import os
+
+    from address_viz.cache import ResultCache
+
+    off = ResultCache(str(tmp_path), 0, "")
+    off.put("address", "q", {"status": 200})
+    assert off.get("address", "q") is None and not (tmp_path / "instance-search").exists()
+
+    blocked = tmp_path / "file"
+    blocked.write_text("not a directory")
+    mem = ResultCache(str(blocked), 600, "")
+    assert mem.problem and not mem.on_disk
+    mem.put("address", "q", {"status": 200})
+    assert mem.get("address", "q") == {"status": 200}
+
+
+@pytest.mark.parametrize("value,minutes", [(None, 10.0), ("3", 3.0), ("0", 0.0), ("-1", 0.0), ("x", 10.0)])
+def test_cache_minutes(monkeypatch, value, minutes):
+    from address_viz.cache import cache_minutes
+
+    if value is None:
+        monkeypatch.delenv("OSVIZ_SEARCH_CACHE_MINUTES", raising=False)
+    else:
+        monkeypatch.setenv("OSVIZ_SEARCH_CACHE_MINUTES", value)
+    assert cache_minutes() == minutes
