@@ -567,6 +567,9 @@ in a side panel beside the diagram, such as security group rules, subnet pools
 and DNS, agent heartbeats, or every field Nova or Neutron returned. Clicking
 another card switches the panel to it. Close it with ×, Esc or another click on
 the same card. With `OSVIZ_HORIZON_URL` set, the details link to Horizon.
+When the [Migration Status](#migration-status) tool is enabled, a
+**Migration history** link beside the instance's name lists every migration
+of the instance.
 
 Parts the credential isn't allowed to read are left out, with a warning
 above the diagram, rather than failing the lookup.
@@ -816,6 +819,15 @@ An instance deleted since its migration shows "not found (deleted?)".
 Instance names are cached for an hour, so each refresh makes one Nova call,
 plus one per instance it hasn't seen before. `GET /migrations/api/migrations`
 returns the migrations as JSON.
+
+### One instance's migration history
+
+`/migrations/instance/<instance id>` lists **every migration Nova has on
+record** for one instance, newest first, whatever its state, in the same
+table (refreshing the same way). The [instance view](#instance-network-visualisation)
+links to it as **Migration history**. Nova keeps migration records for as
+long as the instance exists, unless its database has been purged. `GET
+/migrations/api/instance/<instance id>` returns them as JSON.
 
 ## Debugging OpenStack API calls
 

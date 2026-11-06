@@ -210,6 +210,12 @@ Same `backend → viewmodel → template + JS` flow and API-name dicts as the Oc
   swaps it in every `REFRESH_SECONDS` (paused while the tab is hidden), ticks the timers every second
   using the server clock (`data-server-now`, to correct browser clock skew), and keeps a 502's error
   fragment. A `<noscript>` meta refresh covers no-JS.
+- `history(instance_id)`: `conn.compute.migrations(server_id=…)` (the SDK sends `instance_uuid`), no
+  `changes-since`, filtered again locally; same shape as `recent()` with `instance_id` set and `hours`
+  None. `/migrations/instance/<uuid>` (and `/table`, `/api/instance/<uuid>`; non-UUIDs 404) reuse
+  `index.html`/`_table.html` via `instance_id` and `table_url`; `build()` sorts it newest first. The
+  instance tool's header links there when the migrations tool is enabled. The mock gives `web-01`
+  (instance tool demo ID) older migrations.
 
 ### Log search tool (`logs_viz/`)
 

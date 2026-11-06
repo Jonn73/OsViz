@@ -66,6 +66,10 @@
       <div class="result-head">
         <h2>{{ d.instance.title }}</h2>
         <span class="muted">{% if d.project.name %}project <strong>{{ d.project.name }}</strong> · {% endif %}<code>{{ d.id }}</code></span>
+        {% if osviz_tools | selectattr("slug", "equalto", "migrations") | list %}
+        <a class="history-link" href="{{ url_for('migrations.instance', instance_id=d.id) }}"
+           data-loading="Reading the instance's migrations from Nova…">Migration history</a>
+        {% endif %}
       </div>
       {% for w in d.warnings %}<div class="alert alert-soft">{{ w }}</div>{% endfor %}
 
