@@ -606,9 +606,9 @@ instance is listed. `GET /address/api/lookup?q=<address or name>` returns
 the same as JSON (404 when nothing matched); add `&mode=regex` for a name
 regex.
 
-Each instance ID has a **Copy** button that puts the ID on the clipboard
-(it needs JavaScript, and the clipboard works best over HTTPS). **Export to
-CSV** downloads the results (`/address/export.csv`, same `q` and `mode`)
+Each instance ID has a **copy** button (a clipboard icon) that puts the ID on
+the clipboard (it needs JavaScript, and the clipboard works best over HTTPS).
+**Export to CSV**, below the results, downloads them (`/address/export.csv`, same `q` and `mode`)
 with the columns `instance_id`, `instance_name`, `owner`, `owner_id`,
 `project`, `project_id`, `status`, `addresses` (space-separated) and
 `matched_by`. Values starting with `=`, `+`, `-` or `@` get a leading `'` so

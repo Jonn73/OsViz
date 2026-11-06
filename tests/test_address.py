@@ -355,7 +355,9 @@ def test_copy_buttons_and_export_link(client):
     html = client.get("/address/?q=10.20.0.8").get_data(as_text=True)
     assert html.count('<button type="button" class="copy" data-copy="') == 2
     assert f'data-copy="{_APP_A}"' in html and f'data-copy="{_APP_B}"' in html
-    assert 'href="/address/export.csv?q=10.20.0.8&amp;mode=address" download>Export to CSV</a>' in html
+    export = '<a href="/address/export.csv?q=10.20.0.8&amp;mode=address" download>Export to CSV</a>'
+    assert export in html and html.index(export) > html.index("</table>")  # below the results
+    assert html.count('<svg class="icon" viewBox="0 0 32 32"') == 2 and 'fill="currentColor"' in html
     assert 'src="/address/static/address.js"' in html
     assert client.get("/address/static/address.js").status_code == 200
 

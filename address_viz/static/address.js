@@ -1,5 +1,6 @@
 // Copy buttons: put the button's data-copy text (an instance ID) on the
-// clipboard, with "Copied" feedback on the button and for screen readers.
+// clipboard, with "Copied" feedback beside the button's icon and for screen
+// readers.
 // navigator.clipboard needs a secure context (HTTPS or localhost); elsewhere
 // it falls back to a hidden textarea and execCommand("copy").
 (function () {
@@ -28,14 +29,15 @@
   }
 
   function show(button, ok) {
+    var msg = button.querySelector(".copy-msg");
     clearTimeout(button._copyTimer);
     button.classList.remove("copied", "failed");
     button.classList.add(ok ? "copied" : "failed");
-    button.textContent = ok ? "Copied" : "Failed";
+    if (msg) { msg.textContent = ok ? "Copied" : "Failed"; msg.hidden = false; }
     if (status) status.textContent = ok ? "Copied " + button.getAttribute("data-copy") : "Copying failed";
     button._copyTimer = setTimeout(function () {
       button.classList.remove("copied", "failed");
-      button.textContent = "Copy";
+      if (msg) { msg.hidden = true; msg.textContent = ""; }
     }, 1500);
   }
 

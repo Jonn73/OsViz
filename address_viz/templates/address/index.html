@@ -49,13 +49,10 @@
 
       {% if result.instances %}
       <section aria-labelledby="results-title">
-        <div class="results-head">
-          <h2 id="results-title">
-            {% if result.instances|length == 1 %}1 instance matches “{{ query }}”
-            {% else %}{{ result.instances|length }} instances match “{{ query }}”{% endif %}
-          </h2>
-          <a class="export" href="{{ url_for('address.export_csv', q=query, mode=mode) }}" download>Export to CSV</a>
-        </div>
+        <h2 id="results-title">
+          {% if result.instances|length == 1 %}1 instance matches “{{ query }}”
+          {% else %}{{ result.instances|length }} instances match “{{ query }}”{% endif %}
+        </h2>
         {% if result.instances|length > 1 %}<p class="hint">The address or name isn't unique, so every match is listed.</p>{% endif %}
         <div class="table-scroll">
           <table class="grid results">
@@ -65,7 +62,7 @@
               <tr>
                 <td class="mono nowrap">
                   <button type="button" class="copy" data-copy="{{ i.id }}" title="Copy the instance ID"
-                          aria-label="Copy instance ID {{ i.id }}">Copy</button>
+                          aria-label="Copy instance ID {{ i.id }}">{% include "address/_copy_icon.html" %}<span class="copy-msg" hidden></span></button>
                   {% if instance_tool %}<a href="{{ url_for('instance.index', q=i.id) }}"
                      data-loading="Querying Nova, Neutron and Cinder for {{ i.name or i.id }}…">{{ i.id }}</a>
                   {% else %}{{ i.id }}{% endif %}
@@ -81,6 +78,7 @@
             </tbody>
           </table>
         </div>
+        <p class="export"><a href="{{ url_for('address.export_csv', q=query, mode=mode) }}" download>Export to CSV</a></p>
       </section>
       {% endif %}
     {% endif %}

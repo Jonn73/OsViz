@@ -43,17 +43,18 @@ table.grid th, table.grid td { text-align: left; vertical-align: top; padding: 6
 table.grid th { font-size: 11px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); font-weight: 600; }
 table.results td a { text-decoration: none; }
 
-.results-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 16px; }
-.export { font-size: 13px; }
+.export { margin: 12px 0 0; font-size: 13px; }
 
 /* Copy buttons need JavaScript (the clipboard API), so they only show under html.js. */
 .copy {
-  display: none; font: inherit; font-size: 11px; margin-right: 6px;
-  padding: 1px 7px; border-radius: 5px; cursor: pointer; vertical-align: 1px;
-  color: var(--accent); background: transparent; border: 1px solid var(--border);
+  display: none; align-items: center; gap: 4px; font: inherit; font-size: 11px; margin-right: 6px;
+  padding: 3px 5px; border-radius: 5px; cursor: pointer; vertical-align: -3px; line-height: 1;
+  color: var(--muted); background: transparent; border: 1px solid transparent;
 }
-html.js .copy { display: inline-block; }
-.copy:hover { border-color: var(--accent); }
+html.js .copy { display: inline-flex; }
+.copy .icon { display: block; }
+.copy:hover { color: var(--accent); }
+.copy:hover { border-color: var(--border); }
 .copy:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .copy.copied { color: var(--ok); border-color: var(--ok); }
 .copy.failed { color: var(--bad); border-color: var(--bad); }

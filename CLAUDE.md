@@ -197,7 +197,9 @@ Same `backend → viewmodel → template + JS` flow and API-name dicts as the Oc
 - `/address/export.csv` (`to_csv()`, `CSV_COLUMNS`, formula-neutralising `_cell()`): header-only CSV when
   nothing matched, plain-text error for 400/502. The link has `download`, which `loading.js` skips.
   `static/address.js` handles `button.copy[data-copy]` by delegation (clipboard API, `execCommand`
-  fallback outside secure contexts); the buttons are hidden unless `html.js`.
+  fallback outside secure contexts); the buttons are hidden unless `html.js`. Their icon is the inline SVG
+  `templates/address/_copy_icon.html` (`fill="currentColor"`, so it follows the theme); feedback goes in
+  `.copy-msg`, never the button's text, which would remove the icon.
 - The template links the ID to `instance.index` only when the instance tool is enabled (`osviz_tools`).
 - `mock.py` reuses the instance tool's demo server IDs so the links work in demo mode.
 
