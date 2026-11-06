@@ -559,11 +559,11 @@ The diagram runs top to bottom:
 
 Lines join routers to the subnets they're on, subnets to ports, ports to the
 instance, and the instance to its security groups, hypervisor and volumes.
-Cards show only a name and status; **hover over a card or chip** for its
-details, such as security group rules, subnet pools and DNS, agent heartbeats,
-or every field Nova or Neutron returned. **Click** to keep the details open
-(close with ×, Esc or a click elsewhere). With `OSVIZ_HORIZON_URL` set, the
-details link to Horizon.
+Cards show only a name and status; **click a card or chip** to open its details
+in a side panel beside the diagram, such as security group rules, subnet pools
+and DNS, agent heartbeats, or every field Nova or Neutron returned. Clicking
+another card switches the panel to it. Close it with ×, Esc or another click on
+the same card. With `OSVIZ_HORIZON_URL` set, the details link to Horizon.
 
 Parts the credential isn't allowed to read are left out, with a warning
 above the diagram, rather than failing the lookup.
@@ -917,7 +917,7 @@ osviz/static/               colour tokens, navigation, portal and loading-overla
 octavia_viz/                Octavia tool: resolve, backend, viewmodel, mock, templates, static
 aggregate_viz/              aggregates tool: backend, viewmodel, mock, templates, static
 usage_viz/                  usage tool: model, backend (background collection, file cache), mock, templates, static
-instance_viz/               instance tool: backend, viewmodel (cards, popups, edges), mock, templates, static
+instance_viz/               instance tool: backend, viewmodel (cards, details, edges), mock, templates, static
 migration_viz/              migrations tool: backend (os-migrations, cached instance names), viewmodel (states, durations), mock, templates, static
 logs_viz/                   log search tool: config (opensearch.yaml), backend (OpenSearch query, host list), viewmodel, mock, templates, static
 deploy/                     install.sh, systemd unit, nginx site, clouds.yaml and opensearch.yaml examples, opensearch-token.py

@@ -92,7 +92,7 @@ svg.edges { position: absolute; top: 0; left: 0; z-index: 0; overflow: visible; 
 .edge.hl { stroke-width: 3; }
 .edge.dim { opacity: .2; }
 
-/* Cards: small on screen, details in the popup */
+/* Cards: small on screen, details in the side panel */
 .node {
   --c: var(--info);
   background: var(--surface); border: 1px solid var(--border); border-left: 4px solid var(--c);
@@ -103,7 +103,7 @@ svg.edges { position: absolute; top: 0; left: 0; z-index: 0; overflow: visible; 
 .node.dim { opacity: .65; border-style: dashed; border-left-style: solid; }
 .node-instance { width: 300px; border-left-width: 6px; }
 .node-network { background: var(--surface-2); }
-.node.pinned { outline: 2px solid var(--accent); outline-offset: 2px; }
+.node.selected { outline: 2px solid var(--accent); outline-offset: 2px; }
 .node-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 22px; }
 .node-kind { font-size: 10.5px; font-weight: 600; letter-spacing: .05em; text-transform: uppercase; color: var(--muted); white-space: nowrap; }
 .badges { display: flex; gap: 4px; flex-wrap: wrap; justify-content: flex-end; }
@@ -117,28 +117,10 @@ svg.edges { position: absolute; top: 0; left: 0; z-index: 0; overflow: visible; 
   background: var(--surface-2); border: 1px solid var(--border); border-left: 3px solid var(--c);
 }
 .chip[data-pop] { cursor: pointer; }
-.chip[data-pop]:hover, .chip.pinned { border-color: var(--c); }
+.chip[data-pop]:hover, .chip.selected { border-color: var(--c); }
 .chip:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 
-/* Popup */
-.pop {
-  position: fixed; z-index: 30; top: 0; left: 0;
-  width: max-content; min-width: 260px; max-width: min(520px, calc(100vw - 24px));
-  max-height: calc(100vh - 24px); overflow: auto;
-  padding: 10px 14px 12px; font-size: 13px;
-  background: var(--surface); color: var(--text);
-  border: 1px solid var(--border); border-radius: 10px;
-  box-shadow: 0 12px 40px rgba(10, 20, 40, .25), 0 2px 8px rgba(10, 20, 40, .12);
-}
-.pop[hidden] { display: none; }
-.pop-close {
-  display: none; position: sticky; top: 0; float: right; margin: -4px -6px 0 8px;
-  width: 26px; height: 26px; padding: 0; font: inherit; font-size: 18px; line-height: 1; cursor: pointer;
-  color: var(--muted); background: var(--surface); border: 1px solid var(--border); border-radius: 6px;
-}
-.pop.pinned .pop-close { display: block; }
-.pop.pinned { border-color: var(--accent); }
-.pop-close:hover { color: var(--text); }
+/* Details content, shown in the side panel */
 .pop-kind { font-size: 10.5px; font-weight: 600; letter-spacing: .05em; text-transform: uppercase; color: var(--muted); }
 .pop-title { font-weight: 600; font-size: 15px; overflow-wrap: anywhere; margin-bottom: 4px; }
 .pop-section { margin-top: 10px; }
@@ -147,8 +129,6 @@ svg.edges { position: absolute; top: 0; left: 0; z-index: 0; overflow: visible; 
 .pop-links { margin: 10px 0 0; display: flex; gap: 12px; }
 .pop-raw { margin-top: 10px; }
 .pop-raw summary { cursor: pointer; color: var(--accent); font-size: 12px; }
-.pop .grid { width: 100%; font-size: 12px; }
-.pop .grid th, .pop .grid td { padding: 3px 8px 3px 0; white-space: nowrap; }
 .kv { width: 100%; border-collapse: collapse; font-size: 12.5px; }
 .kv th, .kv td { text-align: left; vertical-align: top; padding: 3px 8px 3px 0; border-bottom: 1px solid var(--border); }
 .kv th { font-weight: 500; color: var(--muted); white-space: nowrap; }
@@ -156,9 +136,36 @@ svg.edges { position: absolute; top: 0; left: 0; z-index: 0; overflow: visible; 
 .kv pre { margin: 0; white-space: pre-wrap; font-size: 11.5px; }
 .pop-templates { display: none; }
 
+/* Side panel: the full height of the window, with the page
+   narrowed beside it, so none of it can end up off screen or over the diagram. */
+:root { --info-width: min(460px, 45vw); }
+body.info-open { padding-right: var(--info-width); }
+.info-panel {
+  position: fixed; z-index: 20; top: 0; right: 0; bottom: 0; width: var(--info-width);
+  display: flex; flex-direction: column; font-size: 13px;
+  background: var(--surface); color: var(--text);
+  border-left: 1px solid var(--border); box-shadow: -4px 0 16px rgba(10, 20, 40, .12);
+}
+.info-panel[hidden] { display: none; }
+.info-panel:focus { outline: none; }
+.info-panel-head { display: flex; justify-content: flex-end; padding: 8px 10px 0; }
+.info-panel-close {
+  width: 26px; height: 26px; padding: 0; font: inherit; font-size: 18px; line-height: 1; cursor: pointer;
+  color: var(--muted); background: var(--surface); border: 1px solid var(--border); border-radius: 6px;
+}
+.info-panel-close:hover { color: var(--text); }
+.info-panel-body { flex: 1; min-height: 0; overflow: auto; padding: 0 16px 20px; }
+.info-panel .grid { width: 100%; font-size: 12px; }
+.info-panel .grid th, .info-panel .grid td { padding: 3px 8px 3px 0; overflow-wrap: anywhere; }
+
+/* Too narrow to sit beside the diagram: a full-screen sheet instead. */
+@media (max-width: 900px) {
+  body.info-open { padding-right: 0; }
+  .info-panel { width: 100%; border-left: 0; }
+}
+
 @media (max-width: 640px) {
   .topbar, main { padding-left: 16px; padding-right: 16px; }
   .search { flex-basis: 100%; }
   .legend .hint-item { margin-left: 0; }
-  .pop { min-width: 0; }
 }

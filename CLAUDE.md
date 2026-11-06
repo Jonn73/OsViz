@@ -164,16 +164,18 @@ Same `backend → viewmodel → template + JS` flow and API-name dicts as the Oc
   and its ports goes through `optional()`, so a failure becomes one warning per label.
   `SERVER_HIDDEN` strips `user_data` and `adminPass`.
 - `viewmodel.build()`: cards keep little on screen (kind, title, `sub`, badges, chips). Their details
-  go in popups (`pops`: sections of `rows`, `table`, `text` or collapsed `raw`), rendered once each as
+  go in popups (`pops`, shown in the side panel: sections of `rows`, `table`, `text` or collapsed `raw`), rendered once each as
   `<template id="pop-N">` and referenced by `pop_id`. Chips (L3/DHCP hosts, FIPs, flavor) can have
   their own. **Don't name a dict key `pop`, `items`, `keys` or `values`**, because Jinja resolves
   `n.pop` to the dict method. Horizon links go into the card's popup. Only subnets used by the instance
   or a router get cards. The others are listed in the network popup. Edges: router → subnet (falling
   back to the network card), subnet → port, port → instance, instance → sg / hypervisor / volume.
   Host chips beyond `MAX_HOST_CHIPS` fold into "+N more".
-- `static/instance.js`: one `#pop` element. Hover or focus shows a popup after a short delay (moving
-  into the popup keeps it). Click, Enter or Space pins it, and ×, Esc or an outside click closes it. It
-  highlights the hovered card's edges and draws edges like `octavia/diagram.js`.
+- `static/instance.js`: one `#info-panel` side panel. Click, Enter or Space on any `data-pop` card or chip
+  shows its template there (switching if another is open), and the same again, × or Esc closes it. The panel
+  is fixed at the window's full height, with `body.info-open` narrowing the page beside it (a full-screen
+  sheet at 900px or less), so its content can't end up off screen or over the diagram. It highlights the
+  edges of the hovered card, else the open one, and draws edges like `octavia/diagram.js`.
 
 ### Migrations tool (`migration_viz/`)
 

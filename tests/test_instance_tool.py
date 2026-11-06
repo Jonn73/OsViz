@@ -194,6 +194,14 @@ def test_unique_name_draws_the_diagram(client):
     assert "OS-EXT-SRV-ATTR:user_data" not in html
 
 
+def test_cards_and_chips_open_the_side_panel(client):
+    html = client.get("/instance/?q=web-01").get_data(as_text=True)
+    assert 'id="info-panel"' in html and 'id="pop"' not in html
+    targets = re.findall(r'data-pop="pop-\d+"([^>]*)>', html)
+    assert targets and all('aria-controls="info-panel"' in attrs for attrs in targets)
+    assert 'id="info-panel"' not in client.get("/instance/").get_data(as_text=True)
+
+
 def test_shared_name_lists_candidates(client):
     r = client.get("/instance/?q=app")
     html = r.get_data(as_text=True)
