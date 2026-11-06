@@ -1,7 +1,7 @@
 """Turn an instance topology into diagram tiers, cards, popups and edges.
 
 Cards carry little on screen (kind, title, one subtitle line, badges and
-chips); everything else goes into the card's popup, shown on mouseover. Chips
+chips); everything else goes into the card's popup, shown in the side panel on click. Chips
 (DHCP and L3 hosts, floating IPs, aggregates) can have popups of their own.
 Popups are ``{"id", "kind", "title", "sections": [...]}`` where a section has
 ``rows`` (key/value), ``table`` (``{"head", "rows"}``), ``text``, or ``raw``

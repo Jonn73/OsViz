@@ -4,17 +4,21 @@ Enabled with ``OSVIZ_MOCK=1``. Timestamps are relative to now, so running
 ones keep ticking. It covers every state the page shows: running live and
 cold migrations, queued ones (one with no destination yet), failures,
 a resize awaiting confirmation, completed ones and a deleted instance.
+``history()`` gives the instance tool's demo ``web-01`` (whose resize is in
+the recent list) several older migrations as well; other instances get
+their recent ones.
 """
 
 import datetime
 import time
 
+from instance_viz.mock import _WEB01
 from osviz import mock_delay
 
 from .backend import WINDOW_HOURS, iso, utcnow
 
 
-def _migration(n, status, mtype, source, dest, started_ago, updated_ago, name):
+def _migration(n, status, mtype, source, dest, started_ago, updated_ago, name, instance=None):
     now = utcnow()
 
     def ts(ago):
@@ -22,7 +26,7 @@ def _migration(n, status, mtype, source, dest, started_ago, updated_ago, name):
 
     return {
         "id": n, "uuid": f"6d6d6d6d-0000-4000-8000-{n:012d}",
-        "instance_uuid": f"5e5e5e5e-{n:04d}-4000-8000-000000000001",
+        "instance_uuid": instance or f"5e5e5e5e-{n:04d}-4000-8000-000000000001",
         "instance_name": name,
         "status": status, "migration_type": mtype,
         "source_compute": source, "source_node": f"{source}.example.com",
@@ -41,11 +45,22 @@ _MIGRATIONS = (
     (5, "accepted", "evacuation", "compute-05", None, 15, 15, "build-runner-7"),
     (6, "error", "live-migration", "compute-03", "compute-01", 5400, 5340, "cache-02"),
     (7, "failed", "evacuation", "compute-05", "compute-07", 7200, 7130, "app-old-01"),
-    (8, "finished", "resize", "compute-02", "compute-08", 3600, 3480, "web-01"),
+    (8, "finished", "resize", "compute-02", "compute-08", 3600, 3480, "web-01", _WEB01),
     (9, "completed", "live-migration", "compute-03", "compute-07", 10800, 10620, "web-02"),
     (10, "completed", "live-migration", "compute-03", "compute-08", 14400, 14290, None),
     (11, "confirmed", "migration", "compute-01", "compute-02", 43200, 42900, "batch-17"),
     (12, "cancelled", "live-migration", "compute-08", "compute-01", 60000, 59950, "jupyter-5"),
+)
+
+DAY = 86400
+# Older migrations of web-01, beyond the 24-hour window.
+_WEB01_HISTORY = (
+    (101, "completed", "live-migration", "compute-01", "compute-02", 3 * DAY, 3 * DAY - 140, "web-01", _WEB01),
+    (102, "error", "live-migration", "compute-04", "compute-01", 20 * DAY, 20 * DAY - 600, "web-01", _WEB01),
+    (103, "completed", "live-migration", "compute-04", "compute-01", 20 * DAY - 3600, 20 * DAY - 3700,
+     "web-01", _WEB01),
+    (104, "confirmed", "resize", "compute-03", "compute-04", 95 * DAY, 95 * DAY - 400, "web-01", _WEB01),
+    (105, "completed", "evacuation", "compute-06", "compute-03", 180 * DAY, 180 * DAY - 300, "web-01", _WEB01),
 )
 
 
@@ -58,3 +73,9 @@ class MockBackend:
         now = utcnow()
         return {"migrations": [_migration(*m) for m in _MIGRATIONS], "now": iso(now),
                 "since": iso(now - datetime.timedelta(hours=hours)), "hours": hours, "warnings": []}
+
+    def history(self, instance_id):
+        time.sleep(mock_delay())
+        found = [_migration(*m) for m in _MIGRATIONS + _WEB01_HISTORY]
+        return {"migrations": [m for m in found if m["instance_uuid"] == instance_id], "now": iso(utcnow()),
+                "since": None, "hours": None, "instance_id": instance_id, "warnings": []}

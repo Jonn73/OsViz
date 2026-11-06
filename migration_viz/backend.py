@@ -8,6 +8,9 @@
         "warnings": ["...", ...],
     }
 
+``history(instance_id)`` returns the same shape with every migration Nova
+still has for one instance (``hours`` is None, ``instance_id`` is set).
+
 ``os-migrations`` is filtered with ``changes-since`` (microversion 2.59+, on
 ``updated_at``) and again here, for clouds that ignore it. Migrations only
 carry the instance UUID, so names are looked up and cached for
@@ -75,6 +78,20 @@ class MigrationBackend(Backend):
             m["instance_name"] = names.get(m.get("instance_uuid"))
         return {"migrations": migrations, "now": iso(now), "since": iso(since), "hours": hours,
                 "warnings": warnings}
+
+    def history(self, instance_id):
+        """Every migration of one instance, newest first (``os-migrations?instance_uuid=``)."""
+        now = utcnow()
+        warnings, migrations = [], []
+        with self.timed(f"migrations of {instance_id}", lambda: f"{len(migrations)} migration(s)"):
+            # The SDK sends server_id as instance_uuid; filter again for clouds that ignore it.
+            migrations = [m for m in (to_plain(m) for m in self.conn.compute.migrations(server_id=instance_id))
+                          if m.get("instance_uuid") == instance_id]
+            names = self.instance_names({instance_id}, warnings) if migrations else {}
+        for m in migrations:
+            m["instance_name"] = names.get(instance_id)
+        return {"migrations": migrations, "now": iso(now), "since": None, "hours": None,
+                "instance_id": instance_id, "warnings": warnings}
 
     def instance_names(self, uuids, warnings):
         """``{uuid: name or None}``; failures other than "not found" add a warning and aren't cached."""

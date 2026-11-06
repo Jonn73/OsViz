@@ -15,6 +15,8 @@ credentials) with a portal at `/` and one tool per sub-path:
 - `/instance/` (`instance_viz`): look up an instance by ID or name (a list to choose from when the name
   is shared) and draw its ports, networks/subnets, routers, security groups, volumes and hypervisor, with
   the L3/DHCP agent nodes.
+- `/address/` (`address_viz`): map an IP address or host name to instance(s) (ID linked to the instance
+  tool, name, owner, project), listing every match when it isn't unique.
 - `/migrations/` (`migration_viz`): Nova migrations of the last 24 hours with source/destination
   hypervisor and status (running green, queued yellow, failed red), refreshing every 30 seconds.
 - `/logs/` (`logs_viz`): search OpenSearch logs (Kolla's `flog-*` by default) by hypervisor or control node
@@ -151,8 +153,9 @@ inline handlers.
 Same `backend → viewmodel → template + JS` flow and API-name dicts as the Octavia tool.
 
 - `backend.InstanceBackend.search(query)`: a UUID is tried with `get_server` first, then the name is
-  matched with Nova's regex filter (`name_pattern()` anchors it and escapes only metacharacters) in
-  `all_projects`, falling back to the own project on 403. Exact matches win over case-insensitive ones.
+  matched with Nova's regex filter (`name_pattern()` anchors it, escapes only metacharacters and turns letters into `[xX]` classes, since
+  the database decides whether Nova's regex ignores case) in `all_projects`, falling back to the own
+  project on 403. Names match ignoring case; exact-case matches sort first.
   Candidates carry `project_name` from Keystone (None if forbidden). `lookup()` in `__init__.py` returns
   candidates, and a topology only when there is exactly one.
 - `topology(server_id)`: ports by `device_id`; per network, subnets, `network:dhcp` ports and
@@ -164,16 +167,30 @@ Same `backend → viewmodel → template + JS` flow and API-name dicts as the Oc
   and its ports goes through `optional()`, so a failure becomes one warning per label.
   `SERVER_HIDDEN` strips `user_data` and `adminPass`.
 - `viewmodel.build()`: cards keep little on screen (kind, title, `sub`, badges, chips). Their details
-  go in popups (`pops`: sections of `rows`, `table`, `text` or collapsed `raw`), rendered once each as
+  go in popups (`pops`, shown in the side panel: sections of `rows`, `table`, `text` or collapsed `raw`), rendered once each as
   `<template id="pop-N">` and referenced by `pop_id`. Chips (L3/DHCP hosts, FIPs, flavor) can have
   their own. **Don't name a dict key `pop`, `items`, `keys` or `values`**, because Jinja resolves
   `n.pop` to the dict method. Horizon links go into the card's popup. Only subnets used by the instance
   or a router get cards. The others are listed in the network popup. Edges: router → subnet (falling
   back to the network card), subnet → port, port → instance, instance → sg / hypervisor / volume.
   Host chips beyond `MAX_HOST_CHIPS` fold into "+N more".
-- `static/instance.js`: one `#pop` element. Hover or focus shows a popup after a short delay (moving
-  into the popup keeps it). Click, Enter or Space pins it, and ×, Esc or an outside click closes it. It
-  highlights the hovered card's edges and draws edges like `octavia/diagram.js`.
+- `static/instance.js`: one `#info-panel` side panel. Click, Enter or Space on any `data-pop` card or chip
+  shows its template there (switching if another is open), and the same again, × or Esc closes it. The panel
+  is fixed at the window's full height, with `body.info-open` narrowing the page beside it (a full-screen
+  sheet at 900px or less), so its content can't end up off screen or over the diagram. It highlights the
+  edges of the hovered card, else the open one, and draws edges like `octavia/diagram.js`.
+
+### Address tool (`address_viz/`)
+
+- `backend.AddressBackend.find(query)`: `parse()` (IP, or host name; underscores allowed for instance
+  names) raises `InvalidQuery` (400). Addresses → `net.ports(fixed_ips=["ip_address=…"])` and
+  `net.ips(floating_ip_address=…)` → port; only `compute:`/`baremetal:` owners map to servers, other ports
+  become `notes`. A host name is resolved with `resolve()` (overridable; tests stub it) and also matched by
+  name (whole and first label, `instance_viz.backend.name_pattern`, all projects with 403 fallback). Rows
+  carry `user_name`/`project_name` from Keystone (None if forbidden) and `matched_by` reasons. `dns_error`
+  is only shown when nothing matched. Reuses `instance_viz`'s `SERVER_HIDDEN`.
+- The template links the ID to `instance.index` only when the instance tool is enabled (`osviz_tools`).
+- `mock.py` reuses the instance tool's demo server IDs so the links work in demo mode.
 
 ### Migrations tool (`migration_viz/`)
 
@@ -193,6 +210,12 @@ Same `backend → viewmodel → template + JS` flow and API-name dicts as the Oc
   swaps it in every `REFRESH_SECONDS` (paused while the tab is hidden), ticks the timers every second
   using the server clock (`data-server-now`, to correct browser clock skew), and keeps a 502's error
   fragment. A `<noscript>` meta refresh covers no-JS.
+- `history(instance_id)`: `conn.compute.migrations(server_id=…)` (the SDK sends `instance_uuid`), no
+  `changes-since`, filtered again locally; same shape as `recent()` with `instance_id` set and `hours`
+  None. `/migrations/instance/<uuid>` (and `/table`, `/api/instance/<uuid>`; non-UUIDs 404) reuse
+  `index.html`/`_table.html` via `instance_id` and `table_url`; `build()` sorts it newest first. The
+  instance tool's header links there when the migrations tool is enabled. The mock gives `web-01`
+  (instance tool demo ID) older migrations.
 
 ### Log search tool (`logs_viz/`)
 

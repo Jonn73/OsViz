@@ -88,7 +88,7 @@ def _make_mock():
 
 TOOL = Tool(
     slug="octavia",
-    title="Octavia load balancers",
+    title="Octavia Visualisation",
     nav="Load balancers",
     description="Look up a load balancer by VIP, floating IP or DNS name and see its listeners, "
                 "L7 policies, pools, health monitors and members, down to the instances behind them.",

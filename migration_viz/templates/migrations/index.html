@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Migrations · OpenStack Visualiser</title>
+  <title>{% if instance_id %}{{ (view and view.instance_name) or instance_id }} · Migration history{% else %}Migration Status{% endif %} · OpenStack Visualiser</title>
   <link rel="stylesheet" href="{{ url_for('static', filename='osviz.css') }}">
   <link rel="stylesheet" href="{{ url_for('migrations.static', filename='migrations.css') }}">
   <noscript><meta http-equiv="refresh" content="{{ refresh }}"></noscript>
@@ -12,7 +12,7 @@
 <body>
   {% include "osviz/_nav.html" %}
   <header class="topbar">
-    <h1><a href="{{ url_for('migrations.index') }}">Instance migrations</a></h1>
+    <h1><a href="{{ url_for('migrations.index') }}">Migration Status</a>{% if instance_id %} <span class="crumb">› Migration history</span>{% endif %}</h1>
     <p class="refresh-status" aria-live="polite">
       <span id="refresh-state">Refreshes every {{ refresh }} s</span>
       <button type="button" id="refresh-now" class="button ghost">Refresh now</button>
@@ -20,6 +20,16 @@
   </header>
 
   <main>
+    {% if instance_id %}
+    {% set instance_tool = osviz_tools | selectattr("slug", "equalto", "instance") | list %}
+    <div class="history-head">
+      <h2>Migration history of {{ (view and view.instance_name) or "instance" }}</h2>
+      <code>{{ instance_id }}</code>
+      {% if instance_tool %}<a href="{{ url_for('instance.index', q=instance_id) }}" data-loading="Querying Nova, Neutron and Cinder…">Instance details</a>{% endif %}
+      <a href="{{ url_for('migrations.index') }}">All migrations (last 24 hours)</a>
+    </div>
+    <p class="muted small">Every migration Nova still has on record for this instance, newest first.</p>
+    {% endif %}
     <ul class="legend">
       <li><span class="dot mig-running"></span>Running</li>
       <li><span class="dot mig-queued"></span>Queued</li>
@@ -27,7 +37,7 @@
       <li><span class="dot mig-waiting"></span>Awaiting resize confirmation</li>
       <li><span class="dot mig-done"></span>Completed or cancelled</li>
     </ul>
-    <div id="migration-data" data-url="{{ url_for('migrations.table') }}" data-refresh="{{ refresh }}">
+    <div id="migration-data" data-url="{{ table_url }}" data-refresh="{{ refresh }}">
       {% include "migrations/_table.html" %}
     </div>
   </main>

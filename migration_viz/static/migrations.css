@@ -22,6 +22,9 @@ code, pre, .mono { font-family: var(--mono); font-size: 12px; }
 .button.ghost { background: transparent; color: var(--accent); }
 
 main { padding: 16px 24px 48px; }
+.crumb { font-weight: 400; color: var(--muted); }
+.history-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 14px; margin: 0 0 4px; }
+.history-head h2 { margin: 0; font-size: 18px; }
 .alert {
   margin: 12px 0; padding: 10px 14px; border-radius: 6px;
   border: 1px solid var(--bad); border-left-width: 4px; background: var(--surface);

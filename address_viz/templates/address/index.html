@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% if query %}{{ query }} · {% endif %}Instance Search · OpenStack Visualiser</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='osviz.css') }}">
+  <link rel="stylesheet" href="{{ url_for('address.static', filename='address.css') }}">
+</head>
+<body>
+  {% include "osviz/_nav.html" %}
+  {% set instance_tool = osviz_tools | selectattr("slug", "equalto", "instance") | list %}
+  <header class="topbar">
+    <h1><a href="{{ url_for('address.index') }}">Instance Search</a></h1>
+    <form class="search" method="get" action="{{ url_for('address.index') }}"
+          data-loading="Looking up the address in Neutron and Nova…">
+      <label for="q" class="visually-hidden">IP address or host name</label>
+      <input id="q" name="q" type="text" value="{{ query }}" placeholder="IP address or host name, e.g. 10.10.0.15"
+             autocomplete="off" spellcheck="false" required autofocus>
+      <button type="submit">Look up</button>
+    </form>
+  </header>
+
+  <main>
+    {% if not result %}
+      <section class="intro">
+        <p>Enter an IP address or host name to find the instance it belongs to.</p>
+        <p>An IP address is matched against the fixed and floating IPs of Neutron ports. A host name is
+          resolved through DNS and its addresses matched the same way; it is also matched against instance
+          names, both whole and by its first label (<code>web-01</code> for <code>web-01.example.com</code>).
+          If more than one instance matches, all of them are listed.</p>
+      </section>
+    {% else %}
+      {% if result.error %}<div class="alert">{{ result.error }}</div>{% endif %}
+      {% if result.kind == "dns" and result.addresses %}
+        <p class="hint">{{ query }} resolves to <span class="mono">{{ result.addresses | join(", ") }}</span>.</p>
+      {% endif %}
+      {% if result.dns_error and not result.instances %}<div class="alert alert-soft">{{ result.dns_error }}</div>{% endif %}
+      {% for n in result.notes %}<div class="alert alert-soft note">{{ n }}</div>{% endfor %}
+
+      {% if result.instances %}
+      <section aria-labelledby="results-title">
+        <h2 id="results-title">
+          {% if result.instances|length == 1 %}1 instance matches “{{ query }}”
+          {% else %}{{ result.instances|length }} instances match “{{ query }}”{% endif %}
+        </h2>
+        {% if result.instances|length > 1 %}<p class="hint">The address or name isn't unique, so every match is listed.</p>{% endif %}
+        <div class="table-scroll">
+          <table class="grid results">
+            <thead><tr><th>Instance ID</th><th>Instance name</th><th>Owner</th><th>Project</th><th>Status</th><th>Addresses</th><th>Matched by</th></tr></thead>
+            <tbody>
+              {% for i in result.instances %}
+              <tr>
+                <td class="mono nowrap">
+                  {% if instance_tool %}<a href="{{ url_for('instance.index', q=i.id) }}"
+                     data-loading="Querying Nova, Neutron and Cinder for {{ i.name or i.id }}…">{{ i.id }}</a>
+                  {% else %}{{ i.id }}{% endif %}
+                </td>
+                <td>{{ i.name or "—" }}</td>
+                <td>{{ i.user_name or "—" }}<div class="mono muted small">{{ i.user_id }}</div></td>
+                <td>{{ i.project_name or "—" }}<div class="mono muted small">{{ i.project_id }}</div></td>
+                <td>{{ i.status or "—" }}</td>
+                <td class="mono">{{ i.addresses | join(", ") or "—" }}</td>
+                <td class="small">{{ i.matched_by | join(", ") }}</td>
+              </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+      </section>
+      {% endif %}
+    {% endif %}
+  </main>
+</body>
+</html>

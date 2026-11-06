@@ -1,19 +1,18 @@
-{# A diagram card: only kind, badges, title, subtitle and chips are on screen;
-   the rest is in its popup (data-pop names a <template> rendered by pop()).
-   Elements with a popup get no title attribute, so no native tooltip covers it. #}
+{# A diagram card: only kind, badges, title, subtitle and chips are on screen; the rest
+   opens in the side panel on click (data-pop names a <template> rendered by pop()). #}
 {% macro card(n) -%}
 <div class="node node-{{ n.kind }} st-{{ n.status }}{% if n.dim %} dim{% endif %}" id="{{ n.dom_id }}"
-     {% if n.pop_id %}data-pop="{{ n.pop_id }}" tabindex="0" role="button" aria-haspopup="dialog"{% endif %}>
+     {% if n.pop_id %}data-pop="{{ n.pop_id }}" tabindex="0" role="button" aria-controls="info-panel" aria-expanded="false"{% endif %}>
   <div class="node-head">
     <span class="node-kind">{{ n.kind_label }}</span>
     {% if n.badges %}<span class="badges">{% for b in n.badges %}<span class="badge b-{{ b.status }}">{{ b.text }}</span>{% endfor %}</span>{% endif %}
   </div>
-  <div class="node-title"{% if not n.pop_id %} title="{{ n.title }}"{% endif %}>{{ n.title }}</div>
-  {% if n.sub %}<div class="node-sub"{% if not n.pop_id %} title="{{ n.sub }}"{% endif %}>{{ n.sub }}</div>{% endif %}
+  <div class="node-title" title="{{ n.title }}">{{ n.title }}</div>
+  {% if n.sub %}<div class="node-sub" title="{{ n.sub }}">{{ n.sub }}</div>{% endif %}
   {% if n.chips %}
   <ul class="chips">
     {% for c in n.chips %}
-    <li class="chip st-{{ c.status }}"{% if c.pop_id %} data-pop="{{ c.pop_id }}" tabindex="0" role="button" aria-haspopup="dialog"{% endif %}{% if c.title and not c.pop_id %} title="{{ c.title }}"{% endif %}>{{ c.text }}</li>
+    <li class="chip st-{{ c.status }}"{% if c.pop_id %} data-pop="{{ c.pop_id }}" tabindex="0" role="button" aria-controls="info-panel" aria-expanded="false"{% endif %}{% if c.title %} title="{{ c.title }}"{% endif %}>{{ c.text }}</li>
     {% endfor %}
   </ul>
   {% endif %}
@@ -26,7 +25,7 @@
 </table>
 {%- endmacro %}
 
-{# Popup content, cloned into #pop by instance.js. #}
+{# Details content, cloned into #info-panel by instance.js. #}
 {% macro pop(p) -%}
 <template id="{{ p.id }}">
   <div class="pop-kind">{{ p.kind }}</div>

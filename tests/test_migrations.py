@@ -233,3 +233,52 @@ def test_api_and_error_status():
     r = c.get("/migrations/table")
     assert r.status_code == 502 and "os-migrations:index" in r.get_data(as_text=True)
     assert c.get("/migrations/").status_code == 502 and Broken.resets == 2
+
+
+# -- one instance's history ------------------------------------------------------------
+
+def test_history_queries_one_instance_and_filters_again(monkeypatch):
+    compute = FakeCompute([
+        {"uuid": "m1", "instance_uuid": "i1", "status": "completed", "created_at": _ts(90 * 86400),
+         "updated_at": _ts(90 * 86400 - 60)},  # far older than 24 h: still listed
+        {"uuid": "m2", "instance_uuid": "i2", "status": "completed", "created_at": _ts(60), "updated_at": _ts(30)},
+    ], {"i1": "db-01"})
+    data = _backend(compute, monkeypatch).history("i1")
+    assert compute.queries == [{"server_id": "i1"}]  # sent as instance_uuid, without changes-since
+    assert [(m["uuid"], m["instance_name"]) for m in data["migrations"]] == [("m1", "db-01")]
+    assert data["instance_id"] == "i1" and data["hours"] is None
+
+
+def test_history_is_newest_first_whatever_the_state():
+    data = {"now": be.iso(NOW), "hours": None, "instance_id": "i1", "migrations": [
+        _m(1, "completed", 7200, 7000), _m(2, "running", 60, 5), _m(3, "error", 500, 400)]}
+    view = viewmodel.build(data)
+    assert [r["id"] for r in view["rows"]] == ["m2", "m3", "m1"]
+    assert view["instance_id"] == "i1" and view["instance_name"] == "vm2"
+
+
+def test_history_page(client):
+    from instance_viz.mock import _WEB01
+    r = client.get(f"/migrations/instance/{_WEB01}")
+    html = r.get_data(as_text=True)
+    assert r.status_code == 200
+    assert "Migration history of web-01" in html
+    assert f'data-url="/migrations/instance/{_WEB01}/table"' in html
+    assert len(re.findall(r'<tr class="mig-', html)) == 6  # the recent resize and five older ones
+    assert "in total" in html and f'href="/instance/?q={_WEB01}"' in html
+    frag = client.get(f"/migrations/instance/{_WEB01}/table").get_data(as_text=True)
+    assert "<html" not in frag and frag.count('<tr class="mig-') == 6
+    empty = client.get("/migrations/instance/00000000-0000-4000-8000-000000000000").get_data(as_text=True)
+    assert "no migrations on record" in empty
+    assert client.get("/migrations/instance/not-a-uuid").status_code == 404
+    api = client.get(f"/migrations/api/instance/{_WEB01}").get_json()
+    assert len(api["migrations"]) == 6 and api["instance_id"] == _WEB01
+
+
+def test_instance_view_links_to_history_only_with_the_migrations_tool():
+    from instance_viz.mock import _WEB01
+    both = create_app(mock=True, tools=["instance", "migrations"]).test_client()
+    html = both.get("/instance/?q=web-01").get_data(as_text=True)
+    assert f'href="/migrations/instance/{_WEB01}"' in html and "Migration history" in html
+    alone = create_app(mock=True, tools=["instance"]).test_client()
+    assert "/migrations/instance/" not in alone.get("/instance/?q=web-01").get_data(as_text=True)

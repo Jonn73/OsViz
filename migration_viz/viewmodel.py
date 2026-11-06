@@ -89,8 +89,12 @@ def build(data):
             "logs_to": logs_to,
             "_sort": (order[st], -(created.timestamp() if created else 0)),
         })
-    # Running ones longest-running first; every other group newest first.
-    rows.sort(key=lambda r: (r["_sort"][0], -r["_sort"][1] if r["state"] == "running" else r["_sort"][1]))
+    if data.get("instance_id"):
+        # One instance's history: newest first, whatever the state.
+        rows.sort(key=lambda r: r["_sort"][1])
+    else:
+        # Running ones longest-running first; every other group newest first.
+        rows.sort(key=lambda r: (r["_sort"][0], -r["_sort"][1] if r["state"] == "running" else r["_sort"][1]))
     counts = {name: 0 for name, _ in STATES}
     for r in rows:
         counts[r["state"]] += 1
@@ -101,5 +105,7 @@ def build(data):
         "now": stamp(now),
         "now_iso": now.isoformat(),
         "hours": data["hours"],
+        "instance_id": data.get("instance_id"),
+        "instance_name": next((r["instance_name"] for r in rows if r["instance_name"]), None),
         "warnings": data.get("warnings") or [],
     }

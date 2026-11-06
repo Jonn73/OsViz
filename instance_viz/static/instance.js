@@ -1,148 +1,79 @@
-// Instance network diagram: connector lines between cards, and mouseover popups.
-// Any element with data-pop="<template id>" shows that template's content in #pop when
-// hovered or focused; clicking it (or Enter/Space) pins the popup until it is closed
-// with ×, Esc or a click elsewhere.
+// Instance network diagram: connector lines between cards, and the details side panel.
+// Clicking (or Enter/Space on) any element with data-pop="<template id>" shows that
+// template's content in #info-panel. Another click on the same element, × or Esc closes it.
 (function () {
   "use strict";
   var SVG_NS = "http://www.w3.org/2000/svg";
   var SPREAD = 0.6;        // fraction of a card's width used to fan out multiple connectors
-  var SHOW_DELAY = 120;    // ms of hovering before a popup appears
-  var HIDE_DELAY = 220;    // ms to move the pointer from a card into its popup
 
-  // -- Popups -------------------------------------------------------------------
-  var pop = document.getElementById("pop");
-  var popBody = pop.querySelector(".pop-body");
-  var shownFor = null;     // element whose popup is showing
-  var pinned = false;
-  var showTimer = null, hideTimer = null;
-  var refocusing = false;  // returning focus to a card must not reopen its popup
-
-  function refocus(el) {
-    if (!el) return;
-    refocusing = true;
-    el.focus({ preventScroll: true });
-    refocusing = false;
-  }
-
-  function place(target) {
-    var r = target.getBoundingClientRect();
-    var gap = 10, vw = window.innerWidth, vh = window.innerHeight;
-    pop.style.left = "0px";
-    pop.style.top = "0px";
-    var w = pop.offsetWidth, h = pop.offsetHeight;
-    var left = r.right + gap;                                   // right of the target,
-    if (left + w > vw - 8) left = r.left - gap - w;             // else left of it,
-    if (left < 8) left = Math.min(Math.max(8, r.left), vw - w - 8);  // else over it
-    var top = left >= r.right || left + w <= r.left ? r.top : r.bottom + gap;
-    top = Math.min(Math.max(8, top), Math.max(8, vh - h - 8));
-    pop.style.left = Math.round(left) + "px";
-    pop.style.top = Math.round(top) + "px";
-  }
-
-  function show(target, pin) {
-    var tpl = document.getElementById(target.dataset.pop);
-    if (!tpl) return;
-    clearTimeout(showTimer);
-    clearTimeout(hideTimer);
-    if (shownFor !== target) {
-      if (shownFor) shownFor.classList.remove("pinned");
-      popBody.replaceChildren(tpl.content.cloneNode(true));
-      shownFor = target;
-    }
-    pinned = !!pin;
-    pop.classList.toggle("pinned", pinned);
-    target.classList.toggle("pinned", pinned);
-    pop.hidden = false;
-    place(target);
-    var node = target.closest(".node");
-    highlight(node ? node.id : null);
-  }
-
-  function hide() {
-    clearTimeout(showTimer);
-    clearTimeout(hideTimer);
-    if (pop.hidden) return;
-    var was = shownFor;
-    pop.hidden = true;
-    pinned = false;
-    pop.classList.remove("pinned");
-    if (shownFor) shownFor.classList.remove("pinned");
-    shownFor = null;
-    highlight(null);
-    return was;
-  }
-
-  function popTarget(el) {
-    return el && el.closest ? el.closest("[data-pop]") : null;
-  }
-
-  document.addEventListener("mouseover", function (ev) {
-    if (pinned) return;
-    if (pop.contains(ev.target)) { clearTimeout(hideTimer); return; }
-    var target = popTarget(ev.target);
-    if (!target) return;
-    clearTimeout(hideTimer);
-    clearTimeout(showTimer);
-    if (target === shownFor) return;
-    // Move straight between targets once a popup is up; wait a moment otherwise.
-    if (!pop.hidden) show(target, false);
-    else showTimer = setTimeout(function () { show(target, false); }, SHOW_DELAY);
-  });
-  document.addEventListener("mouseout", function (ev) {
-    if (pinned) return;
-    var to = ev.relatedTarget;
-    if (to && (pop.contains(to) || popTarget(to) === shownFor)) return;
-    if (popTarget(ev.target) || pop.contains(ev.target)) {
-      clearTimeout(showTimer);
-      hideTimer = setTimeout(hide, HIDE_DELAY);
-    }
-  });
-
-  document.addEventListener("click", function (ev) {
-    if (ev.target.closest(".pop-close")) {
-      refocus(hide());
-      return;
-    }
-    if (pop.contains(ev.target)) return;
-    var target = popTarget(ev.target);
-    if (target) {
-      if (pinned && shownFor === target) hide();
-      else show(target, true);
-    } else if (!pop.hidden) {
-      hide();
-    }
-  });
-  document.addEventListener("keydown", function (ev) {
-    if (ev.key === "Escape" && !pop.hidden) {
-      refocus(hide());
-      return;
-    }
-    var target = popTarget(ev.target);
-    if (target && ev.target === target && (ev.key === "Enter" || ev.key === " ")) {
-      ev.preventDefault();
-      if (pinned && shownFor === target) hide();
-      else show(target, true);
-    }
-  });
-  document.addEventListener("focusin", function (ev) {
-    if (pinned || refocusing || pop.contains(ev.target)) return;
-    var target = popTarget(ev.target);
-    if (target && ev.target === target) show(target, false);
-  });
-  document.addEventListener("focusout", function (ev) {
-    if (pinned) return;
-    if (!ev.relatedTarget || (!pop.contains(ev.relatedTarget) && popTarget(ev.relatedTarget) !== shownFor)) {
-      if (popTarget(ev.target) === shownFor) hide();
-    }
-  });
-  // A hover popup would drift away from its card; a pinned one stays where it is.
-  window.addEventListener("scroll", function (ev) {
-    if (!pinned && !(ev.target instanceof Node && pop.contains(ev.target))) hide();
-  }, true);
-
-  // -- Connector lines ------------------------------------------------------------
   var result = document.querySelector(".result");
   if (!result) return;
+
+  // -- Side panel -----------------------------------------------------------------
+  var panel = document.getElementById("info-panel");
+  var panelBody = panel.querySelector(".info-panel-body");
+  var openFor = null;      // card or chip whose details the panel is showing
+  var hovered = null;      // id of the card under the pointer
+
+  function select(target, on) {
+    target.classList.toggle("selected", on);
+    target.setAttribute("aria-expanded", on ? "true" : "false");
+  }
+
+  function open(target) {
+    if (openFor) select(openFor, false);
+    panelBody.replaceChildren(document.getElementById(target.dataset.pop).content.cloneNode(true));
+    panelBody.scrollTop = 0;
+    panel.hidden = false;
+    document.body.classList.add("info-open");   // makes room, so the diagram stays visible
+    select(target, true);
+    openFor = target;
+    target.scrollIntoView({ block: "nearest", inline: "nearest" });  // the narrowed page may reflow
+    panel.focus({ preventScroll: true });
+    highlightCurrent();
+  }
+
+  function close() {
+    var target = openFor;
+    panel.hidden = true;
+    document.body.classList.remove("info-open");
+    select(target, false);
+    openFor = null;
+    target.focus({ preventScroll: true });
+    highlightCurrent();
+  }
+
+  function toggle(target) {
+    if (openFor === target) close();
+    else open(target);
+  }
+
+  document.addEventListener("click", function (ev) {
+    if (ev.target.closest(".info-panel-close")) {
+      close();
+      return;
+    }
+    var target = ev.target.closest("[data-pop]");
+    if (target) toggle(target);
+  });
+  document.addEventListener("keydown", function (ev) {
+    if (ev.key === "Escape" && openFor) {
+      close();
+    } else if ((ev.key === "Enter" || ev.key === " ") && ev.target.matches("[data-pop]")) {
+      ev.preventDefault();
+      toggle(ev.target);
+    }
+  });
+  document.addEventListener("mouseover", function (ev) {
+    var node = ev.target.closest(".node");
+    var id = node ? node.id : null;
+    if (id !== hovered) {
+      hovered = id;
+      highlightCurrent();
+    }
+  });
+
+  // -- Connector lines ------------------------------------------------------------
   var edges = JSON.parse(result.querySelector(".edge-data").textContent);
   var diagram = result.querySelector(".diagram");
   var svg = diagram.querySelector("svg.edges");
@@ -204,9 +135,10 @@
     });
   }
 
-  // Emphasise the lines of the card whose popup is showing.
-  function highlight(nodeId) {
-    if (!svg) return;
+  // Emphasise the lines of the card under the pointer, else of the one in the panel.
+  function highlightCurrent() {
+    var node = openFor && openFor.closest(".node");
+    var nodeId = hovered || (node ? node.id : null);
     svg.querySelectorAll("path.edge").forEach(function (p) {
       var hit = nodeId && (p.dataset.from === nodeId || p.dataset.to === nodeId);
       p.classList.toggle("hl", !!hit);
@@ -221,10 +153,7 @@
     requestAnimationFrame(function () {
       pending = false;
       draw();
-      if (shownFor) {
-        var node = shownFor.closest(".node");
-        highlight(node ? node.id : null);
-      }
+      highlightCurrent();
     });
   }
   if ("ResizeObserver" in window) new ResizeObserver(redraw).observe(diagram);

@@ -6,12 +6,13 @@ application credential. A portal page at `/` links to each tool:
 
 | Path           | Tool                                                                      |
 |----------------|---------------------------------------------------------------------------|
-| `/`            | Portal: a card per tool, what each needs, and a warning if the credentials can't be found |
-| `/octavia/`    | [Octavia load balancers](#octavia-load-balancers): look up a load balancer by IP or DNS name and draw its topology |
-| `/aggregates/` | [Host aggregates](#host-aggregates): every Nova aggregate and its hypervisors |
+| `/`            | Portal: a card per tool, and a warning if the credentials can't be found |
+| `/octavia/`    | [Octavia Visualisation](#octavia-visualisation): look up a load balancer by IP or DNS name and draw its topology |
+| `/aggregates/` | [Aggregate Capacity](#aggregate-capacity): every Nova aggregate and its hypervisors |
 | `/usage/`      | [Hypervisor usage](#hypervisor-usage): instances and vCPUs per hypervisor, oversubscription, instances by flavor |
-| `/instance/`   | [Instance network](#instance-network): look up an instance by ID or name and draw its networks, routers, security groups, volumes and hypervisor |
-| `/migrations/` | [Instance migrations](#instance-migrations): the last 24 hours of migrations, refreshing every 30 seconds |
+| `/instance/`   | [Instance Network Visualisation](#instance-network-visualisation): look up an instance by ID or name and draw its networks, routers, security groups, volumes and hypervisor |
+| `/address/`    | [Instance Search](#instance-search): find the instance(s) behind an IP address or host name, with owner and project |
+| `/migrations/` | [Migration Status](#migration-status): the last 24 hours of migrations, refreshing every 30 seconds |
 | `/logs/`       | [Log search](#log-search): search the cloud's logs in OpenSearch by hypervisor or control node, program, regular expression and time range |
 
 Every page has the same navigation bar, which shows the cloud and region in
@@ -29,10 +30,11 @@ Contents:
   how to create an application credential
 * [Installing](#installing) with `deploy/install.sh`
 * [Configuration](#configuration)
-* The tools: [Octavia load balancers](#octavia-load-balancers),
-  [Host aggregates](#host-aggregates), [Hypervisor usage](#hypervisor-usage),
-  [Instance network](#instance-network), [Log search](#log-search),
-  [Instance migrations](#instance-migrations)
+* The tools: [Octavia Visualisation](#octavia-visualisation),
+  [Aggregate Capacity](#aggregate-capacity), [Hypervisor usage](#hypervisor-usage),
+  [Instance Network Visualisation](#instance-network-visualisation), [Instance Search](#instance-search),
+  [Log search](#log-search),
+  [Migration Status](#migration-status)
 * [Debugging OpenStack API calls](#debugging-openstack-api-calls),
   [Troubleshooting](#troubleshooting)
 * [Development](#development) and [Adding a tool](#adding-a-tool)
@@ -53,7 +55,8 @@ OSVIZ_MOCK=1 OSVIZ_MOCK_DELAY=5 flask --app wsgi run   # demo data that takes 5 
 Open http://127.0.0.1:5000/ and try
 http://127.0.0.1:5000/octavia/?q=203.0.113.25 and
 http://127.0.0.1:5000/instance/?q=web-01 (or `?q=app`, a name two demo
-instances share), http://127.0.0.1:5000/logs/?host=ctl-01&program=nova*&q=No+valid+host
+instances share), http://127.0.0.1:5000/address/?q=203.0.113.40 (or `?q=10.20.0.8`,
+an address two demo instances have), http://127.0.0.1:5000/logs/?host=ctl-01&program=nova*&q=No+valid+host
 and http://127.0.0.1:5000/migrations/.
 
 To point a local run at a real cloud, use any openstacksdk configuration,
@@ -73,17 +76,17 @@ of that user's roles. It's the right kind of credential for a service:
 ### Which roles it needs
 
 The suite only reads, but all tools share the one credential, so it needs
-what the most demanding **enabled** tool needs. The portal shows the same
-summary on each tool's card.
+what the most demanding **enabled** tool needs.
 
 | Tool | Needs | Why |
 |---|---|---|
-| Host aggregates | `admin` | Listing aggregates, hypervisors and compute services is admin-only in Nova's default policy |
+| Aggregate Capacity | `admin` | Listing aggregates, hypervisors and compute services is admin-only in Nova's default policy |
 | Hypervisor usage | `admin` | Lists every server in every project, hypervisors, aggregates, Keystone projects and Placement inventories |
-| Instance network | `reader`, or `admin` for every project | Reads the instance, its ports, networks, subnets, routers, security groups, floating IPs and volumes. A project `reader` only finds its own project's instances, and sees no hypervisor, L3 or DHCP agents, or port bindings (the nodes running routers and DHCP), which are admin-only. |
-| Instance migrations | `admin` | Listing migrations (`os-migrations`) is admin-only in Nova's default policy; instance names need reading servers in every project |
+| Instance Network Visualisation | `reader`, or `admin` for every project | Reads the instance, its ports, networks, subnets, routers, security groups, floating IPs and volumes. A project `reader` only finds its own project's instances, and sees no hypervisor, L3 or DHCP agents, or port bindings (the nodes running routers and DHCP), which are admin-only. |
+| Instance Search | `admin` | Searches Neutron ports and floating IPs and Nova servers in every project; a project `reader` only finds its own project's instances. Owner (user) and project names come from Keystone and are left blank if it refuses. |
+| Migration Status | `admin` | Listing migrations (`os-migrations`) is admin-only in Nova's default policy; instance names need reading servers in every project |
 | Log search | `admin` for host suggestions | Suggests hosts from Nova compute services, Neutron agents and Cinder services, which are admin-only by default. Without them the host box still works, with no suggestions. The logs themselves are read with OpenSearch's own [settings](#settings) (and [credentials](#opensearch-credentials), if it needs any). |
-| Octavia load balancers | `reader` and `load-balancer_global_observer`, or `admin` | Reads Octavia, Neutron ports and floating IPs, and Nova servers. A plain `reader` only sees its own project's load balancers. Amphora details always need `admin`. |
+| Octavia Visualisation | `reader` and `load-balancer_global_observer`, or `admin` | Reads Octavia, Neutron ports and floating IPs, and Nova servers. A plain `reader` only sees its own project's load balancers. Amphora details always need `admin`. |
 
 So for the whole suite, create the credential with the **`admin`** role,
 held on a project, usually the cloud's `admin` project. If you'd rather not
@@ -325,7 +328,7 @@ These are the steps the installer automates:
 ```bash
 sudo useradd --system --home-dir /opt/osviz --shell /usr/sbin/nologin osviz
 sudo mkdir -p /opt/osviz /etc/osviz
-sudo cp -r wsgi.py osviz octavia_viz aggregate_viz usage_viz instance_viz logs_viz migration_viz requirements.txt /opt/osviz/
+sudo cp -r wsgi.py osviz octavia_viz aggregate_viz usage_viz instance_viz address_viz logs_viz migration_viz requirements.txt /opt/osviz/
 sudo python3 -m venv /opt/osviz/venv
 sudo /opt/osviz/venv/bin/pip install -r /opt/osviz/requirements.txt
 
@@ -343,7 +346,7 @@ sudo ln -s /etc/nginx/sites-available/osviz /etc/nginx/sites-enabled/
 sudo nginx -t && sudo systemctl reload nginx
 
 curl -sk https://localhost/healthz -H 'Host: osviz.example.com'
-# {"status":"ok","tools":["octavia","aggregates","usage","instance","logs","migrations"]}
+# {"status":"ok","tools":["octavia","aggregates","usage","instance","address","logs","migrations"]}
 ```
 
 Copy `osviz` and **every package listed in `TOOL_MODULES`**
@@ -399,7 +402,7 @@ local runs:
 `GET /healthz` returns `{"status": "ok", "tools": [...]}` with the enabled
 tools.
 
-## Octavia load balancers
+## Octavia Visualisation
 
 Served at `/octavia/`. Enter a VIP, floating IP or DNS name and the tool draws
 the load balancer's topology from top to bottom:
@@ -455,7 +458,7 @@ How a lookup works:
 
 `GET /octavia/api/lookup?q=<ip-or-name>` returns the same data as JSON.
 
-## Host aggregates
+## Aggregate Capacity
 
 Served at `/aggregates/`. Every host aggregate is shown as a card with:
 
@@ -532,11 +535,11 @@ its progress. The header shows how old the data is. Problems found while
 collecting, such as a hypervisor with no Placement resource provider, are
 listed under "warnings while collecting".
 
-## Instance network
+## Instance Network Visualisation
 
 Served at `/instance/`. Enter an instance's **ID or name**. Names are matched
-exactly, in every project the credential can list, falling back to a
-case-insensitive match. If several instances have the name, a list shows each
+whole but ignoring case, in every project the credential can list (exact-case
+matches are listed first). If several instances have the name, a list shows each
 one's name, ID, **project name**, status, addresses, hypervisor and creation
 time; choose one to see its diagram.
 
@@ -559,16 +562,40 @@ The diagram runs top to bottom:
 
 Lines join routers to the subnets they're on, subnets to ports, ports to the
 instance, and the instance to its security groups, hypervisor and volumes.
-Cards show only a name and status; **hover over a card or chip** for its
-details, such as security group rules, subnet pools and DNS, agent heartbeats,
-or every field Nova or Neutron returned. **Click** to keep the details open
-(close with ×, Esc or a click elsewhere). With `OSVIZ_HORIZON_URL` set, the
-details link to Horizon.
+Cards show only a name and status; **click a card or chip** to open its details
+in a side panel beside the diagram, such as security group rules, subnet pools
+and DNS, agent heartbeats, or every field Nova or Neutron returned. Clicking
+another card switches the panel to it. Close it with ×, Esc or another click on
+the same card. With `OSVIZ_HORIZON_URL` set, the details link to Horizon.
+When the [Migration Status](#migration-status) tool is enabled, a
+**Migration history** link beside the instance's name lists every migration
+of the instance.
 
 Parts the credential isn't allowed to read are left out, with a warning
 above the diagram, rather than failing the lookup.
 `GET /instance/api/lookup?q=<id or name>` returns the matches, and for a single
 match the raw topology, as JSON.
+
+## Instance Search
+
+Served at `/address/`. Enter an **IP address or host name** to find the
+instance it belongs to:
+
+* An **IP address** is matched against the fixed IPs of Neutron ports and
+  against floating IPs (through the port they're associated with). Only
+  ports owned by Nova (`compute:*` or `baremetal:*`) count as instances; an
+  address on a router, DHCP, load balancer or other port is reported as such.
+* A **host name** is resolved through DNS and each address matched the same
+  way. It is also matched against **instance names**, whole and by its first
+  label (`web-01` for `web-01.example.com`), ignoring case, so instances
+  whose names aren't in DNS are still found.
+
+Each match is listed with its **instance ID** (a link to the
+[instance tool](#instance-network-visualisation) when that is enabled), **name**,
+**owner** (the user who created it), **project**, status, addresses and what
+it matched by. When the address or name isn't unique, every matching
+instance is listed. `GET /address/api/lookup?q=<address or name>` returns
+the same as JSON (404 when nothing matched).
 
 ## Log search
 
@@ -755,12 +782,12 @@ field names if they differ, and `programs` to replace the program list. The
 page shows the URL, the index, the user (or `anonymous`) and the fields in
 use, never the password or key.
 
-## Instance migrations
+## Migration Status
 
 Served at `/migrations/`. It lists every Nova migration updated in the
 **last 24 hours**: live migrations, cold migrations, resizes and
 evacuations. For each one it shows the instance (linked to the
-[instance tool](#instance-network) when that is enabled), the type, the
+[instance tool](#instance-network-visualisation) when that is enabled), the type, the
 **source and destination hypervisor** and the status:
 
 * **Running** (green): `pre-migrating`, `preparing`, `migrating`, `running`,
@@ -792,6 +819,15 @@ An instance deleted since its migration shows "not found (deleted?)".
 Instance names are cached for an hour, so each refresh makes one Nova call,
 plus one per instance it hasn't seen before. `GET /migrations/api/migrations`
 returns the migrations as JSON.
+
+### One instance's migration history
+
+`/migrations/instance/<instance id>` lists **every migration Nova has on
+record** for one instance, newest first, whatever its state, in the same
+table (refreshing the same way). The [instance view](#instance-network-visualisation)
+links to it as **Migration history**. Nova keeps migration records for as
+long as the instance exists, unless its database has been purged. `GET
+/migrations/api/instance/<instance id>` returns them as JSON.
 
 ## Debugging OpenStack API calls
 
@@ -917,7 +953,7 @@ osviz/static/               colour tokens, navigation, portal and loading-overla
 octavia_viz/                Octavia tool: resolve, backend, viewmodel, mock, templates, static
 aggregate_viz/              aggregates tool: backend, viewmodel, mock, templates, static
 usage_viz/                  usage tool: model, backend (background collection, file cache), mock, templates, static
-instance_viz/               instance tool: backend, viewmodel (cards, popups, edges), mock, templates, static
+instance_viz/               instance tool: backend, viewmodel (cards, details, edges), mock, templates, static
 migration_viz/              migrations tool: backend (os-migrations, cached instance names), viewmodel (states, durations), mock, templates, static
 logs_viz/                   log search tool: config (opensearch.yaml), backend (OpenSearch query, host list), viewmodel, mock, templates, static
 deploy/                     install.sh, systemd unit, nginx site, clouds.yaml and opensearch.yaml examples, opensearch-token.py

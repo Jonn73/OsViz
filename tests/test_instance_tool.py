@@ -194,6 +194,14 @@ def test_unique_name_draws_the_diagram(client):
     assert "OS-EXT-SRV-ATTR:user_data" not in html
 
 
+def test_cards_and_chips_open_the_side_panel(client):
+    html = client.get("/instance/?q=web-01").get_data(as_text=True)
+    assert 'id="info-panel"' in html and 'id="pop"' not in html
+    targets = re.findall(r'data-pop="pop-\d+"([^>]*)>', html)
+    assert targets and all('aria-controls="info-panel"' in attrs for attrs in targets)
+    assert 'id="info-panel"' not in client.get("/instance/").get_data(as_text=True)
+
+
 def test_shared_name_lists_candidates(client):
     r = client.get("/instance/?q=app")
     html = r.get_data(as_text=True)
@@ -241,7 +249,7 @@ def test_openstack_failure_resets_connection():
 
 def test_portal_lists_tool():
     html = create_app(mock=True).test_client().get("/").get_data(as_text=True)
-    assert "Instance network" in html and 'href="/instance/"' in html
+    assert "Instance Network Visualisation" in html and 'href="/instance/"' in html
 
 
 # -- backend against a fake SDK connection -------------------------------------
@@ -274,7 +282,7 @@ def _fake_conn(servers=(), forbid_all_projects=False, calls=None):
         calls.append(("servers", all_projects, query.get("name")))
         if all_projects and forbid_all_projects:
             raise ForbiddenException("Policy doesn't allow")
-        return [s for s in servers if re.fullmatch(query["name"][1:-1], s.name or "", re.I)]
+        return [s for s in servers if re.fullmatch(query["name"][1:-1], s.name or "")]
 
     ports = {
         ("device_id", SID): [Res(id="port1", network_id="n1", status="ACTIVE", device_id=SID,
@@ -357,10 +365,11 @@ def test_search_by_id_and_name(backend_for):
 
     found = backend.search("web")
     assert sorted((c["project_id"], c["project_name"]) for c in found) == [("p1", "proj-p1"), ("p2", None)]
-    assert ("servers", True, "^web$") in calls
+    assert ("servers", True, "^[wW][eE][bB]$") in calls
 
-    # No exact match: a case-insensitive one is used.
+    # Names are matched ignoring case, exact matches first.
     assert [c["name"] for c in backend.search("other")] == ["Other"]
+    assert [c["name"] for c in backend.search("WEB")] == ["web", "web"]
     # A UUID that is no instance's ID is tried as a name.
     assert backend.search("44444444-0000-4000-8000-000000000000") == []
 
@@ -368,12 +377,18 @@ def test_search_by_id_and_name(backend_for):
 def test_search_falls_back_to_own_project(backend_for):
     backend, calls = backend_for(servers=[_server()], forbid_all_projects=True)
     assert [c["id"] for c in backend.search("web")] == [SID]
-    assert [c for c in calls if c[0] == "servers"] == [("servers", True, "^web$"), ("servers", False, "^web$")]
+    assert [c for c in calls if c[0] == "servers"] == [("servers", True, "^[wW][eE][bB]$"),
+                                                         ("servers", False, "^[wW][eE][bB]$")]
 
 
 def test_search_escapes_regex(backend_for):
     backend, calls = backend_for(servers=[_server(name="a.b"), _server("22222222-0000-4000-8000-000000000000", "axb")])
     assert [c["name"] for c in backend.search("a.b")] == ["a.b"]
+
+
+def test_search_exact_case_first(backend_for):
+    backend, _ = backend_for(servers=[_server(name="Web"), _server("22222222-0000-4000-8000-000000000000", "web")])
+    assert [c["name"] for c in backend.search("web")] == ["web", "Web"]
 
 
 def test_topology(backend_for):
@@ -423,5 +438,5 @@ def test_topology_without_hypervisor_access(backend_for):
 def test_name_pattern_escapes_only_metacharacters():
     from instance_viz.backend import name_pattern
 
-    assert name_pattern("web-01") == "^web-01$"
-    assert name_pattern("a.b (2)") == r"^a\.b \(2\)$"
+    assert name_pattern("web-01") == "^[wW][eE][bB]-01$"
+    assert name_pattern("A.1 (2)") == r"^[aA]\.1 \(2\)$"

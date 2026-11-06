@@ -221,7 +221,8 @@ class MockBackend:
 
     def search(self, query):
         time.sleep(mock_delay())
-        found = [s for s in SERVERS.values() if query in (s["id"], s["name"])]
+        found = sorted((s for s in SERVERS.values() if query == s["id"] or query.lower() == s["name"].lower()),
+                       key=lambda s: s["name"] != query)
         return [{"id": s["id"], "name": s["name"], "status": s["status"], "project_id": s["tenant_id"],
                  "project_name": PROJECTS[s["tenant_id"]], "created": s["created"],
                  "hypervisor": s["OS-EXT-SRV-ATTR:hypervisor_hostname"],

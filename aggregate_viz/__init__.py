@@ -60,7 +60,7 @@ def _make_mock():
 
 TOOL = Tool(
     slug="aggregates",
-    title="Host aggregates",
+    title="Aggregate Capacity",
     nav="Aggregates",
     description="Every Nova host aggregate with its capacity and hypervisor health; select one to list "
                 "its hypervisors. Hypervisors in no aggregate are grouped as unassigned.",

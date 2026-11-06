@@ -4,7 +4,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>{% if query %}{{ query }} · {% endif %}Instance network · OpenStack Visualiser</title>
+  <title>{% if query %}{{ query }} · {% endif %}Instance Network Visualisation · OpenStack Visualiser</title>
   <link rel="stylesheet" href="{{ url_for('static', filename='osviz.css') }}">
   <link rel="stylesheet" href="{{ url_for('instance.static', filename='instance.css') }}">
   <script>document.documentElement.classList.add("js");</script>
@@ -12,7 +12,7 @@
 <body>
   {% include "osviz/_nav.html" %}
   <header class="topbar">
-    <h1><a href="{{ url_for('instance.index') }}">Instance network</a></h1>
+    <h1><a href="{{ url_for('instance.index') }}">Instance Network Visualisation</a></h1>
     <form class="search" method="get" action="{{ url_for('instance.index') }}"
           data-loading="Looking up the instance and querying Nova, Neutron and Cinder…">
       <label for="q" class="visually-hidden">Instance ID or name</label>
@@ -28,8 +28,8 @@
         <p>Enter an instance's ID or name. If several instances share the name, choose one from the list.</p>
         <p>The diagram shows the instance's ports and the networks and subnets they are on, the routers attached
           to those networks, its security groups, attached volumes and hypervisor. It also shows the nodes that
-          run the routers (L3 agents) and DHCP for each subnet. Hover over a card or chip for its details, or
-          click it to keep them open.</p>
+          run the routers (L3 agents) and DHCP for each subnet. Click a card or chip to open its details in a
+          side panel.</p>
       </section>
     {% elif result.error %}
       <div class="alert">{{ result.error }}</div>
@@ -66,6 +66,10 @@
       <div class="result-head">
         <h2>{{ d.instance.title }}</h2>
         <span class="muted">{% if d.project.name %}project <strong>{{ d.project.name }}</strong> · {% endif %}<code>{{ d.id }}</code></span>
+        {% if osviz_tools | selectattr("slug", "equalto", "migrations") | list %}
+        <a class="history-link" href="{{ url_for('migrations.instance', instance_id=d.id) }}"
+           data-loading="Reading the instance's migrations from Nova…">Migration history</a>
+        {% endif %}
       </div>
       {% for w in d.warnings %}<div class="alert alert-soft">{{ w }}</div>{% endfor %}
 
@@ -75,7 +79,7 @@
         <li><span class="dot st-bad"></span>Down / error</li>
         <li><span class="dot st-off"></span>Stopped / disabled</li>
         <li><span class="dot st-pending"></span>In progress</li>
-        <li class="hint-item">Hover a card or chip for details; click to pin.</li>
+        <li class="hint-item">Click a card or chip for its details.</li>
       </ul>
 
       <div class="diagram-scroll">
@@ -137,12 +141,14 @@
     {% endif %}
   </main>
 
-  <!-- Popup: filled by instance.js from a card's or chip's <template> on hover; click pins it. -->
-  <div id="pop" class="pop" hidden role="dialog" aria-label="Details">
-    <button type="button" class="pop-close" aria-label="Close details">×</button>
-    <div class="pop-body"></div>
-  </div>
-  <noscript><p class="alert alert-soft">The details popups need JavaScript.</p></noscript>
+  {% if diagram %}
+  <!-- Side panel: filled by instance.js from a card's or chip's <template> on click. -->
+  <aside id="info-panel" class="info-panel" hidden tabindex="-1" aria-label="Details">
+    <div class="info-panel-head"><button type="button" class="info-panel-close" aria-label="Close details">×</button></div>
+    <div class="info-panel-body"></div>
+  </aside>
+  {% endif %}
+  <noscript><p class="alert alert-soft">The details panel needs JavaScript.</p></noscript>
   <script src="{{ url_for('instance.static', filename='instance.js') }}"></script>
 </body>
 </html>
