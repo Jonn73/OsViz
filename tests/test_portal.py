@@ -33,9 +33,11 @@ def test_tools_share_nav_and_styles(client, path, title):
     assert re.findall(r'href="([^"]+)"', nav) == ["/", "/octavia/", "/aggregates/", "/usage/", "/instance/", "/address/", "/logs/", "/migrations/"]
     assert re.search(rf'href="{path}"[^>]* aria-current="page"', nav)
     assert re.search(rf'href="{path}" data-loading="[^"]+"', nav)  # loading overlay message
-    assert 'src="/static/loading.js"' in html
-    assert 'href="/static/osviz.css"' in html
-    for asset in re.findall(r'(?:href|src)="(/[^"]+\.(?:css|js))"', html):
+    assert re.search(r'src="/static/loading\.js\?v=\d+"', html)
+    assert re.search(r'href="/static/osviz\.css\?v=\d+"', html)
+    assets = re.findall(r'(?:href|src)="(/[^"]+\.(?:css|js)(?:\?v=\d+)?)"', html)
+    assert assets and all("?v=" in a for a in assets)  # every static URL is versioned
+    for asset in assets:
         assert client.get(asset).status_code == 200, asset
 
 
@@ -69,3 +71,27 @@ def test_registry_entries_are_complete():
     for tool in tools.load():
         assert tool.slug and tool.title and tool.nav and tool.description and tool.needs
         assert callable(tool.make_backend) and callable(tool.make_mock) and callable(tool.blueprint)
+
+
+def test_static_urls_change_when_the_file_changes(tmp_path, monkeypatch):
+    """A changed file gets a new URL, so browsers don't keep a cached old copy."""
+    import os
+
+    from osviz import static_version
+
+    app = create_app(mock=True, tools=["address"])
+    static = tmp_path / "address.js"
+    static.write_text("x")
+    os.utime(static, (1_000_000, 1_000_000))
+    monkeypatch.setattr(app.blueprints["address"], "static_folder", str(tmp_path))
+    with app.test_request_context():
+        from flask import url_for
+        assert url_for("address.static", filename="address.js") == "/address/static/address.js?v=1000000"
+        os.utime(static, (2_000_000, 2_000_000))
+        assert url_for("address.static", filename="address.js") == "/address/static/address.js?v=2000000"
+        assert url_for("address.static", filename="missing.js") == "/address/static/missing.js"
+        assert url_for("address.static", filename="../../etc/passwd").endswith("passwd")  # no v, no error
+        assert "v=" not in url_for("address.index")
+    values = {"filename": "x.js", "v": "pinned"}
+    static_version(app, "static", values)
+    assert values["v"] == "pinned"

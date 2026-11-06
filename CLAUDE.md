@@ -78,6 +78,9 @@ Document new variables there and in the README.
   keystoneauth session (`conn.config.get_session().session`). This logs every HTTP call (logger
   `osviz.api`), including auth and failed connections, plus a per-lookup summary. `http` mode also
   enables keystoneauth wire logging.
+- Static files are cached by browsers for an hour (`SEND_FILE_MAX_AGE_DEFAULT`), so `static_version()`
+  (a `url_defaults` hook) adds `?v=<file mtime>` to every `url_for('static' | '<tool>.static', ...)`. A
+  changed JS/CSS file therefore gets a new URL at once. Always link static files with `url_for`.
 - `display.py`: `fmt()` and `rows()` for key/value tables.
 - `static/loading.js` (loaded by `_nav.html`, so on every page): a `window`-level click/submit listener
   that runs after the page's own handlers and skips anything `defaultPrevented`. It shows a loading

@@ -31,6 +31,7 @@ import logging
 import os
 
 from flask import Flask, redirect, render_template, request, url_for
+from werkzeug.security import safe_join
 
 from . import apilog, tools as tool_registry
 from .client import OpenStackClient
@@ -46,6 +47,22 @@ def mock_delay():
         return 0.0
 
 
+def static_version(app, endpoint, values):
+    """Add ``v=<mtime>`` to ``url_for`` links to the suite's and the tools' static files."""
+    if not (endpoint == "static" or endpoint.endswith(".static")) or "v" in values:
+        return
+    filename = values.get("filename")
+    blueprint = app.blueprints.get(endpoint.rsplit(".", 1)[0]) if endpoint != "static" else None
+    folder = blueprint.static_folder if blueprint else app.static_folder
+    path = safe_join(folder, filename) if folder and filename else None
+    try:
+        values["v"] = int(os.stat(path).st_mtime) if path else None
+    except OSError:
+        pass
+    if values.get("v") is None:
+        values.pop("v", None)
+
+
 def _truthy(value):
     return (value or "").strip().lower() in ("1", "true", "yes")
 
@@ -59,8 +76,10 @@ def create_app(backends=None, mock=None, tools=None):
     """
     app = Flask(__name__)
     # Tools' static files are served by Flask (nginx proxies everything), so let
-    # browsers cache them.
+    # browsers cache them. Their URLs carry the file's mtime (static_version),
+    # so an updated file is fetched at once instead of after the cache expires.
     app.config["SEND_FILE_MAX_AGE_DEFAULT"] = 3600
+    app.url_defaults(lambda endpoint, values: static_version(app, endpoint, values))
     app.config["OSVIZ_HORIZON_URL"] = os.environ.get("OSVIZ_HORIZON_URL") or None
     backends = dict(backends or {})
     mock = _truthy(os.environ.get("OSVIZ_MOCK")) if mock is None else mock
