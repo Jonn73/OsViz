@@ -43,6 +43,21 @@ table.grid th, table.grid td { text-align: left; vertical-align: top; padding: 6
 table.grid th { font-size: 11px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); font-weight: 600; }
 table.results td a { text-decoration: none; }
 
+.results-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 16px; }
+.export { font-size: 13px; }
+
+/* Copy buttons need JavaScript (the clipboard API), so they only show under html.js. */
+.copy {
+  display: none; font: inherit; font-size: 11px; margin-right: 6px;
+  padding: 1px 7px; border-radius: 5px; cursor: pointer; vertical-align: 1px;
+  color: var(--accent); background: transparent; border: 1px solid var(--border);
+}
+html.js .copy { display: inline-block; }
+.copy:hover { border-color: var(--accent); }
+.copy:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.copy.copied { color: var(--ok); border-color: var(--ok); }
+.copy.failed { color: var(--bad); border-color: var(--bad); }
+
 @media (max-width: 700px) {
   .topbar, main { padding-left: 16px; padding-right: 16px; }
   .search { flex-basis: 100%; }

@@ -10,15 +10,44 @@ Uses the suite's shared OpenStack connection (see :mod:`osviz` for
 configuration).
 """
 
+import csv
+import io
 import logging
+import re
 
-from flask import Blueprint, jsonify, render_template, request
+from flask import Blueprint, Response, jsonify, render_template, request
 
 from osviz.tools import Tool
 
 from .backend import MODES, InvalidQuery
 
 log = logging.getLogger(__name__)
+
+CSV_COLUMNS = (("instance_id", "id"), ("instance_name", "name"), ("owner", "user_name"), ("owner_id", "user_id"),
+               ("project", "project_name"), ("project_id", "project_id"), ("status", "status"),
+               ("addresses", "addresses"), ("matched_by", "matched_by"))
+
+
+def _cell(value):
+    """A CSV cell; lists joined with spaces, and a leading = + - @ neutralised so spreadsheets don't run it."""
+    if isinstance(value, (list, tuple)):
+        value = " ".join(str(v) for v in value)
+    value = "" if value is None else str(value)
+    return "'" + value if value[:1] in ("=", "+", "-", "@", "\t", "\r") else value
+
+
+def to_csv(instances):
+    out = io.StringIO()
+    writer = csv.writer(out, lineterminator="\r\n")
+    writer.writerow([name for name, _key in CSV_COLUMNS])
+    for inst in instances:
+        writer.writerow([_cell(inst.get(key)) for _name, key in CSV_COLUMNS])
+    return out.getvalue()
+
+
+def csv_filename(query):
+    slug = re.sub(r"[^A-Za-z0-9.-]+", "_", query).strip("_.")[:60]
+    return f"instances-{slug or 'search'}.csv"
 
 
 def lookup(backend, query, mode="address"):
@@ -59,6 +88,16 @@ def blueprint(backend):
             return render_template("address/index.html", result=None, **page)
         result, status = lookup(backend, query, mode)
         return render_template("address/index.html", result=result, **page), status
+
+    @bp.get("/export.csv")
+    def export_csv():
+        """The results as CSV (just the header row when nothing matched)."""
+        query, mode = args()
+        result, status = lookup(backend, query, mode)
+        if status not in (200, 404):
+            return Response(result["error"] + "\n", status=status, mimetype="text/plain")
+        return Response(to_csv(result["instances"]), mimetype="text/csv", headers={
+            "Content-Disposition": f'attachment; filename="{csv_filename(query)}"'})
 
     @bp.get("/api/lookup")
     def api_lookup():

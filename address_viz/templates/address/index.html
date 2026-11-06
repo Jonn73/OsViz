@@ -6,6 +6,7 @@
   <title>{% if query %}{{ query }} · {% endif %}Instance Search · OpenStack Visualiser</title>
   <link rel="stylesheet" href="{{ url_for('static', filename='osviz.css') }}">
   <link rel="stylesheet" href="{{ url_for('address.static', filename='address.css') }}">
+  <script>document.documentElement.classList.add("js");</script>
 </head>
 <body>
   {% include "osviz/_nav.html" %}
@@ -48,10 +49,13 @@
 
       {% if result.instances %}
       <section aria-labelledby="results-title">
-        <h2 id="results-title">
-          {% if result.instances|length == 1 %}1 instance matches “{{ query }}”
-          {% else %}{{ result.instances|length }} instances match “{{ query }}”{% endif %}
-        </h2>
+        <div class="results-head">
+          <h2 id="results-title">
+            {% if result.instances|length == 1 %}1 instance matches “{{ query }}”
+            {% else %}{{ result.instances|length }} instances match “{{ query }}”{% endif %}
+          </h2>
+          <a class="export" href="{{ url_for('address.export_csv', q=query, mode=mode) }}" download>Export to CSV</a>
+        </div>
         {% if result.instances|length > 1 %}<p class="hint">The address or name isn't unique, so every match is listed.</p>{% endif %}
         <div class="table-scroll">
           <table class="grid results">
@@ -60,6 +64,8 @@
               {% for i in result.instances %}
               <tr>
                 <td class="mono nowrap">
+                  <button type="button" class="copy" data-copy="{{ i.id }}" title="Copy the instance ID"
+                          aria-label="Copy instance ID {{ i.id }}">Copy</button>
                   {% if instance_tool %}<a href="{{ url_for('instance.index', q=i.id) }}"
                      data-loading="Querying Nova, Neutron and Cinder for {{ i.name or i.id }}…">{{ i.id }}</a>
                   {% else %}{{ i.id }}{% endif %}
@@ -79,5 +85,7 @@
       {% endif %}
     {% endif %}
   </main>
+  <p id="copy-status" class="visually-hidden" aria-live="polite"></p>
+  <script src="{{ url_for('address.static', filename='address.js') }}" defer></script>
 </body>
 </html>

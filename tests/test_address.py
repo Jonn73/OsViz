@@ -347,3 +347,39 @@ def test_regex_pages(client):
     assert client.get("/address/api/lookup?q=web&mode=glob").status_code == 400
     # Address mode stays the default, and regex characters are still invalid there.
     assert client.get("/address/api/lookup?q=%5Eapp").status_code == 400
+
+
+# -- copy buttons and CSV export ---------------------------------------------------
+
+def test_copy_buttons_and_export_link(client):
+    html = client.get("/address/?q=10.20.0.8").get_data(as_text=True)
+    assert html.count('<button type="button" class="copy" data-copy="') == 2
+    assert f'data-copy="{_APP_A}"' in html and f'data-copy="{_APP_B}"' in html
+    assert 'href="/address/export.csv?q=10.20.0.8&amp;mode=address" download>Export to CSV</a>' in html
+    assert 'src="/address/static/address.js"' in html
+    assert client.get("/address/static/address.js").status_code == 200
+
+
+def test_csv_export(client):
+    import csv
+    import io
+    r = client.get("/address/export.csv?q=%5E(web%7Capp)&mode=regex")
+    assert r.status_code == 200 and r.mimetype == "text/csv"
+    assert r.headers["Content-Disposition"] == 'attachment; filename="instances-web_app.csv"'
+    rows = list(csv.DictReader(io.StringIO(r.get_data(as_text=True))))
+    assert [row["instance_name"] for row in rows] == ["app", "app", "web-01"]
+    web = rows[-1]
+    assert web["instance_id"] == _WEB01 and web["owner"] == "alice" and web["project"] == "web-team"
+    assert web["addresses"] == "10.10.0.15 10.30.0.21 203.0.113.40 fd00:10::15"
+    assert web["matched_by"] == "name regex"
+    empty = client.get("/address/export.csv?q=10.99.0.1")
+    assert empty.status_code == 200 and empty.get_data(as_text=True).startswith("instance_id,instance_name,owner")
+    assert empty.get_data(as_text=True).count("\r\n") == 1
+    bad = client.get("/address/export.csv?q=web(&mode=regex")
+    assert bad.status_code == 400 and bad.mimetype == "text/plain"
+
+
+def test_csv_neutralises_formulas():
+    from address_viz import to_csv
+    text = to_csv([{"id": "x", "name": "=HYPERLINK(1)", "user_name": "-1+1", "matched_by": ["name"]}])
+    assert "'=HYPERLINK(1)" in text and "'-1+1" in text

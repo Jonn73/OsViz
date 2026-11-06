@@ -194,6 +194,10 @@ Same `backend → viewmodel → template + JS` flow and API-name dicts as the Oc
   `compile_pattern()` (Python `re`, `IGNORECASE`, `search`, ≤ `MAX_PATTERN`; else `InvalidQuery`), applied
   locally by `regex_matches()` to `_all_names()` (`servers(details=False, all_projects=True)`, 403 → own
   project), never Nova's DB-regex name filter. Capped at `MAX_REGEX_MATCHES` with a note.
+- `/address/export.csv` (`to_csv()`, `CSV_COLUMNS`, formula-neutralising `_cell()`): header-only CSV when
+  nothing matched, plain-text error for 400/502. The link has `download`, which `loading.js` skips.
+  `static/address.js` handles `button.copy[data-copy]` by delegation (clipboard API, `execCommand`
+  fallback outside secure contexts); the buttons are hidden unless `html.js`.
 - The template links the ID to `instance.index` only when the instance tool is enabled (`osviz_tools`).
 - `mock.py` reuses the instance tool's demo server IDs so the links work in demo mode.
 
