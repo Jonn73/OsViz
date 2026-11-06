@@ -1,6 +1,7 @@
 // Copy buttons: put the button's data-copy text (an instance ID) on the
-// clipboard, with "Copied" feedback beside the button's icon and for screen
-// readers.
+// clipboard. The button whose ID was copied last keeps a coloured background
+// (.in-clipboard) until another one is copied; a failed copy flashes red. The
+// icon itself never changes. Screen readers hear the result via #copy-status.
 // navigator.clipboard needs a secure context (HTTPS or localhost); elsewhere
 // it falls back to a hidden textarea and execCommand("copy").
 (function () {
@@ -28,17 +29,23 @@
     return fallback(text);
   }
 
+  var TITLE = "Copy the instance ID";
+
   function show(button, ok) {
-    var msg = button.querySelector(".copy-msg");
-    clearTimeout(button._copyTimer);
-    button.classList.remove("copied", "failed");
-    button.classList.add(ok ? "copied" : "failed");
-    if (msg) { msg.textContent = ok ? "Copied" : "Failed"; msg.hidden = false; }
-    if (status) status.textContent = ok ? "Copied " + button.getAttribute("data-copy") : "Copying failed";
-    button._copyTimer = setTimeout(function () {
-      button.classList.remove("copied", "failed");
-      if (msg) { msg.hidden = true; msg.textContent = ""; }
-    }, 1500);
+    var id = button.getAttribute("data-copy");
+    if (ok) {
+      document.querySelectorAll("button.copy.in-clipboard").forEach(function (b) {
+        b.classList.remove("in-clipboard");
+        b.title = TITLE;
+      });
+      button.classList.add("in-clipboard");
+      button.title = "This instance ID is on the clipboard";
+    } else {
+      clearTimeout(button._failTimer);
+      button.classList.add("failed");
+      button._failTimer = setTimeout(function () { button.classList.remove("failed"); }, 1500);
+    }
+    if (status) status.textContent = ok ? "Copied " + id : "Copying failed";
   }
 
   document.addEventListener("click", function (ev) {

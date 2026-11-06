@@ -608,6 +608,8 @@ regex.
 
 Each instance ID has a **copy** button (a clipboard icon) that puts the ID on
 the clipboard (it needs JavaScript, and the clipboard works best over HTTPS).
+The button of the ID you copied last stays highlighted in green, so you can
+see which one is on the clipboard; it flashes red if copying failed.
 **Export to CSV**, below the results, downloads them (`/address/export.csv`, same `q` and `mode`)
 with the columns `instance_id`, `instance_name`, `owner`, `owner_id`,
 `project`, `project_id`, `status`, `addresses` (space-separated) and

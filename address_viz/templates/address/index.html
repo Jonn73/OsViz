@@ -62,7 +62,7 @@
               <tr>
                 <td class="mono nowrap">
                   <button type="button" class="copy" data-copy="{{ i.id }}" title="Copy the instance ID"
-                          aria-label="Copy instance ID {{ i.id }}">{% include "address/_copy_icon.html" %}<span class="copy-msg" hidden></span></button>
+                          aria-label="Copy instance ID {{ i.id }}">{% include "address/_copy_icon.html" %}</button>
                   {% if instance_tool %}<a href="{{ url_for('instance.index', q=i.id) }}"
                      data-loading="Querying Nova, Neutron and Cinder for {{ i.name or i.id }}…">{{ i.id }}</a>
                   {% else %}{{ i.id }}{% endif %}
