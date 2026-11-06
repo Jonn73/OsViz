@@ -15,6 +15,8 @@ credentials) with a portal at `/` and one tool per sub-path:
 - `/instance/` (`instance_viz`): look up an instance by ID or name (a list to choose from when the name
   is shared) and draw its ports, networks/subnets, routers, security groups, volumes and hypervisor, with
   the L3/DHCP agent nodes.
+- `/address/` (`address_viz`): map an IP address or host name to instance(s) (ID linked to the instance
+  tool, name, owner, project), listing every match when it isn't unique.
 - `/migrations/` (`migration_viz`): Nova migrations of the last 24 hours with source/destination
   hypervisor and status (running green, queued yellow, failed red), refreshing every 30 seconds.
 - `/logs/` (`logs_viz`): search OpenSearch logs (Kolla's `flog-*` by default) by hypervisor or control node
@@ -177,6 +179,18 @@ Same `backend → viewmodel → template + JS` flow and API-name dicts as the Oc
   is fixed at the window's full height, with `body.info-open` narrowing the page beside it (a full-screen
   sheet at 900px or less), so its content can't end up off screen or over the diagram. It highlights the
   edges of the hovered card, else the open one, and draws edges like `octavia/diagram.js`.
+
+### Address tool (`address_viz/`)
+
+- `backend.AddressBackend.find(query)`: `parse()` (IP, or host name; underscores allowed for instance
+  names) raises `InvalidQuery` (400). Addresses → `net.ports(fixed_ips=["ip_address=…"])` and
+  `net.ips(floating_ip_address=…)` → port; only `compute:`/`baremetal:` owners map to servers, other ports
+  become `notes`. A host name is resolved with `resolve()` (overridable; tests stub it) and also matched by
+  name (whole and first label, `instance_viz.backend.name_pattern`, all projects with 403 fallback). Rows
+  carry `user_name`/`project_name` from Keystone (None if forbidden) and `matched_by` reasons. `dns_error`
+  is only shown when nothing matched. Reuses `instance_viz`'s `SERVER_HIDDEN`.
+- The template links the ID to `instance.index` only when the instance tool is enabled (`osviz_tools`).
+- `mock.py` reuses the instance tool's demo server IDs so the links work in demo mode.
 
 ### Migrations tool (`migration_viz/`)
 

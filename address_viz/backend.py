@@ -1,0 +1,222 @@
+"""Map an IP address or host name to Nova instances through the OpenStack SDK.
+
+``find(query)`` returns::
+
+    {
+        "query": "...",
+        "kind": "ip" | "dns",
+        "addresses": ["10.0.0.5", ...],        # what the query resolved to
+        "instances": [{
+            "id", "name", "status",
+            "user_id", "user_name",            # owner; name None if Keystone won't say
+            "project_id", "project_name",
+            "addresses": ["10.0.0.5", ...],
+            "matched_by": ["fixed IP 10.0.0.5", "floating IP ...", "name"],
+        }],
+        "notes": ["...", ...],                 # addresses on ports that aren't instances
+        "dns_error": "..." | None,             # the host name didn't resolve
+    }
+
+An address matches an instance through a Neutron port: a fixed IP on the
+port, or a floating IP associated with it. A host name is resolved through
+DNS, and also matched against instance names (the whole name, and its first
+label), so instances whose names aren't in DNS are still found.
+"""
+
+import ipaddress
+import logging
+import re
+import socket
+
+from instance_viz.backend import SERVER_HIDDEN, name_pattern
+from osviz.client import Backend, to_plain
+
+log = logging.getLogger(__name__)
+
+# Neutron device_owner prefixes of ports that belong to Nova servers.
+SERVER_OWNERS = ("compute:", "baremetal:")
+MAX_QUERY = 253
+# RFC 1123 host name: dot-separated labels of letters, digits and hyphens.
+_LABEL = r"(?!-)[A-Za-z0-9-]{1,63}(?<!-)"
+# Instance names may also contain underscores, which DNS doesn't allow.
+_HOSTNAME_RE = re.compile(r"^(?!-)[A-Za-z0-9_-]{1,63}(?<!-)" + rf"(\.{_LABEL})*\.?$")
+
+
+class InvalidQuery(ValueError):
+    """The input is neither an IP address nor a host name."""
+
+
+def parse(query):
+    """``(kind, value)`` for the input: ``("ip", "10.0.0.5")`` or ``("dns", "web-01.example.com")``."""
+    query = (query or "").strip()
+    if not query:
+        raise InvalidQuery("Enter an IP address or host name.")
+    if len(query) > MAX_QUERY:
+        raise InvalidQuery("That is too long to be an IP address or host name.")
+    try:
+        return "ip", str(ipaddress.ip_address(query.split("%", 1)[0]))
+    except ValueError:
+        pass
+    if not _HOSTNAME_RE.match(query):
+        raise InvalidQuery(f"{query!r} is not a valid IP address or host name.")
+    return "dns", query.rstrip(".")
+
+
+def name_candidates(hostname):
+    """Instance names a host name may stand for: the whole name and its first label."""
+    names = [hostname]
+    short = hostname.split(".", 1)[0]
+    if short != hostname:
+        names.append(short)
+    return names
+
+
+def resolve_dns(hostname):
+    """The host name's addresses (empty if it doesn't resolve) and an error message or None."""
+    try:
+        infos = socket.getaddrinfo(hostname, None, proto=socket.IPPROTO_TCP)
+    except (socket.gaierror, UnicodeError) as exc:
+        return [], f"DNS: {hostname!r} did not resolve ({getattr(exc, 'strerror', None) or exc})."
+    addresses = []
+    for *_rest, sockaddr in infos:
+        addr = str(ipaddress.ip_address(sockaddr[0].split("%", 1)[0]))
+        if addr not in addresses:
+            addresses.append(addr)
+    return addresses, None
+
+
+def _is_forbidden(exc):
+    return type(exc).__name__ == "ForbiddenException" or getattr(exc, "status_code", None) == 403
+
+
+def _is_not_found(exc):
+    return type(exc).__name__ in ("NotFoundException", "ResourceNotFound")
+
+
+def sort_instances(instances):
+    """Instances sorted by name, then project, then ID."""
+    return sorted(instances, key=lambda i: ((i.get("name") or "").lower(),
+                                            (i.get("project_name") or i.get("project_id") or "").lower(),
+                                            i.get("id") or ""))
+
+
+class AddressBackend(Backend):
+    """Queries Neutron, Nova and Keystone over the shared connection."""
+
+    def resolve(self, hostname):
+        return resolve_dns(hostname)
+
+    def find(self, query):
+        kind, value = parse(query)
+        result = {"query": query, "kind": kind, "addresses": [], "instances": [], "notes": [], "dns_error": None}
+        matches = {}  # server id -> ["fixed IP 10.0.0.5", ...]
+
+        def match(server_id, reason):
+            reasons = matches.setdefault(server_id, [])
+            if reason not in reasons:
+                reasons.append(reason)
+
+        with self.timed(query, lambda: f"{len(result['instances'])} instance(s)"):
+            if kind == "ip":
+                result["addresses"] = [value]
+            else:
+                result["addresses"], result["dns_error"] = self.resolve(value)
+            for address in result["addresses"]:
+                self._by_address(address, match, result["notes"])
+            if kind == "dns":
+                for server in self._by_name(value):
+                    match(server["id"], "name")
+
+            users, projects = {}, {}
+            for server_id, reasons in matches.items():
+                server = self._server(server_id)
+                if server is None:
+                    result["notes"].append(f"Instance {server_id} (from {', '.join(reasons)}) no longer exists.")
+                    continue
+                result["instances"].append(self._row(server, reasons, users, projects))
+        result["instances"] = sort_instances(result["instances"])
+        return result
+
+    def _by_address(self, address, match, notes):
+        """Match instances whose ports have ``address`` as a fixed or floating IP."""
+        net = self.conn.network
+        for port in net.ports(fixed_ips=[f"ip_address={address}"]):
+            self._port_match(to_plain(port), f"fixed IP {address}", match, notes, address)
+        for fip in net.ips(floating_ip_address=address):
+            fip = to_plain(fip)
+            if not fip.get("port_id"):
+                notes.append(f"{address} is a floating IP ({fip.get('id')}) that isn't associated with a port.")
+                continue
+            try:
+                port = to_plain(net.get_port(fip["port_id"]))
+            except Exception as exc:  # noqa: BLE001
+                if not _is_not_found(exc):
+                    raise
+                notes.append(f"{address} is a floating IP on port {fip['port_id']}, which no longer exists.")
+                continue
+            self._port_match(port, f"floating IP {address}", match, notes, address)
+
+    @staticmethod
+    def _port_match(port, reason, match, notes, address):
+        owner, device = port.get("device_owner") or "", port.get("device_id")
+        if device and owner.startswith(SERVER_OWNERS):
+            match(device, reason)
+        else:
+            notes.append(f"{address} is on port {port.get('id')}, which is not an instance's "
+                         f"(device owner: {owner or 'none'}"
+                         + (f", device {device}" if device else "") + ").")
+
+    def _by_name(self, hostname):
+        """Servers whose name is the host name or its first label, ignoring case."""
+        compute, found = self.conn.compute, {}
+        for name in name_candidates(hostname):
+            pattern = name_pattern(name)
+            try:
+                servers = list(compute.servers(all_projects=True, name=pattern))
+            except Exception as exc:  # noqa: BLE001
+                if not _is_forbidden(exc):
+                    raise
+                log.info("Listing servers in all projects is not allowed; searching own project")
+                servers = list(compute.servers(name=pattern))
+            for s in servers:
+                if (s.name or "").lower() == name.lower():
+                    found[s.id] = {"id": s.id, "name": s.name}
+        return list(found.values())
+
+    def _server(self, server_id):
+        try:
+            server = to_plain(self.conn.compute.get_server(server_id))
+        except Exception as exc:  # noqa: BLE001
+            if _is_not_found(exc):
+                return None
+            raise
+        return {k: v for k, v in server.items() if k not in SERVER_HIDDEN}
+
+    def _row(self, server, reasons, users, projects):
+        uid, pid = server.get("user_id"), server.get("tenant_id")
+        return {
+            "id": server.get("id"),
+            "name": server.get("name"),
+            "status": server.get("status"),
+            "user_id": uid,
+            "user_name": self._name("user", uid, users),
+            "project_id": pid,
+            "project_name": self._name("project", pid, projects),
+            "addresses": sorted({a.get("addr") for net in (server.get("addresses") or {}).values()
+                                 for a in net if a.get("addr")}),
+            "matched_by": reasons,
+        }
+
+    def _name(self, kind, resource_id, cache):
+        """A Keystone user or project name, or None if Keystone won't tell us."""
+        if not resource_id:
+            return None
+        if resource_id not in cache:
+            identity = self.conn.identity
+            get = identity.get_user if kind == "user" else identity.get_project
+            try:
+                cache[resource_id] = get(resource_id).name
+            except Exception as exc:  # noqa: BLE001 - reading users/projects needs a reader/admin role
+                log.info("%s %s name unavailable: %s", kind.capitalize(), resource_id, exc)
+                cache[resource_id] = None
+        return cache[resource_id]

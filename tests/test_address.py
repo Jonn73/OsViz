@@ -1,0 +1,272 @@
+"""The address to instance tool: backend (against a fake SDK connection), mock and pages."""
+
+import re
+from types import SimpleNamespace as NS
+
+import pytest
+
+from address_viz import backend as addr_backend
+from address_viz.backend import AddressBackend, InvalidQuery, name_candidates, parse
+from address_viz.mock import MockBackend
+from instance_viz.mock import _APP_A, _APP_B, _WEB01
+from osviz import create_app
+
+from .conftest import FakeClient
+
+
+class Res:
+    """A fake SDK resource: attributes plus to_dict() with API names."""
+
+    def __init__(self, **data):
+        self._data = data
+        self.__dict__.update({k.replace(":", "_").replace("-", "_"): v for k, v in data.items()})
+
+    def to_dict(self, computed=False, original_names=True):
+        return dict(self._data)
+
+
+class NotFoundException(Exception):
+    pass
+
+
+class ForbiddenException(Exception):
+    status_code = 403
+
+
+def _server(sid, name, project, user, addrs, **extra):
+    return Res(id=sid, name=name, status="ACTIVE", tenant_id=project, user_id=user,
+               addresses={"net": [{"addr": a} for a in addrs]}, adminPass="secret", **extra)
+
+
+class FakeConn:
+    def __init__(self, ports=(), fips=(), servers=(), users=None, projects=None, all_projects=True):
+        self.port_list, self.fip_list = list(ports), list(fips)
+        self.server_map = {s.id: s for s in servers}
+        self.users, self.projects = users or {}, projects or {}
+        self.all_projects = all_projects
+        self.name_queries = []
+        conn = self
+
+        class Network:
+            def ports(self, fixed_ips):
+                ip = fixed_ips[0].split("=", 1)[1]
+                return [p for p in conn.port_list if any(f["ip_address"] == ip for f in p.fixed_ips)]
+
+            def ips(self, floating_ip_address):
+                return [f for f in conn.fip_list if f.floating_ip_address == floating_ip_address]
+
+            def get_port(self, port_id):
+                for p in conn.port_list:
+                    if p.id == port_id:
+                        return p
+                raise NotFoundException(port_id)
+
+        class Compute:
+            def get_server(self, sid):
+                if sid not in conn.server_map:
+                    raise NotFoundException(sid)
+                return conn.server_map[sid]
+
+            def servers(self, name, all_projects=False):
+                conn.name_queries.append((name, all_projects))
+                if all_projects and not conn.all_projects:
+                    raise ForbiddenException("forbidden")
+                rx = re.compile(name)
+                return [s for s in conn.server_map.values() if rx.search(s.name)]
+
+        class Identity:
+            def get_user(self, uid):
+                if uid not in conn.users:
+                    raise ForbiddenException("no")
+                return NS(name=conn.users[uid])
+
+            def get_project(self, pid):
+                if pid not in conn.projects:
+                    raise ForbiddenException("no")
+                return NS(name=conn.projects[pid])
+
+        self.network, self.compute, self.identity = Network(), Compute(), Identity()
+
+
+def _port(pid, ip, owner="compute:nova", device="s1"):
+    return Res(id=pid, fixed_ips=[{"ip_address": ip, "subnet_id": "sub"}], device_owner=owner, device_id=device)
+
+
+def _backend(conn, dns=None):
+    b = AddressBackend(FakeClient(conn))
+    b.resolve = lambda host: (dns[host], None) if dns and host in dns else ([], f"DNS: {host!r} did not resolve.")
+    return b
+
+
+# -- parsing --------------------------------------------------------------------
+
+@pytest.mark.parametrize("query,expected", [
+    ("10.0.0.5", ("ip", "10.0.0.5")),
+    (" fd00::0001 ", ("ip", "fd00::1")),
+    ("web-01.example.com.", ("dns", "web-01.example.com")),
+    ("my_vm", ("dns", "my_vm")),
+])
+def test_parse(query, expected):
+    assert parse(query) == expected
+
+
+@pytest.mark.parametrize("query", ["", "   ", "a b", "-bad", "x" * 300, "web;rm"])
+def test_parse_rejects(query):
+    with pytest.raises(InvalidQuery):
+        parse(query)
+
+
+def test_name_candidates():
+    assert name_candidates("web-01.example.com") == ["web-01.example.com", "web-01"]
+    assert name_candidates("web-01") == ["web-01"]
+
+
+# -- backend --------------------------------------------------------------------
+
+def test_fixed_ip_maps_to_instance_with_owner_and_project():
+    conn = FakeConn(ports=[_port("p1", "10.0.0.5")],
+                    servers=[_server("s1", "web", "proj1", "u1", ["10.0.0.5"])],
+                    users={"u1": "alice"}, projects={"proj1": "web-team"})
+    r = _backend(conn).find("10.0.0.5")
+    assert r["kind"] == "ip" and r["addresses"] == ["10.0.0.5"]
+    assert r["instances"] == [{
+        "id": "s1", "name": "web", "status": "ACTIVE", "user_id": "u1", "user_name": "alice",
+        "project_id": "proj1", "project_name": "web-team", "addresses": ["10.0.0.5"],
+        "matched_by": ["fixed IP 10.0.0.5"]}]
+    assert conn.name_queries == []  # no name search for an IP
+
+
+def test_same_ip_on_several_instances_lists_all():
+    conn = FakeConn(ports=[_port("p1", "10.0.0.5", device="s1"), _port("p2", "10.0.0.5", device="s2")],
+                    servers=[_server("s1", "b", "p", "u", []), _server("s2", "a", "p", "u", [])])
+    r = _backend(conn).find("10.0.0.5")
+    assert [i["id"] for i in r["instances"]] == ["s2", "s1"]  # sorted by name
+    assert all(i["user_name"] is None and i["project_name"] is None for i in r["instances"])  # Keystone forbade
+
+
+def test_floating_ip_and_non_instance_ports():
+    conn = FakeConn(ports=[_port("p1", "10.0.0.5"), _port("r1", "10.0.0.1", owner="network:router_interface",
+                                                          device="router")],
+                    fips=[Res(id="f1", floating_ip_address="203.0.113.9", port_id="p1"),
+                          Res(id="f2", floating_ip_address="203.0.113.10", port_id=None)],
+                    servers=[_server("s1", "web", "p", "u", [])])
+    b = _backend(conn)
+    assert b.find("203.0.113.9")["instances"][0]["matched_by"] == ["floating IP 203.0.113.9"]
+    r = b.find("10.0.0.1")
+    assert r["instances"] == [] and "network:router_interface" in r["notes"][0]
+    assert "isn't associated" in b.find("203.0.113.10")["notes"][0]
+
+
+def test_hostname_resolves_and_matches_names():
+    conn = FakeConn(ports=[_port("p1", "10.0.0.5", device="s1")],
+                    servers=[_server("s1", "web-01", "p", "u", ["10.0.0.5"]),
+                             _server("s2", "WEB-01", "p", "u", []),
+                             _server("s3", "web-011", "p", "u", [])])
+    r = _backend(conn, dns={"web-01.example.com": ["10.0.0.5"]}).find("web-01.example.com")
+    assert r["kind"] == "dns" and r["addresses"] == ["10.0.0.5"] and r["dns_error"] is None
+    found = {i["id"]: i["matched_by"] for i in r["instances"]}
+    assert found == {"s1": ["fixed IP 10.0.0.5", "name"], "s2": ["name"]}  # case-insensitive, whole name only
+
+
+def test_unresolvable_hostname_still_matches_name_and_falls_back_to_own_project():
+    conn = FakeConn(servers=[_server("s1", "db", "p", "u", [])], all_projects=False)
+    r = _backend(conn).find("db")
+    assert [i["id"] for i in r["instances"]] == ["s1"]
+    assert "did not resolve" in r["dns_error"]
+    assert conn.name_queries[-1][1] is False
+
+
+def test_deleted_instance_becomes_a_note():
+    conn = FakeConn(ports=[_port("p1", "10.0.0.5", device="gone")])
+    r = _backend(conn).find("10.0.0.5")
+    assert r["instances"] == [] and "no longer exists" in r["notes"][0]
+
+
+def test_server_secrets_never_leave_backend():
+    conn = FakeConn(ports=[_port("p1", "10.0.0.5")], servers=[_server("s1", "web", "p", "u", [])])
+    assert "secret" not in repr(_backend(conn).find("10.0.0.5"))
+
+
+def test_resolve_dns_reports_failure(monkeypatch):
+    def fail(*a, **k):
+        raise addr_backend.socket.gaierror(-2, "Name or service not known")
+    monkeypatch.setattr(addr_backend.socket, "getaddrinfo", fail)
+    assert addr_backend.resolve_dns("nope.example") == ([], "DNS: 'nope.example' did not resolve "
+                                                            "(Name or service not known).")
+
+
+# -- pages ----------------------------------------------------------------------
+
+@pytest.fixture
+def client():
+    return create_app(mock=True).test_client()
+
+
+def test_index_without_query(client):
+    r = client.get("/address/")
+    assert r.status_code == 200 and "IP address or host name" in r.get_data(as_text=True)
+
+
+def test_unique_match_links_to_instance_tool(client):
+    r = client.get("/address/?q=203.0.113.40")
+    html = r.get_data(as_text=True)
+    assert r.status_code == 200
+    assert "1 instance matches" in html
+    assert f'href="/instance/?q={_WEB01}"' in html
+    assert "web-01" in html and "alice" in html and "web-team" in html
+
+
+def test_ambiguous_match_lists_every_instance(client):
+    for query in ("10.20.0.8", "app"):
+        html = client.get(f"/address/?q={query}").get_data(as_text=True)
+        assert "2 instances match" in html, query
+        assert f"/instance/?q={_APP_A}" in html and f"/instance/?q={_APP_B}" in html
+        assert "alice" in html and "bob" in html and "batch" in html
+
+
+def test_hostname_in_mock(client):
+    data = client.get("/address/api/lookup?q=web-01.cloud.example.com").get_json()
+    assert data["addresses"] == ["10.10.0.15"]
+    assert data["instances"][0]["matched_by"] == ["fixed IP 10.10.0.15", "name"]
+
+
+def test_dns_error_shown_only_without_matches(client):
+    assert "did not resolve" not in client.get("/address/?q=app").get_data(as_text=True)
+    r = client.get("/address/?q=nothing.example.com")
+    assert r.status_code == 404 and "did not resolve" in r.get_data(as_text=True)
+
+
+def test_statuses(client):
+    assert client.get("/address/api/lookup?q=").status_code == 400
+    assert client.get("/address/?q=not%20valid").status_code == 400
+    r = client.get("/address/api/lookup?q=10.10.0.1")
+    assert r.status_code == 404 and "not an instance" in r.get_json()["notes"][0]
+
+
+def test_openstack_failure_resets_connection():
+    class Broken(MockBackend):
+        resets = 0
+
+        def find(self, query):
+            raise RuntimeError("boom")
+
+        def reset(self):
+            Broken.resets += 1
+
+    c = create_app(backends={"address": Broken()}, tools=["address"]).test_client()
+    r = c.get("/address/api/lookup?q=10.0.0.1")
+    assert r.status_code == 502 and "boom" in r.get_json()["error"] and Broken.resets == 1
+
+
+def test_no_link_without_instance_tool():
+    c = create_app(mock=True, tools=["address"]).test_client()
+    html = c.get("/address/?q=10.10.0.15").get_data(as_text=True)
+    assert _WEB01 in html and "/instance/" not in html
+
+
+def test_mock_matches_backend_keys():
+    conn = FakeConn(ports=[_port("p1", "10.0.0.5")], servers=[_server("s1", "web", "p", "u", [])])
+    real = _backend(conn).find("10.0.0.5")
+    mock = MockBackend().find("10.10.0.15")
+    assert set(real) == set(mock)
+    assert set(real["instances"][0]) == set(mock["instances"][0])
