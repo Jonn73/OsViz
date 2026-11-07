@@ -1,4 +1,5 @@
 {% from "instance/_macros.html" import card, pop %}
+{% from "osviz/_copy.html" import copy_button %}
 <!doctype html>
 <html lang="en">
 <head>
@@ -46,7 +47,7 @@
             {% for c in result.candidates %}
             <tr>
               <td><a href="{{ url_for('instance.index', q=c.id) }}" data-loading="Querying Nova, Neutron and Cinder for {{ c.name }}…">{{ c.name }}</a></td>
-              <td class="mono">{{ c.id }}</td>
+              <td class="mono nowrap">{{ copy_button(c.id, "instance ID") }}{{ c.id }}</td>
               <td>{{ c.project_name or "—" }}<div class="mono muted small">{{ c.project_id }}</div></td>
               <td>{{ c.status }}</td>
               <td class="mono">{{ c.addresses | join(", ") or "—" }}</td>
@@ -65,7 +66,7 @@
     <section class="result" data-instance="{{ d.id }}">
       <div class="result-head">
         <h2>{{ d.instance.title }}</h2>
-        <span class="muted">{% if d.project.name %}project <strong>{{ d.project.name }}</strong> · {% endif %}<code>{{ d.id }}</code></span>
+        <span class="muted">{% if d.project.name %}project <strong>{{ d.project.name }}</strong> · {% endif %}{{ copy_button(d.id, "instance ID") }}<code>{{ d.id }}</code></span>
         {% if osviz_tools | selectattr("slug", "equalto", "migrations") | list %}
         <a class="history-link" href="{{ url_for('migrations.instance', instance_id=d.id) }}"
            data-loading="Reading the instance's migrations from Nova…">Migration history</a>
@@ -149,6 +150,7 @@
   </aside>
   {% endif %}
   <noscript><p class="alert alert-soft">The details panel needs JavaScript.</p></noscript>
+  <script src="{{ url_for('static', filename='copy.js') }}"></script>
   <script src="{{ url_for('instance.static', filename='instance.js') }}"></script>
 </body>
 </html>

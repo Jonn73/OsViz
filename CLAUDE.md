@@ -83,6 +83,12 @@ Document new variables there and in the README.
   (a `url_defaults` hook) adds `?v=<file mtime>` to every `url_for('static' | '<tool>.static', ...)`. A
   changed JS/CSS file therefore gets a new URL at once. Always link static files with `url_for`.
 - `display.py`: `fmt()` and `rows()` for key/value tables.
+- Copy-to-clipboard buttons: `templates/osviz/_copy.html` `copy_button(text, what)` (inline SVG icon
+  `_copy_icon.html`, `fill="currentColor"`), `static/copy.js` (delegated clicks, clipboard API with an
+  `execCommand` fallback outside secure contexts, creates `#copy-status` for screen readers) and the
+  `.copy` rules in `osviz.css` (hidden unless `html.js`). Feedback is only the background: buttons whose
+  text was copied last keep `.in-clipboard`, a failure flashes `.failed`; never change the button's
+  content. Content added later (cloned templates) calls `window.osvizCopy.refresh(root)`.
 - `static/loading.js` (loaded by `_nav.html`, so on every page): a `window`-level click/submit listener
   that runs after the page's own handlers and skips anything `defaultPrevented`. It shows a loading
   overlay 250 ms into same-site navigation. The message comes from the nearest `data-loading`
@@ -171,10 +177,14 @@ Same `backend → viewmodel → template + JS` flow and API-name dicts as the Oc
   `hypervisor_hostname_pattern` (microversion ≤ 2.87) and matched exactly. Everything after the server
   and its ports goes through `optional()`, so a failure becomes one warning per label.
   `SERVER_HIDDEN` strips `user_data` and `adminPass`.
+- Popups carry `cli` (`viewmodel.cli(*args)` → shell-quoted `openstack ...`, None if an argument is
+  missing), shown at the top of the panel with copy buttons. Rows carry `copy_text`: `_rows()` takes
+  `(key, value)` or `(key, value, copy)`; by default a single-token value of a `COPY_KEYS` key, and in
+  `raw_section()` `id`/`*_id` fields. `instance.js` calls `osvizCopy.refresh(panelBody)` after cloning.
 - `viewmodel.build()`: cards keep little on screen (kind, title, `sub`, badges, chips). Their details
   go in popups (`pops`, shown in the side panel: sections of `rows`, `table`, `text` or collapsed `raw`), rendered once each as
   `<template id="pop-N">` and referenced by `pop_id`. Chips (L3/DHCP hosts, FIPs, flavor) can have
-  their own. **Don't name a dict key `pop`, `items`, `keys` or `values`**, because Jinja resolves
+  their own. **Don't name a dict key `pop`, `items`, `keys`, `values` or `copy`**, because Jinja resolves
   `n.pop` to the dict method. Horizon links go into the card's popup. Only subnets used by the instance
   or a router get cards. The others are listed in the network popup. Edges: router → subnet (falling
   back to the network card), subnet → port, port → instance, instance → sg / hypervisor / volume.
@@ -200,11 +210,7 @@ Same `backend → viewmodel → template + JS` flow and API-name dicts as the Oc
   project), never Nova's DB-regex name filter. Capped at `MAX_REGEX_MATCHES` with a note.
 - `/address/export.csv` (`to_csv()`, `CSV_COLUMNS`, formula-neutralising `_cell()`): header-only CSV when
   nothing matched, plain-text error for 400/502. The link has `download`, which `loading.js` skips.
-  `static/address.js` handles `button.copy[data-copy]` by delegation (clipboard API, `execCommand`
-  fallback outside secure contexts); the buttons are hidden unless `html.js`. Their icon is the inline SVG
-  `templates/address/_copy_icon.html` (`fill="currentColor"`, so it follows the theme). Feedback is only
-  the background: the last-copied button keeps `.in-clipboard` (one at a time), a failure flashes
-  `.failed`; never change the button's content.
+  Instance IDs have the suite's copy buttons (`osviz/_copy.html`, `copy.js`).
 - `cache.ResultCache`: the page and `/api/lookup` always search afresh and `put()` 200/404 results; the
   CSV export `get()`s them (else searches and caches). Files are `<cache dir>/instance-search/<sha256 of
   scope, mode, query>.json` (scope = `client.describe()`, `"demo"` for the mock), written atomically

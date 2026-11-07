@@ -23,6 +23,7 @@
   function open(target) {
     if (openFor) select(openFor, false);
     panelBody.replaceChildren(document.getElementById(target.dataset.pop).content.cloneNode(true));
+    if (window.osvizCopy) window.osvizCopy.refresh(panelBody);  // re-mark what is on the clipboard
     panelBody.scrollTop = 0;
     panel.hidden = false;
     document.body.classList.add("info-open");   // makes room, so the diagram stays visible

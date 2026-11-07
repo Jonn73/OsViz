@@ -568,6 +568,15 @@ in a side panel beside the diagram, such as security group rules, subnet pools
 and DNS, agent heartbeats, or every field Nova or Neutron returned. Clicking
 another card switches the panel to it. Close it with ×, Esc or another click on
 the same card. With `OSVIZ_HORIZON_URL` set, the details link to Horizon.
+
+The top of each panel shows the **OpenStack CLI** commands that print the
+same details, such as `openstack port show <id>` for a port, or for a network
+`openstack network show`, `openstack network agent list --network` and
+`openstack subnet list --network`. Each command, and each ID in the details
+(the instance, port, network, subnet, router, security group, volume, agent
+and project IDs, and host names), has a **copy** button that puts it on the
+clipboard. So do the instance ID beside its name and the IDs in the "which
+instance?" list. The copy buttons work as in [Instance Search](#instance-search).
 When the [Migration Status](#migration-status) tool is enabled, a
 **Migration history** link beside the instance's name lists every migration
 of the instance.
@@ -610,7 +619,8 @@ regex.
 Each instance ID has a **copy** button (a clipboard icon) that puts the ID on
 the clipboard (it needs JavaScript, and the clipboard works best over HTTPS).
 The button of the ID you copied last stays highlighted in green, so you can
-see which one is on the clipboard; it flashes red if copying failed.
+see which one is on the clipboard (until you copy something else); it flashes
+red if copying failed.
 **Export to CSV**, below the results, downloads them (`/address/export.csv`, same `q` and `mode`)
 with the columns `instance_id`, `instance_name`, `owner`, `owner_id`,
 `project`, `project_id`, `status`, `addresses` (space-separated) and

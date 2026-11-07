@@ -124,6 +124,16 @@ svg.edges { position: absolute; top: 0; left: 0; z-index: 0; overflow: visible; 
 .pop-kind { font-size: 10.5px; font-weight: 600; letter-spacing: .05em; text-transform: uppercase; color: var(--muted); }
 .pop-title { font-weight: 600; font-size: 15px; overflow-wrap: anywhere; margin-bottom: 4px; }
 .pop-section { margin-top: 10px; }
+/* The openstack commands that show the same details, each with a copy button. */
+.pop-cli { margin-top: 8px; }
+.cli-line { display: flex; align-items: flex-start; gap: 2px; margin: 3px 0; }
+.cli-line .copy { margin-top: 1px; }
+.cli-line code {
+  flex: 1; min-width: 0; overflow-wrap: anywhere; padding: 3px 6px; border-radius: 4px;
+  background: var(--surface-2); border: 1px solid var(--border);
+}
+.kv .copy, .result-head .copy, .choices .copy { margin-right: 4px; }
+.nowrap { white-space: nowrap; }
 .section-title { font-size: 10.5px; font-weight: 600; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); margin-bottom: 3px; }
 .pop-text { margin: 2px 0; color: var(--muted); max-width: 60ch; }
 .pop-links { margin: 10px 0 0; display: flex; gap: 12px; }

@@ -3,12 +3,15 @@
 Cards carry little on screen (kind, title, one subtitle line, badges and
 chips); everything else goes into the card's popup, shown in the side panel on click. Chips
 (DHCP and L3 hosts, floating IPs, aggregates) can have popups of their own.
-Popups are ``{"id", "kind", "title", "sections": [...]}`` where a section has
+Popups are ``{"id", "kind", "title", "cli", "sections": [...]}`` where a section has
 ``rows`` (key/value), ``table`` (``{"head", "rows"}``), ``text``, or ``raw``
-(every field, collapsed).
+(every field, collapsed). ``cli`` lists the ``openstack`` commands that show
+the same details, and rows whose value is an identifier carry it as ``copy_text``;
+the panel gives both copy-to-clipboard buttons.
 """
 
 import itertools
+import shlex
 
 from osviz import display
 from osviz.display import fmt
@@ -34,15 +37,39 @@ def _status(mapping, value, default="info"):
     return mapping.get(value) or mapping.get(str(value).upper()) or default
 
 
+# Row keys whose value is a resource ID (or host name) worth a copy button.
+COPY_KEYS = frozenset({"id", "port", "router", "user", "project", "subnet pool", "segment",
+                       "flavor", "hostname", "host", "compute host", "bound host", "libvirt name"})
+
+
+def _identifier(value):
+    """``value`` if it is a single token (an ID or host name) that can be copied, else None."""
+    if isinstance(value, str) and value and not any(c.isspace() for c in value):
+        return value
+    return None
+
+
 def _rows(pairs):
-    """Key/value rows from ``(key, value)`` pairs, leaving out empty values."""
+    """Key/value rows from ``(key, value)`` or ``(key, value, copy)`` tuples, leaving out empty values.
+
+    ``copy`` is the text for the row's copy button; by default the value itself
+    when the key is in COPY_KEYS and the value is a single token.
+    """
     out = []
-    for key, value in pairs:
+    for key, value, *copy in pairs:
         if value in (None, "", [], {}):
             continue
         text, pre = fmt(value, key)
-        out.append({"key": key, "value": text, "pre": pre or "\n" in text})
+        copy = _identifier(copy[0]) if copy else _identifier(value) if key in COPY_KEYS else None
+        out.append({"key": key, "value": text, "pre": pre or "\n" in text, "copy_text": copy})
     return out
+
+
+def cli(*args):
+    """The ``openstack`` command line for ``args`` (shell-quoted), or None if an argument is missing."""
+    if any(a in (None, "") for a in args):
+        return None
+    return "openstack " + " ".join(shlex.quote(str(a)) for a in args)
 
 
 def _short(uuid):
@@ -63,9 +90,10 @@ class _Builder:
 
     # -- building blocks ------------------------------------------------------
 
-    def pop(self, kind, title, *sections):
+    def pop(self, kind, title, *sections, cli=()):
+        """A popup; ``cli`` lists commands (from :func:`cli`) that show the same details."""
         pop = {"id": f"pop-{next(self._ids)}", "kind": kind, "title": title,
-               "sections": [s for s in sections if s], "links": []}
+               "cli": [c for c in cli if c], "sections": [s for s in sections if s], "links": []}
         self.pops.append(pop)
         return pop["id"]
 
@@ -83,6 +111,9 @@ class _Builder:
     @staticmethod
     def raw_section(data, skip=()):
         rows = display.rows(data, skip=frozenset(skip))
+        for row in rows:  # IDs (id, network_id, ...) get copy buttons
+            value = data.get(row["key"])
+            row["copy_text"] = _identifier(value) if row["key"] == "id" or row["key"].endswith("_id") else None
         return {"title": "All fields", "raw": rows} if rows else None
 
     @staticmethod
@@ -135,7 +166,7 @@ class _Builder:
                 ("power state", POWER_STATES.get(power, power)),
                 ("vm state", s.get("OS-EXT-STS:vm_state")), ("task state", s.get("OS-EXT-STS:task_state")),
                 ("project", f"{project.get('name')} ({project.get('id')})" if project.get("name")
-                 else project.get("id")),
+                 else project.get("id"), project.get("id")),
                 ("user", s.get("user_id")),
                 ("availability zone", s.get("OS-EXT-AZ:availability_zone")),
                 ("compute host", s.get("OS-EXT-SRV-ATTR:host")),
@@ -148,6 +179,7 @@ class _Builder:
             ]),
             self.table_section("Addresses", ["Network", "Address", "Type", "MAC"], addresses),
             self.raw_section(s, skip=("flavor", "addresses", "security_groups")),
+            cli=[cli("server", "show", s["id"])],
         )
         chips = []
         if flavor_name:
@@ -162,11 +194,13 @@ class _Builder:
                     ("id", flavor.get("id")),
                 ]),
                 self.rows_section("Extra specs", sorted((flavor.get("extra_specs") or {}).items())),
+                cli=[cli("flavor", "show", flavor.get("id") or flavor_name)],
             ), title="Flavor"))
         if image:
             chips.append(self.chip(image.get("name") or f"image {_short(image['id'])}", "info", self.pop(
                 "Image", image.get("name") or image["id"],
-                self.rows_section("Image", [("name", image.get("name")), ("id", image["id"])])), title="Image"))
+                self.rows_section("Image", [("name", image.get("name")), ("id", image["id"])]),
+                cli=[cli("image", "show", image["id"])]), title="Image"))
         else:
             chips.append(self.chip("boot from volume", "info", title="Image"))
         status = s.get("status")
@@ -193,10 +227,10 @@ class _Builder:
                 self.rows_section("Floating IP", [
                     ("address", fip.get("floating_ip_address")), ("fixed address", fip.get("fixed_ip_address")),
                     ("status", fip.get("status")),
-                    ("network", self._net(fip.get("floating_network_id"))),
+                    ("network", self._net(fip.get("floating_network_id")), fip.get("floating_network_id")),
                     ("router", fip.get("router_id")), ("id", fip.get("id")),
                     ("dns", ".".join(x for x in (fip.get("dns_name"), fip.get("dns_domain")) if x) or None),
-                ]))))
+                ]), cli=[cli("floating", "ip", "show", fip.get("id") or fip.get("floating_ip_address"))])))
         if p.get("port_security_enabled") is False:
             chips.append(self.chip("port security off", "warn",
                                    title="Security groups and anti-spoofing are not applied to this port"))
@@ -212,7 +246,7 @@ class _Builder:
             self.rows_section("Port", [
                 ("id", p.get("id")), ("name", p.get("name")), ("status", p.get("status")),
                 ("admin state", "up" if p.get("admin_state_up") is not False else "down"),
-                ("MAC", p.get("mac_address")), ("network", self._net(p.get("network_id"))),
+                ("MAC", p.get("mac_address")), ("network", self._net(p.get("network_id")), p.get("network_id")),
                 ("bound host", p.get("binding:host_id")), ("vif type", p.get("binding:vif_type")),
                 ("vnic type", vnic), ("port security", p.get("port_security_enabled")),
                 ("security groups", ", ".join(self.sg_names.get(g) or g for g in p.get("security_groups") or [])),
@@ -221,6 +255,7 @@ class _Builder:
             self.table_section("Fixed IPs", ["Address", "Subnet"], fixed),
             self.table_section("Allowed address pairs", ["Address", "MAC"], pairs),
             self.raw_section(p, skip=("floating_ips",)),
+            cli=[cli("port", "show", p["id"])],
         )
         status = "off" if p.get("admin_state_up") is False else _status(NEUTRON_STATUS, p.get("status"))
         return self.node("port", "Port", p["id"], title, p.get("mac_address") or "", status,
@@ -266,6 +301,8 @@ class _Builder:
                                ["CIDR", "Name", "Gateway"],
                                [[s.get("cidr"), s.get("name") or "", s.get("gateway_ip") or ""] for s in others]),
             self.raw_section(n, skip=("subnets", "dhcp_ports", "dhcp_agents")),
+            cli=[cli("network", "show", n["id"]), cli("network", "agent", "list", "--network", n["id"]),
+                 cli("subnet", "list", "--network", n["id"])],
         )
         status = "off" if n.get("admin_state_up") is False else _status(NEUTRON_STATUS, n.get("status"))
         sub = " · ".join(x for x in (f"{ntype} {seg}" if ntype and seg is not None else ntype,
@@ -286,8 +323,9 @@ class _Builder:
             ip = next((ip.get("ip_address") for ip in p.get("fixed_ips") or [] if ip.get("subnet_id") == s["id"]), None)
             pop = self.pop("DHCP port", host or p["id"], self.rows_section("DHCP port", [
                 ("host", host or "not visible (admin only)"), ("address", ip), ("status", p.get("status")),
-                ("port", p.get("id")), ("device", p.get("device_id")),
-            ]), self.rows_section("DHCP agent", self._agent_pairs(agent)) if agent else None)
+                ("port", p.get("id")), ("device", p.get("device_id"), p.get("device_id")),
+            ]), self.rows_section("DHCP agent", self._agent_pairs(agent)) if agent else None,
+                cli=[cli("port", "show", p["id"]), cli("network", "agent", "show", (agent or {}).get("id"))])
             status = self._agent_status(agent) if agent else _status(NEUTRON_STATUS, p.get("status"))
             hosts.append((f"DHCP {host or ip or _short(p['id'])}", status, pop))
         if not ports and s.get("enable_dhcp"):
@@ -302,7 +340,8 @@ class _Builder:
                 "DHCP", s.get("cidr"), self.text_section(
                     "No DHCP agent found",
                     "DHCP is enabled but no Neutron DHCP port or agent is visible. With OVN, DHCP is "
-                    "answered by the instance's own compute node; otherwise listing agents needs admin."))))
+                    "answered by the instance's own compute node; otherwise listing agents needs admin."),
+                cli=[cli("network", "agent", "list", "--network", network["id"])])))
         pools = [[p.get("start"), p.get("end")] for p in s.get("allocation_pools") or []]
         routes = [[r.get("destination"), r.get("nexthop")] for r in s.get("host_routes") or []]
         pop = self.pop(
@@ -319,6 +358,7 @@ class _Builder:
             self.table_section("Allocation pools", ["Start", "End"], pools),
             self.table_section("Host routes", ["Destination", "Next hop"], routes),
             self.raw_section(s),
+            cli=[cli("subnet", "show", s["id"])],
         )
         sub = " · ".join(x for x in (s.get("name"), f"gw {s['gateway_ip']}" if s.get("gateway_ip") else None) if x)
         return self.node("subnet", f"Subnet · IPv{s.get('ip_version') or '?'}", s["id"], s.get("cidr"), sub,
@@ -346,7 +386,8 @@ class _Builder:
 
     def _agent_pop(self, agent):
         return self.pop(agent.get("agent_type") or "Agent", agent.get("host"),
-                        self.rows_section("Agent", self._agent_pairs(agent)))
+                        self.rows_section("Agent", self._agent_pairs(agent)),
+                        cli=[cli("network", "agent", "show", agent.get("id"))])
 
     # -- routers --------------------------------------------------------------
 
@@ -375,14 +416,15 @@ class _Builder:
                         "Gateway port", host, self.rows_section("Gateway port", [
                             ("host", host), ("status", p.get("status")), ("port", p.get("id")),
                             ("addresses", [ip.get("ip_address") for ip in p.get("fixed_ips") or []]),
-                        ]))))
+                        ]), cli=[cli("port", "show", p.get("id"))])))
         chips = self.host_chips(hosts)
         if not hosts:
             chips.append(self.chip("host unknown", "info", self.pop("Router host", r.get("name") or r["id"],
                 self.text_section("Where the router runs is not visible",
                                   "No L3 agent hosts this router and its gateway port has no bound host. "
                                   "Listing L3 agents and port bindings needs admin; a router with no "
-                                  "gateway has no gateway port."))))
+                                  "gateway has no gateway port."),
+                cli=[cli("network", "agent", "list", "--router", r["id"], "--long")])))
         badges = [{"text": r.get("status") or "?", "status": _status(NEUTRON_STATUS, r.get("status"))}]
         if r.get("ha"):
             badges.append({"text": "HA", "status": "info"})
@@ -403,13 +445,15 @@ class _Builder:
                 ("L3 agents", None if r.get("l3_agents") is not None else "not visible (admin only)"),
             ]),
             self.rows_section("External gateway", [
-                ("network", self._net(gw.get("network_id"))), ("addresses", gw_ips),
+                ("network", self._net(gw.get("network_id")), gw.get("network_id")), ("addresses", gw_ips),
                 ("SNAT", gw.get("enable_snat")),
             ]) if gw else self.text_section("External gateway", "None: this router has no gateway."),
             self.table_section("Interfaces on the instance's networks",
                                ["Network", "Subnet", "Address", "Kind"], ifaces),
             self.table_section("Static routes", ["Destination", "Next hop"], routes),
             self.raw_section(r, skip=("interfaces", "l3_agents", "gateway_ports", "external_gateway_info")),
+            cli=[cli("router", "show", r["id"]), cli("network", "agent", "list", "--router", r["id"], "--long"),
+                 cli("port", "list", "--router", r["id"], "--long")],
         )
         sub = f"gw {gw_net} {', '.join(gw_ips)}".strip() if gw else "no external gateway"
         status = "off" if r.get("admin_state_up") is False else _status(NEUTRON_STATUS, r.get("status"))
@@ -434,6 +478,8 @@ class _Builder:
             ]),
             self.table_section("Rules", ["Direction", "Ether", "Protocol", "Ports", "Remote", "Description"],
                                rows, empty="No rules: all traffic is blocked."),
+            cli=[cli("security", "group", "show", g["id"]),
+                 cli("security", "group", "rule", "list", g["id"], "--long")],
         )
         ingress = sum(1 for x in rules if x.get("direction") == "ingress")
         sub = f"{ingress} ingress · {len(rules) - ingress} egress rule(s)"
@@ -500,6 +546,7 @@ class _Builder:
                 ("details", None if self.t.get("hypervisor") else "unavailable"),
             ]),
             self.raw_section(hv, skip=("servers", "cpu_info")) if hv else None,
+            cli=[cli("hypervisor", "show", hv.get("id") or hostname)],
         )
         badges = []
         if state:
@@ -513,7 +560,8 @@ class _Builder:
         s = self.t["server"]
         if v.get("error"):
             pop = self.pop("Volume", v["id"], self.text_section(
-                "Volume details unavailable", "Cinder did not return this volume (see the warnings)."))
+                "Volume details unavailable", "Cinder did not return this volume (see the warnings)."),
+                cli=[cli("volume", "show", v["id"])])
             return self.node("volume", "Volume", v["id"], _short(v["id"]), "details unavailable", "info",
                              [], [], pop)
         mine = next((a for a in v.get("attachments") or [] if a.get("server_id") == s["id"]), {})
@@ -542,6 +590,7 @@ class _Builder:
                 ("created", v.get("created_at")), ("description", v.get("description")),
             ]),
             self.raw_section(v, skip=("attachments", "links")),
+            cli=[cli("volume", "show", v["id"])],
         )
         sub = " · ".join(x for x in (f"{v['size']} GiB" if v.get("size") is not None else None,
                                      v.get("volume_type"), device) if x)
