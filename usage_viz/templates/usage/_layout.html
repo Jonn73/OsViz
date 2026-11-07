@@ -6,6 +6,7 @@
   <title>{% block title %}{% endblock %} · Usage · OpenStack Visualiser</title>
   <link rel="stylesheet" href="{{ url_for('static', filename='osviz.css') }}">
   <link rel="stylesheet" href="{{ url_for('usage.static', filename='usage.css') }}">
+  <script>document.documentElement.classList.add("js");</script>
 </head>
 <body>
   {% include "osviz/_nav.html" %}
@@ -48,6 +49,7 @@
     </header>
     <div class="usage-panel-body"></div>
   </aside>
+  <script src="{{ url_for('static', filename='copy.js') }}"></script>
   <script src="{{ url_for('usage.static', filename='usage.js') }}"></script>
 </body>
 </html>

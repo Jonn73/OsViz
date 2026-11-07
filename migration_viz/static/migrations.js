@@ -53,6 +53,7 @@
           // A 502 still carries the table fragment with the error message.
           if (!r.ok && html.indexOf("alert") < 0) throw new Error("HTTP " + r.status);
           box.innerHTML = html;
+          if (window.osvizCopy) window.osvizCopy.refresh(box);  // keep the copied ID marked
           last = Date.now();
           syncClock();
           tick();

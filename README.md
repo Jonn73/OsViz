@@ -441,6 +441,13 @@ the load balancer's topology from top to bottom:
 | Health monitor | Details                                                |
 | Member         | Details, Instance, Instance details, Port, plus a Horizon link if `OSVIZ_HORIZON_URL` is set |
 
+Each section in the panel starts with the **OpenStack CLI** commands that
+print the same details, such as `openstack loadbalancer listener show <id>`,
+`openstack loadbalancer member show <pool> <member>` or `openstack server
+show <id>` for a member's instance. Each command, and each ID and host name in
+the details (`id`, every `*_id` field, hosts and hypervisors), has a **copy**
+button that works as in [Instance Search](#instance-search).
+
 How a lookup works:
 
 1. The input must be an IP address or a valid DNS name. Names are resolved,
@@ -477,7 +484,11 @@ which is always last.
   (with the disabled reason), host IP, zone, type, vCPU/RAM/disk usage,
   instance count and any other aggregates the host is in. Clicking a row
   shows the full hypervisor record, the compute service, CPU info and the
-  instances on it.
+  instances on it, with the **OpenStack CLI** commands that show the same
+  (`openstack hypervisor show`, `openstack compute service list --host`,
+  `openstack server list --all-projects --host`). An aggregate's details start
+  with `openstack aggregate show <id>`. Commands, IDs and instance UUIDs have
+  **copy** buttons, as in [Instance Search](#instance-search).
 * **Hypervisors in more than one aggregate** lists every host that belongs
   to several aggregates. Each aggregate name opens that aggregate at that
   hypervisor.
@@ -509,8 +520,13 @@ Served at `/usage/`, with three views:
   **hypervisor is a link** that opens a floating frame with that
   hypervisor's details:
   * its state, aggregates, vCPUs against its limit, and RAM and disk allocated
+  * the **OpenStack CLI** commands that show the same (`openstack hypervisor
+    show`, `openstack server list --all-projects --host <host> --long`)
   * a flavour summary
   * every instance on it
+
+  The commands and the instance and project IDs have **copy** buttons, as in
+  [Instance Search](#instance-search).
 
   Drag the frame by its header, resize it from its corner, and close it with
   × or Esc. **Open as page ↗** shows the same details at
@@ -852,6 +868,8 @@ logs for the instance UUID (as Text), from 15 minutes before the migration
 started to 15 minutes after it last changed, or until now while it is still
 running or queued.
 
+Each instance UUID has a **copy** button, as in [Instance Search](#instance-search);
+the highlight of the one you copied survives the refreshes.
 An instance deleted since its migration shows "not found (deleted?)".
 Instance names are cached for an hour, so each refresh makes one Nova call,
 plus one per instance it hasn't seen before. `GET /migrations/api/migrations`

@@ -1,4 +1,4 @@
-{% from "osviz/_copy.html" import copy_button %}
+{% from "osviz/_copy.html" import copy_button, cli_lines %}
 {# A diagram card: only kind, badges, title, subtitle and chips are on screen; the rest
    opens in the side panel on click (data-pop names a <template> rendered by pop()). #}
 {% macro card(n) -%}
@@ -31,12 +31,7 @@
 <template id="{{ p.id }}">
   <div class="pop-kind">{{ p.kind }}</div>
   <div class="pop-title">{{ p.title }}</div>
-  {% if p.cli %}
-  <div class="pop-cli">
-    <div class="section-title">OpenStack CLI</div>
-    {% for c in p.cli %}<div class="cli-line">{{ copy_button(c, "command") }}<code>{{ c }}</code></div>{% endfor %}
-  </div>
-  {% endif %}
+  {{ cli_lines(p.cli) }}
   {% for s in p.sections %}
   {% if s.raw %}
   <details class="pop-raw">

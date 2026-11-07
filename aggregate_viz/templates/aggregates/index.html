@@ -1,3 +1,4 @@
+{% from "osviz/_copy.html" import copy_button, cli_lines %}
 {% macro bar(u, label) -%}
   {%- if u -%}
   <div class="usage" title="{{ label }}: {{ u.text }}">
@@ -9,7 +10,7 @@
 {%- endmacro %}
 {% macro kv(rows_) -%}
   <table class="kv">
-    {% for r in rows_ %}<tr><th>{{ r.key }}</th><td>{% if r.pre %}<pre>{{ r.value }}</pre>{% else %}{{ r.value }}{% endif %}</td></tr>{% endfor %}
+    {% for r in rows_ %}<tr><th>{{ r.key }}</th><td>{% if r.copy_text %}{{ copy_button(r.copy_text) }}{% endif %}{% if r.pre %}<pre>{{ r.value }}</pre>{% else %}{{ r.value }}{% endif %}</td></tr>{% endfor %}
   </table>
 {%- endmacro %}
 <!doctype html>
@@ -99,6 +100,7 @@
           {% endif %}
           <button type="button" class="ghost close-detail">Close</button>
         </div>
+        {{ cli_lines(g.cli) }}
         {% if g.metadata or g.details %}
         <div class="agg-meta">
           {% if g.metadata %}
@@ -143,6 +145,7 @@
               </tr>
               <tr class="hv-details" id="{{ r.dom_id }}">
                 <td colspan="{{ 12 if view.usage_known else 9 }}">
+                  {{ cli_lines(r.cli) }}
                   <div class="hv-details-grid">
                     <div><div class="section-title">Hypervisor</div>{{ kv(r.details) }}</div>
                     <div>
@@ -153,7 +156,7 @@
                       <div class="section-title">Instances ({{ r.servers|length if r.servers_known else "unknown" }})</div>
                       {% if r.servers %}
                       <table class="kv servers">
-                        {% for s in r.servers %}<tr><th>{{ s.name or "—" }}</th><td class="mono">{{ s.uuid }}</td></tr>{% endfor %}
+                        {% for s in r.servers %}<tr><th>{{ s.name or "—" }}</th><td class="mono">{% if s.uuid %}{{ copy_button(s.uuid, "instance ID") }}{% endif %}{{ s.uuid }}</td></tr>{% endfor %}
                       </table>
                       {% elif r.servers_known %}<p class="empty">No instances.</p>
                       {% else %}<p class="empty">This cloud's API does not list instances per hypervisor.</p>{% endif %}
@@ -211,6 +214,7 @@
       </section>
     {% endif %}
   </main>
+  <script src="{{ url_for('static', filename='copy.js') }}"></script>
   <script src="{{ url_for('aggregates.static', filename='aggregates.js') }}"></script>
 </body>
 </html>

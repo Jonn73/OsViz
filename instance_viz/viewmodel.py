@@ -11,10 +11,9 @@ the panel gives both copy-to-clipboard buttons.
 """
 
 import itertools
-import shlex
 
 from osviz import display
-from osviz.display import fmt
+from osviz.display import cli, fmt, identifier as _identifier
 
 SERVER_STATUS = {
     "ACTIVE": "ok", "ERROR": "bad", "DELETED": "off", "SOFT_DELETED": "off",
@@ -42,13 +41,6 @@ COPY_KEYS = frozenset({"id", "port", "router", "user", "project", "subnet pool",
                        "flavor", "hostname", "host", "compute host", "bound host", "libvirt name"})
 
 
-def _identifier(value):
-    """``value`` if it is a single token (an ID or host name) that can be copied, else None."""
-    if isinstance(value, str) and value and not any(c.isspace() for c in value):
-        return value
-    return None
-
-
 def _rows(pairs):
     """Key/value rows from ``(key, value)`` or ``(key, value, copy)`` tuples, leaving out empty values.
 
@@ -63,13 +55,6 @@ def _rows(pairs):
         copy = _identifier(copy[0]) if copy else _identifier(value) if key in COPY_KEYS else None
         out.append({"key": key, "value": text, "pre": pre or "\n" in text, "copy_text": copy})
     return out
-
-
-def cli(*args):
-    """The ``openstack`` command line for ``args`` (shell-quoted), or None if an argument is missing."""
-    if any(a in (None, "") for a in args):
-        return None
-    return "openstack " + " ".join(shlex.quote(str(a)) for a in args)
 
 
 def _short(uuid):
@@ -110,10 +95,7 @@ class _Builder:
 
     @staticmethod
     def raw_section(data, skip=()):
-        rows = display.rows(data, skip=frozenset(skip))
-        for row in rows:  # IDs (id, network_id, ...) get copy buttons
-            value = data.get(row["key"])
-            row["copy_text"] = _identifier(value) if row["key"] == "id" or row["key"].endswith("_id") else None
+        rows = display.rows(data, skip=frozenset(skip))  # IDs (id, network_id, ...) carry copy_text
         return {"title": "All fields", "raw": rows} if rows else None
 
     @staticmethod

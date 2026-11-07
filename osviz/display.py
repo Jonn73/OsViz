@@ -1,9 +1,34 @@
 """Value formatting shared by the visualisers' view models."""
 
 import json
+import shlex
 
 FIRST = ("name", "id", "description")
 BYTE_KEYS = frozenset({"bytes_in", "bytes_out"})
+# Fields besides ``id`` and ``*_id`` whose value gets a copy button in rows().
+COPY_FIELDS = frozenset({"uuid", "host", "hypervisor_hostname", "binding:host_id", "compute_host",
+                         "OS-EXT-SRV-ATTR:host", "OS-EXT-SRV-ATTR:hypervisor_hostname"})
+
+
+def identifier(value):
+    """``value`` as text if it is one token (an ID or host name) worth copying, else None."""
+    if isinstance(value, int) and not isinstance(value, bool):
+        return str(value)
+    if isinstance(value, str) and value and not any(c.isspace() for c in value):
+        return value
+    return None
+
+
+def copyable(key):
+    """Whether a raw API field holds an identifier: ``id``, ``*_id`` or one of COPY_FIELDS."""
+    return key == "id" or key.endswith("_id") or key in COPY_FIELDS
+
+
+def cli(*args):
+    """The ``openstack`` command line for ``args`` (shell-quoted), or None if an argument is missing."""
+    if any(a in (None, "") for a in args):
+        return None
+    return "openstack " + " ".join(shlex.quote(str(a)) for a in args)
 
 
 def human_bytes(n):
@@ -34,7 +59,10 @@ def fmt(value, key=None):
 
 
 def rows(data, skip=frozenset(), first=FIRST):
-    """Key/value rows ``[{key, value, pre}]`` for a resource dict, identity fields first."""
+    """Key/value rows ``[{key, value, pre, copy_text}]`` for a resource dict, identity fields first.
+
+    ``copy_text`` is the value of an identifier field (see :func:`copyable`), for a copy button.
+    """
     if not data:
         return []
     keys = [k for k in first if k in data]
@@ -42,5 +70,6 @@ def rows(data, skip=frozenset(), first=FIRST):
     out = []
     for key in keys:
         text, pre = fmt(data[key], key)
-        out.append({"key": key, "value": text, "pre": pre})
+        out.append({"key": key, "value": text, "pre": pre,
+                    "copy_text": identifier(data[key]) if copyable(key) else None})
     return out

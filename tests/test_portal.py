@@ -95,3 +95,16 @@ def test_static_urls_change_when_the_file_changes(tmp_path, monkeypatch):
     values = {"filename": "x.js", "v": "pinned"}
     static_version(app, "static", values)
     assert values["v"] == "pinned"
+
+
+def test_display_identifiers_and_cli():
+    from osviz import display
+
+    assert display.identifier("a1b2") == "a1b2" and display.identifier(7) == "7"
+    assert display.identifier("two words") is None and display.identifier(True) is None
+    assert display.identifier("") is None and display.identifier(["x"]) is None
+    rows = {r["key"]: r["copy_text"] for r in display.rows(
+        {"id": "x1", "network_id": "n1", "name": "web 1", "status": "ACTIVE", "host": "c1", "port_id": None})}
+    assert rows == {"id": "x1", "network_id": "n1", "name": None, "status": None, "host": "c1", "port_id": None}
+    assert display.cli("server", "show", "x y") == "openstack server show 'x y'"
+    assert display.cli("server", "show", None) is None

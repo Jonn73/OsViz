@@ -82,13 +82,19 @@ Document new variables there and in the README.
 - Static files are cached by browsers for an hour (`SEND_FILE_MAX_AGE_DEFAULT`), so `static_version()`
   (a `url_defaults` hook) adds `?v=<file mtime>` to every `url_for('static' | '<tool>.static', ...)`. A
   changed JS/CSS file therefore gets a new URL at once. Always link static files with `url_for`.
-- `display.py`: `fmt()` and `rows()` for key/value tables.
-- Copy-to-clipboard buttons: `templates/osviz/_copy.html` `copy_button(text, what)` (inline SVG icon
+- `display.py`: `fmt()` and `rows()` for key/value tables. `rows()` adds `copy_text` for identifier
+  fields (`copyable()`: `id`, `*_id`, `COPY_FIELDS`; value from `identifier()`, a single token).
+  `cli(*args)` gives a shell-quoted `openstack ...` command, or None if an argument is missing.
+- Copy-to-clipboard buttons, used in every tool's details panes: `templates/osviz/_copy.html`
+  `copy_button(text, what)` and `cli_lines(commands)` (the "OpenStack CLI" block that shows the commands
+  printing the same details as a pane, each with a button; `.cli*` in `osviz.css`) (inline SVG icon
   `_copy_icon.html`, `fill="currentColor"`), `static/copy.js` (delegated clicks, clipboard API with an
   `execCommand` fallback outside secure contexts, creates `#copy-status` for screen readers) and the
   `.copy` rules in `osviz.css` (hidden unless `html.js`). Feedback is only the background: buttons whose
   text was copied last keep `.in-clipboard`, a failure flashes `.failed`; never change the button's
-  content. Content added later (cloned templates) calls `window.osvizCopy.refresh(root)`.
+  content. Content added later (cloned templates, fetched fragments, refreshed tables) calls
+  `window.osvizCopy.refresh(root)`. Every kv macro renders `r.copy_text`; keep it on hand-built rows. Put
+  buttons in panes, never inside a clickable card or row (the click would also toggle it).
 - `static/loading.js` (loaded by `_nav.html`, so on every page): a `window`-level click/submit listener
   that runs after the page's own handlers and skips anything `defaultPrevented`. It shows a loading
   overlay 250 ms into same-site navigation. The message comes from the nearest `data-loading`
@@ -122,6 +128,8 @@ sub-path.
   become `missing_hosts`. `multi` lists hypervisors whose host is in 2+ aggregates. Each entry links
   to `{dom_id, row_id}` per aggregate, which `aggregates.js` `openAt()` uses to select the card and
   expand that row.
+- Groups and hypervisor rows carry `cli` (`aggregate show`; `hypervisor show`, `compute service list
+  --host`, `server list --all-projects --host`), rendered by `cli_lines` in the detail panes.
 - `static/aggregates.js`: single-selection cards, expandable rows, filter, and hash sync. Under
   `html.js`, CSS hides unselected `.agg-detail` and closed `.hv-details`.
 
@@ -147,7 +155,9 @@ otherwise `running` or `idle`. `POST /refresh` uses `since = asked = now`, so ol
 URL timestamps are rounded **down** (`_stamp()`).
 
 Hypervisor details: `Snapshot.hypervisor_slug()` and `hypervisor_by_slug()` (cached per snapshot, never
-written to the cache file) and `model.flavor_summary()` feed `templates/usage/_hypervisor.html`. That
+written to the cache file) and `model.flavor_summary()` feed `templates/usage/_hypervisor.html` (via `hypervisor_context()`, which also
+gives `cli`, the `hypervisor show`/`server list --host` commands; `usage.js` calls `osvizCopy.refresh()`
+after inserting the fragment; `_layout.html` adds `html.js` so the copy buttons show). That
 template is rendered as a page (`/usage/hypervisors/<slug>`) and as a fragment
 (`/usage/hypervisors/<slug>/panel`, which never waits for a collection: it returns 202 with a message
 and starts one). The fragment goes into the layout's `#usage-panel`. In `flavor_type.html`, links are
@@ -177,10 +187,10 @@ Same `backend → viewmodel → template + JS` flow and API-name dicts as the Oc
   `hypervisor_hostname_pattern` (microversion ≤ 2.87) and matched exactly. Everything after the server
   and its ports goes through `optional()`, so a failure becomes one warning per label.
   `SERVER_HIDDEN` strips `user_data` and `adminPass`.
-- Popups carry `cli` (`viewmodel.cli(*args)` → shell-quoted `openstack ...`, None if an argument is
-  missing), shown at the top of the panel with copy buttons. Rows carry `copy_text`: `_rows()` takes
-  `(key, value)` or `(key, value, copy)`; by default a single-token value of a `COPY_KEYS` key, and in
-  `raw_section()` `id`/`*_id` fields. `instance.js` calls `osvizCopy.refresh(panelBody)` after cloning.
+- Popups carry `cli` (`display.cli()` commands), shown at the top of the panel by `cli_lines`. Rows
+  carry `copy_text`: `_rows()` takes `(key, value)` or `(key, value, copy)`; by default a single-token
+  value of a `COPY_KEYS` key (raw sections get it from `display.rows()`). `instance.js` calls
+  `osvizCopy.refresh(panelBody)` after cloning.
 - `viewmodel.build()`: cards keep little on screen (kind, title, `sub`, badges, chips). Their details
   go in popups (`pops`, shown in the side panel: sections of `rows`, `table`, `text` or collapsed `raw`), rendered once each as
   `<template id="pop-N">` and referenced by `pop_id`. Chips (L3/DHCP hosts, FIPs, flavor) can have
@@ -235,6 +245,7 @@ Same `backend → viewmodel → template + JS` flow and API-name dicts as the Oc
   `.elapsed[data-since]` (since `created_at`), others show `updated_at - created_at`. When the logs tool is
   enabled, the source cell links to a Text log search for the instance UUID on the source host over
   `log_window()` (`LOG_MARGIN` either side; `to` empty, meaning now, while it runs).
+- Instance UUIDs have copy buttons; `migrations.js` calls `osvizCopy.refresh()` after each swap.
 - `/migrations/table` renders only `_table.html`, which `index.html` also includes. `migrations.js`
   swaps it in every `REFRESH_SECONDS` (paused while the tab is hidden), ticks the timers every second
   using the server clock (`data-server-now`, to correct browser clock skew), and keeps a 502's error
@@ -320,6 +331,10 @@ plain dicts:
   `subnet_id` if set) and then the Nova server for `compute:*` or `baremetal:*` owners. Servers are
   cached per lookup, and `SERVER_HIDDEN` strips `user_data` and `adminPass`. Per-member failures use
   `warn_once()`, so a 403 shows as one warning, not one per member.
+- `viewmodel.section(..., cli=[...])`: every section lists the `display.cli()` commands showing the same
+  (`loadbalancer show`, `listener stats show`, `member show <pool> <member>`, `server show`, ...);
+  `_node.html` renders them with `cli_lines` inside the hidden section, so the panel's copy includes them,
+  and `diagram.js` calls `osvizCopy.refresh()` after cloning. `instance_summary()` rows carry `copy_text`.
 - `viewmodel.py`: `build(topology, horizon_url)` produces cards (`node()`), the lb and listener nodes,
   one `groups` entry per pool (pool, health monitor, members) and an `edges` list. Edge kinds are
   `listener`, `default`, `l7`, `direct` (pool not used by any listener), `monitor` and `member`. Pools

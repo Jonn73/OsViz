@@ -138,3 +138,45 @@ def test_details_render_for_floating_panel(client):
     for t in targets:
         assert f'<div class="section" id="{t}" hidden>' in html
     assert "Show all members" in html and "Expand all" not in html
+
+
+# -- copy buttons and CLI commands in the details panel ------------------------------
+
+
+def test_sections_carry_openstack_cli_commands():
+    d = viewmodel.build(MockBackend().lookup(["192.0.2.1"])[0])
+    lb_id = d["id"]
+    lb = {s["id"]: s for s in d["lb"]["sections"]}
+    assert lb["details"]["cli"] == [f"openstack loadbalancer show {lb_id}"]
+    assert lb["stats"]["cli"] == [f"openstack loadbalancer stats show {lb_id}"]
+    assert lb["amphorae"]["cli"] == [f"openstack loadbalancer amphora list --loadbalancer {lb_id}"]
+    listener = d["listeners"][0]
+    lid = listener["dom_id"].removeprefix("listener-")
+    assert listener["sections"][0]["cli"] == [f"openstack loadbalancer listener show {lid}"]
+    group = d["groups"][0]
+    pid = group["pool"]["dom_id"].removeprefix("pool-")
+    assert group["pool"]["sections"][0]["cli"][0] == f"openstack loadbalancer pool show {pid}"
+    member = group["members"][0]
+    mid = member["dom_id"].removeprefix("member-")
+    assert member["sections"][0]["cli"] == [f"openstack loadbalancer member show {pid} {mid}"]
+    # Every section says how to get the same from the CLI, except an instance that wasn't found.
+    for node in (d["lb"], *d["listeners"], *d["pools"], *(m for g in d["groups"] for m in g["members"])):
+        for s in node["sections"]:
+            if s["id"].startswith("instance") and not any(it["heading"] for it in s["items"]):
+                assert s["cli"] == []
+            else:
+                assert s["cli"] and s["cli"][0].startswith("openstack ")
+
+
+def test_identifier_rows_get_copy_buttons(client):
+    d = viewmodel.build(MockBackend().lookup(["192.0.2.1"])[0])
+    details = {r["key"]: r for r in d["lb"]["sections"][0]["items"][0]["rows"]}
+    assert details["id"]["copy_text"] == d["id"]
+    assert details["vip_port_id"]["copy_text"] and details["name"]["copy_text"] is None
+    html = client.get("/octavia/?q=192.0.2.1").get_data(as_text=True)
+    assert f'<button type="button" class="copy" data-copy="{d["id"]}"' in html
+    assert f'data-copy="openstack loadbalancer show {d["id"]}"' in html
+    assert "built-in method" not in html and "/static/copy.js?v=" in html
+    # The buttons live in the hidden sections the panel copies, never on the card face.
+    face = html.split('<nav class="node-links">', 1)[0]
+    assert 'class="copy"' not in face.rsplit('<article', 1)[1]
