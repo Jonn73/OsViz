@@ -30,14 +30,23 @@
   }
 
   // An open Details makes its cell span the whole row (CSS); mark it for browsers without :has(),
-  // and keep the cell in view, since spanning moves it.
+  // and keep the cell in view.
   grid.addEventListener("toggle", function (ev) {
     var details = ev.target;
     if (!details.classList || !details.classList.contains("cell-details")) return;
     var cell = details.closest(".cell");
     cell.classList.toggle("expanded", details.open);
-    if (details.open) cell.scrollIntoView({ block: "nearest" });
+    cell.scrollIntoView({ block: "nearest" });  // spanning (or shrinking back) moves it
   }, true);  // toggle doesn't bubble
+
+  // "Close details" at the end of a long Details: same as clicking its summary.
+  grid.addEventListener("click", function (ev) {
+    var button = ev.target.closest("[data-close-details]");
+    if (!button) return;
+    var details = button.closest("details");
+    details.open = false;
+    details.querySelector("summary").focus();
+  });
 
   input.addEventListener("input", apply);
   input.form.addEventListener("submit", function (ev) {

@@ -576,7 +576,8 @@ numbers (`compute-2` before `compute-10`). Each cell has:
   the full inventory: total, reserved, allocation ratio, capacity, used,
   free, and min unit / max unit / step size. An open Details widens its cell
   to the full width of the grid, so the table fits without scrolling
-  sideways (except on a screen too narrow for it).
+  sideways (except on a screen too narrow for it). **Close details** at its
+  end (or the Details link again) shrinks it back.
 
 The cell's top edge is green for a hypervisor that is up and enabled, amber
 when disabled, red when down, and blue for a resource provider with no Nova

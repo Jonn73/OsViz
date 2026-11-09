@@ -190,7 +190,8 @@ inline handlers.
 - Details (`<details>`, not a clickable card) hold copy buttons and `resource provider show` /
   `inventory list` / `usage show` commands. An open one makes its cell span the grid row
   (`.cell:has(> .cell-details[open])`, plus `.expanded` from a capturing `toggle` listener in
-  `resources.js` for browsers without `:has()`); `table.inv` keeps its natural width.
+  `resources.js` for browsers without `:has()`); `table.inv` keeps its natural width. The
+  `[data-close-details]` button at the end closes it (shown only under `html.js`).
 
 ### Instance tool (`instance_viz/`)
 

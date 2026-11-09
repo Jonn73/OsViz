@@ -104,6 +104,8 @@ def test_page_grid_and_filter(client):
     assert 'id="filter" name="filter" type="search" value=""' in html
     assert "/static/copy.js?v=" in html and "/resources/static/resources.js?v=" in html
     assert "<code>openstack resource provider inventory list " in html and "built-in method" not in html
+    details = html.count('<details class="cell-details">')
+    assert details and html.count('class="details-close" data-close-details') == details
 
     filtered = client.get("/resources/?filter=gpu").get_data(as_text=True)
     cells = re.findall(r'<article class="cell[^>]*data-search="([^"]*)"( hidden)?>', filtered)

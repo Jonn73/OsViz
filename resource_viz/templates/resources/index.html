@@ -108,6 +108,7 @@
             {{ cli_lines(k.cli) }}
             {% if k.resources %}<div class="table-scroll">{{ inventory_table(k.resources) }}</div>{% endif %}
             {% endfor %}
+            <button type="button" class="details-close" data-close-details>Close details</button>
           </details>
           {% endif %}
         </article>

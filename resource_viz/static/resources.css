@@ -94,6 +94,12 @@ main { padding: 16px 24px 48px; }
 .cell-details { margin-top: 8px; font-size: 12px; }
 .cell-details summary { cursor: pointer; color: var(--accent); font-size: 12px; }
 .cell-details .kv, .cell-details .cli { max-width: 900px; }
+.details-close { display: none; }  /* needs resources.js */
+.js .details-close {
+  display: inline-block; margin-top: 10px; padding: 4px 12px; font: inherit; font-size: 12px; cursor: pointer;
+  color: var(--accent); background: transparent; border: 1px solid var(--border); border-radius: 6px;
+}
+.js .details-close:hover, .js .details-close:focus-visible { border-color: var(--accent); }
 .table-scroll { overflow-x: auto; }
 .kv { width: 100%; border-collapse: collapse; font-size: 12px; margin-top: 6px; }
 .kv th, .kv td { text-align: left; vertical-align: top; padding: 3px 6px 3px 0; border-bottom: 1px solid var(--border); }
