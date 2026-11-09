@@ -6,11 +6,16 @@ and an overcommitted hypervisor, a down and a disabled one, a GPU host with
 nested vGPU providers, an Ironic node with a custom resource class, a shared
 storage provider with no hypervisor, a hypervisor with no resource provider,
 and a provider whose inventory couldn't be read.
+
+The instance lists (each hypervisor name's link) include the instance tool's
+demo instances, so their links open there: ``app`` on compute-1, the other
+``app`` on compute-2 and ``web-01`` on compute-3.
 """
 
 import copy
 import time
 
+from instance_viz.mock import _APP_A, _APP_B, _WEB01
 from osviz import mock_delay
 
 
@@ -83,10 +88,47 @@ def inventory():
             "warnings": ["Could not read the inventory or usage of 1 resource provider(s): compute-13.example.com"]}
 
 
+IMAGE_UBUNTU, IMAGE_GONE = "1a2b3c4d-0000-4000-8000-0000000000aa", "1a2b3c4d-0000-4000-8000-0000000000bb"
+IMAGES = {IMAGE_UBUNTU: "ubuntu-24.04", IMAGE_GONE: None}  # None: deleted, so only the ID is known
+
+
+def _server(sid, name, host, nets, status="ACTIVE", image=IMAGE_UBUNTU, flavor="m1.large"):
+    return {"id": sid, "name": name, "status": status, "OS-EXT-SRV-ATTR:host": host,
+            "addresses": {net: [{"addr": a, "version": 6 if ":" in a else 4} for a in addrs]
+                          for net, addrs in nets.items()},
+            "image": {"id": image} if image else "", "flavor": {"original_name": flavor}}
+
+
+def _extra(n, host, nets=None, **kw):
+    nets = {"app-net": [f"10.20.1.{n}"]} if nets is None else nets
+    return _server(f"c0c0c0c0-0000-4000-8000-{n:012d}", f"worker-{n:02d}", host, nets, **kw)
+
+
+SERVERS = {
+    "compute-1": [_server(_APP_A, "app", "compute-1", {"app-net": ["10.20.0.8"]}),
+                  _extra(1, "compute-1"), _extra(2, "compute-1", status="ERROR", nets={})],
+    "compute-2": [_server(_APP_B, "app", "compute-2", {"db-net": ["10.20.0.8"]}, status="SHUTOFF"),
+                  *(_extra(n, "compute-2", flavor="m1.xlarge") for n in range(3, 9))],
+    "compute-3": [_server(_WEB01, "web-01", "compute-3",
+                          {"app-net": ["10.10.0.15", "fd00:10::15", "203.0.113.40"], "db-net": ["10.30.0.21"]},
+                          image=None),
+                  _extra(9, "compute-3", image=IMAGE_GONE)],
+    "gpu-01": [_extra(n, "gpu-01", flavor="g1.vgpu") for n in range(10, 14)],
+}
+
+
 class MockBackend:
     def inventory(self):
         time.sleep(mock_delay())
         return copy.deepcopy(inventory())
+
+    def instances(self, host):
+        time.sleep(mock_delay())
+        servers = copy.deepcopy(SERVERS.get(host, []))
+        images = {i: IMAGES[i] for i in {(s["image"] or {}).get("id") for s in servers} - {None}}
+        warnings = ["Could not read the name of 1 image(s), so their IDs are shown: 404 Not Found"] \
+            if IMAGE_GONE in images else []
+        return {"host": host, "servers": servers, "images": images, "warnings": warnings}
 
     def reset(self):
         pass

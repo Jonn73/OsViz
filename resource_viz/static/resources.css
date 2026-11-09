@@ -75,6 +75,8 @@ main { padding: 16px 24px 48px; }
 }
 .b-ok { --c: var(--ok); } .b-warn { --c: var(--warn); } .b-bad { --c: var(--bad); } .b-info { --c: var(--info); }
 .cell-name { font-weight: 600; font-size: 15px; overflow-wrap: anywhere; }
+a.cell-name { color: var(--text); text-decoration: none; }
+a.cell-name:hover, a.cell-name:focus-visible { color: var(--accent); text-decoration: underline; }
 .cell-sub { color: var(--muted); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cell-error { color: var(--bad); font-size: 12px; margin: 2px 0; overflow-wrap: anywhere; }
 .bars { display: flex; flex-direction: column; gap: 3px; margin-top: 4px; }
@@ -117,3 +119,16 @@ table.inv th { font-size: 10.5px; text-transform: uppercase; letter-spacing: .04
   .totals .count, .legend .hint-item { margin-left: 0; }
   .grid { grid-template-columns: 1fr; }
 }
+
+/* Instances on one host (/resources/hosts/<host>/instances) */
+.page-title { font-size: 17px; margin: 0 0 10px; display: flex; align-items: center; gap: 6px; }
+.page-title .mono { font-size: 16px; }
+.cli-box { max-width: 760px; margin-bottom: 12px; }
+table.servers { border-collapse: collapse; font-size: 13px; width: 100%; }
+table.servers th, table.servers td {
+  text-align: left; vertical-align: top; padding: 5px 12px 5px 0; border-bottom: 1px solid var(--border);
+}
+table.servers th { font-size: 12px; font-weight: 500; color: var(--muted); }
+table.servers td.mono { overflow-wrap: anywhere; }
+table.servers a { color: var(--accent); }
+.status { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }

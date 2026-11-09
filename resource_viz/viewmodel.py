@@ -172,3 +172,39 @@ def build(inventory, filter_text=""):
         "summary": summary,
         "warnings": list(inventory.get("warnings") or []),
     }
+
+
+# -- instances on one compute host (each hypervisor name links there) --------
+
+SERVER_STATUS = {"ACTIVE": "ok", "ERROR": "bad", "SHUTOFF": "off", "DELETED": "off", "SOFT_DELETED": "off"}
+
+
+def networks(server):
+    """Addresses like the CLI's Networks column: ``net=addr, addr; net2=addr``, networks by name."""
+    return "; ".join(f"{net}=" + ", ".join(a.get("addr") or "?" for a in addrs)
+                     for net, addrs in sorted((server.get("addresses") or {}).items()))
+
+
+def instances(listing):
+    """Rows for the host's instance list (the CLI's columns), sorted by name, then ID."""
+    from .backend import image_id
+
+    images = listing.get("images") or {}
+    rows = []
+    for s in listing.get("servers") or []:
+        image = image_id(s)
+        flavor = s.get("flavor") or {}
+        rows.append({
+            "id": s.get("id"), "name": s.get("name") or "", "status": s.get("status") or "",
+            "state": SERVER_STATUS.get(s.get("status"), "warn"),
+            "networks": networks(s),
+            "image": (images.get(image) or image) if image else "N/A (booted from volume)",
+            "flavor": flavor.get("original_name") or flavor.get("name") or flavor.get("id") or "",
+        })
+    rows.sort(key=lambda r: (natural_key(r["name"]), r["id"] or ""))
+    counts = {}
+    for r in rows:
+        counts[r["status"]] = counts.get(r["status"], 0) + 1
+    return {"host": listing.get("host"), "rows": rows, "warnings": list(listing.get("warnings") or []),
+            "statuses": sorted(counts.items()),
+            "cli": [cli("server", "list", "--all-projects", "--host", listing.get("host"))]}

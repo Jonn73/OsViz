@@ -18,6 +18,12 @@ costs two requests (inventories and usages), made ``WORKERS`` at a time.
 Nova names each compute node's resource provider after the hypervisor and
 gives it the hypervisor's UUID; nested providers (vGPUs, PCI devices,
 bandwidth) hang below it through ``root_provider_uuid``.
+
+:meth:`ResourceBackend.instances` lists the instances on one compute host,
+like ``openstack server list --all-projects --host <host>``::
+
+    {"host": "compute-1", "servers": [server dicts (Nova API names)],
+     "images": {image id: name or None}, "warnings": ["...", ...]}
 """
 
 import concurrent.futures
@@ -74,3 +80,32 @@ class ResourceBackend(Backend):
                 log.info("Hypervisors unavailable: %s", exc)
                 result["warnings"].append(f"Nova hypervisors unavailable, so state and status aren't shown: {exc}")
         return result
+
+    def _image_name(self, image_id):
+        try:
+            return self.conn.image.get_image(image_id).name, None
+        except Exception as exc:  # noqa: BLE001 - a deleted or hidden image only loses its name
+            log.info("Image %s unavailable: %s", image_id, exc)
+            return None, exc
+
+    def instances(self, host):
+        """The instances on compute host ``host`` (all projects), with their images' names."""
+        result = {"host": host, "servers": [], "images": {}, "warnings": []}
+        with self.timed(f"instances on {host}", lambda: f"{len(result['servers'])} instance(s)"):
+            servers = self.conn.compute.servers(details=True, all_projects=True, host=host)
+            result["servers"] = [to_plain(s) for s in servers]
+            ids = sorted({image_id(s) for s in result["servers"]} - {None})
+            with concurrent.futures.ThreadPoolExecutor(max_workers=WORKERS) as pool:
+                looked_up = dict(zip(ids, pool.map(self._image_name, ids)))
+            result["images"] = {i: name for i, (name, _) in looked_up.items()}
+            failed = [exc for _, exc in looked_up.values() if exc]
+            if failed:
+                result["warnings"].append(f"Could not read the name of {len(failed)} image(s), so their IDs are "
+                                          f"shown: {failed[0]}")
+        return result
+
+
+def image_id(server):
+    """The server's image ID, or None when it was booted from a volume."""
+    image = server.get("image")
+    return (image.get("id") or None) if isinstance(image, dict) else None

@@ -77,7 +77,12 @@
               <span class="badge b-{{ 'warn' if c.hypervisor.status == 'disabled' else 'ok' if c.hypervisor.status == 'enabled' else 'info' }}">{{ c.hypervisor.status or "?" }}</span>
             </span>{% endif %}
           </header>
+          {% if c.hypervisor and c.hypervisor.host %}
+          <a class="cell-name" href="{{ url_for('resources.host_instances', host=c.hypervisor.host, filter=filter or None) }}"
+             title="Instances on {{ c.hypervisor.host }} ({{ c.name }})" data-loading="Listing the instances on {{ c.hypervisor.host }}…">{{ c.name }}</a>
+          {% else %}
           <div class="cell-name" title="{{ c.name }}">{{ c.name }}</div>
+          {% endif %}
           {% if c.hypervisor %}
           <div class="cell-sub">{{ [c.hypervisor.type, c.hypervisor.host, c.hypervisor.host_ip] | select | join(" · ") }}</div>
           {% if c.hypervisor.disabled_reason %}<div class="cell-sub reason" title="{{ c.hypervisor.disabled_reason }}">{{ c.hypervisor.disabled_reason }}</div>{% endif %}

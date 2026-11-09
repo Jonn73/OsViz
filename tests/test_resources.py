@@ -191,3 +191,81 @@ def test_backend_failures_become_warnings():
     assert inv["hypervisors"] == []
     assert any("1 resource provider(s): hv1_pgpu" in w for w in inv["warnings"])
     assert any("hypervisors unavailable" in w for w in inv["warnings"])
+
+
+# -- instances on a host (each hypervisor name links there) ----------------------------------
+
+
+def test_instance_rows_follow_the_cli_columns():
+    from resource_viz.mock import IMAGE_GONE
+
+    view = viewmodel.instances(MockBackend().instances("compute-3"))
+    assert [r["name"] for r in view["rows"]] == ["web-01", "worker-09"]
+    web, worker = view["rows"]
+    assert web["networks"] == "app-net=10.10.0.15, fd00:10::15, 203.0.113.40; db-net=10.30.0.21"
+    assert web["image"] == "N/A (booted from volume)" and worker["image"] == IMAGE_GONE  # name unknown: the ID
+    assert web["flavor"] == "m1.large" and web["state"] == "ok"
+    assert view["cli"] == ["openstack server list --all-projects --host compute-3"]
+    rows = viewmodel.instances(MockBackend().instances("compute-1"))["rows"]
+    assert [(r["name"], r["state"], r["image"]) for r in rows][-1] == ("worker-02", "bad", "ubuntu-24.04")
+    assert rows[-1]["networks"] == ""
+    assert viewmodel.instances({"host": "x", "servers": []})["rows"] == []
+
+
+def test_hypervisor_names_link_to_their_instances(client):
+    html = client.get("/resources/?filter=compute").get_data(as_text=True)
+    links = re.findall(r'<a class="cell-name" href="([^"]+)"', html)
+    assert "/resources/hosts/compute-1/instances?filter=compute" in links
+    assert "ceph-shared-pool</div>" in html  # no hypervisor, so no link
+
+    page = create_app(mock=True).test_client().get("/resources/hosts/compute-3/instances")
+    text = page.get_data(as_text=True)
+    assert page.status_code == 200 and "<code>openstack server list --all-projects --host compute-3</code>" in text
+    assert '<a href="/instance/?q=a1b2c3d4-1111-4aaa-8bbb-000000000001"' in text  # the instance tool's view
+    assert 'data-copy="a1b2c3d4-1111-4aaa-8bbb-000000000001"' in text and "Could not read the name of 1 image" in text
+    alone = client.get("/resources/hosts/compute-3/instances").get_data(as_text=True)
+    assert "/instance/?q=" not in alone and ">web-01</td>" in alone  # instance tool disabled: plain names
+    assert "No instances on compute-50." in client.get("/resources/hosts/compute-50/instances").get_data(as_text=True)
+    assert client.get("/resources/hosts/bad%20host/instances").status_code == 404
+    assert client.get("/resources/hosts/-x/instances").status_code == 404
+    data = client.get("/resources/api/hosts/gpu-01/instances").get_json()
+    assert data["host"] == "gpu-01" and len(data["servers"]) == 4
+
+
+def test_host_instances_errors():
+    class Broken(MockBackend):
+        resets = 0
+
+        def instances(self, host):
+            raise RuntimeError("nova is down")
+
+        def reset(self):
+            Broken.resets += 1
+
+    c = create_app(backends={"resources": Broken()}, tools=["resources"]).test_client()
+    r = c.get("/resources/hosts/compute-1/instances")
+    assert r.status_code == 502 and "nova is down" in r.get_data(as_text=True) and Broken.resets == 1
+    assert c.get("/resources/api/hosts/compute-1/instances").status_code == 502
+
+
+def test_backend_lists_instances_with_image_names():
+    pytest.importorskip("openstack")
+    queries = []
+    servers = [{"id": "s1", "name": "a", "image": {"id": "i1"}}, {"id": "s2", "name": "b", "image": {"id": "i2"}},
+               {"id": "s3", "name": "c", "image": ""}]
+
+    def list_servers(**query):
+        queries.append(query)
+        return servers
+
+    def get_image(image_id):
+        if image_id == "i2":
+            raise RuntimeError("404 image gone")
+        return NS(name="ubuntu")
+
+    conn = NS(compute=NS(servers=list_servers), image=NS(get_image=get_image))
+    listing = ResourceBackend(FakeClient(conn)).instances("hv1")
+    assert queries == [{"details": True, "all_projects": True, "host": "hv1"}]
+    assert [s["id"] for s in listing["servers"]] == ["s1", "s2", "s3"]
+    assert listing["images"] == {"i1": "ubuntu", "i2": None}
+    assert listing["warnings"] == ["Could not read the name of 1 image(s), so their IDs are shown: 404 image gone"]

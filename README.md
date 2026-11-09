@@ -84,7 +84,7 @@ what the most demanding **enabled** tool needs.
 |---|---|---|
 | Aggregate Capacity | `admin` | Listing aggregates, hypervisors and compute services is admin-only in Nova's default policy |
 | Hypervisor usage | `admin` | Lists every server in every project, hypervisors, aggregates, Keystone projects and Placement inventories |
-| Resource Inventory | `admin` | Reads every Placement resource provider with its inventories and usages (admin-only in Placement's default policy), and Nova hypervisors for their state |
+| Resource Inventory | `admin` | Reads every Placement resource provider with its inventories and usages (admin-only in Placement's default policy), and Nova hypervisors for their state; each host's instance list needs Nova admin (all projects), and Glance read for image names |
 | Instance Network Visualisation | `reader`, or `admin` for every project | Reads the instance, its ports, networks, subnets, routers, security groups, floating IPs and volumes. A project `reader` only finds its own project's instances, and sees no hypervisor, L3 or DHCP agents, or port bindings (the nodes running routers and DHCP), which are admin-only. |
 | Instance Search | `admin` | Searches Neutron ports and floating IPs and Nova servers in every project; a project `reader` only finds its own project's instances. Owner (user) and project names come from Keystone and are left blank if it refuses. |
 | Migration Status | `admin` | Listing migrations (`os-migrations`) is admin-only in Nova's default policy; instance names need reading servers in every project |
@@ -562,7 +562,8 @@ hypervisor** as a grid of cells, sorted by name with numbers compared as
 numbers (`compute-2` before `compute-10`). Each cell has:
 
 * the hypervisor's name, its state and status from Nova (up or down,
-  enabled or disabled, with the disabled reason), type, compute host and IP
+  enabled or disabled, with the disabled reason), type, compute host and IP.
+  The name links to the **instances on its compute host** (see below).
 * a bar per **resource class** (`VCPU`, `MEMORY_MB` shown in GiB, `DISK_GB`,
   then any others such as `VGPU` or a baremetal `CUSTOM_*` class) with what
   is used against the **capacity**, (total − reserved) × allocation ratio,
@@ -595,6 +596,18 @@ two per provider (inventories and usages), eight at a time, plus one Nova
 call for the hypervisors. A provider that can't be read shows the error in
 its cell, and a refused hypervisor list only loses the state badges.
 `GET /resources/api/inventory` returns the raw data as JSON.
+
+**Instances on a host** (`/resources/hosts/<host>/instances`, opened from a
+hypervisor's name) lists what `openstack server list --all-projects --host
+<host>` lists, with the same columns: ID (with a copy button), name, status,
+networks, image and flavor, sorted by name. Each name links to the
+[instance tool](#instance-network-visualisation)'s view of that instance
+(when that tool is enabled). The command is shown with a copy button, and
+**← All hypervisors** returns to the grid with the same filter. An image whose
+name can't be read (deleted, or no Glance access) shows its ID instead.
+For an Ironic node the compute host is its conductor, so the list has every
+node of that conductor. `GET /resources/api/hosts/<host>/instances` returns
+the raw data as JSON.
 
 ## Instance Network Visualisation
 
