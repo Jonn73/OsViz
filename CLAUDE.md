@@ -194,7 +194,8 @@ inline handlers.
   `[data-close-details]` button at the end closes it (shown only under `html.js`).
 - Each hypervisor's name links to `/resources/hosts/<host>/instances` (`/api/hosts/<host>/instances`;
   `HOST_RE`, else 404): `ResourceBackend.instances(host)` = `compute.servers(details=True,
-  all_projects=True, host=...)` plus image names (`get_image` per unique ID; failures give None and one
+  all_projects=True, compute_host=...)` (**not** `host=`: that is also a `Server` attribute, so the SDK
+  would also filter on it client side and return nothing) plus image names (`get_image` per unique ID; failures give None and one
   warning). `viewmodel.instances()` gives the CLI's columns (`networks()` like its Networks column),
   sorted by name; `instances.html` links names to `instance.index` when that tool is enabled. The mock's
   `SERVERS` reuse the instance tool's demo IDs.

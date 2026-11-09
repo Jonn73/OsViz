@@ -265,7 +265,17 @@ def test_backend_lists_instances_with_image_names():
 
     conn = NS(compute=NS(servers=list_servers), image=NS(get_image=get_image))
     listing = ResourceBackend(FakeClient(conn)).instances("hv1")
-    assert queries == [{"details": True, "all_projects": True, "host": "hv1"}]
+    assert queries == [{"details": True, "all_projects": True, "compute_host": "hv1"}]
     assert [s["id"] for s in listing["servers"]] == ["s1", "s2", "s3"]
     assert listing["images"] == {"i1": "ubuntu", "i2": None}
     assert listing["warnings"] == ["Could not read the name of 1 image(s), so their IDs are shown: 404 image gone"]
+
+
+def test_host_filter_is_sent_to_nova_and_not_applied_client_side():
+    """``host=`` would also filter on Server.host (empty in responses) and drop every server."""
+    pytest.importorskip("openstack")
+    from openstack.compute.v2.server import Server
+
+    mapping = Server._query_mapping
+    assert mapping._transpose({"compute_host": "hv1"}, Server) == {"host": "hv1"}
+    assert "compute_host" in mapping._mapping  # a query key, so not a client-side filter

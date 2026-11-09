@@ -92,7 +92,9 @@ class ResourceBackend(Backend):
         """The instances on compute host ``host`` (all projects), with their images' names."""
         result = {"host": host, "servers": [], "images": {}, "warnings": []}
         with self.timed(f"instances on {host}", lambda: f"{len(result['servers'])} instance(s)"):
-            servers = self.conn.compute.servers(details=True, all_projects=True, host=host)
+            # compute_host, not host: the SDK sends both as ?host=, but host is also a Server attribute
+            # (the requested boot host, empty in responses), so it would drop every server client side.
+            servers = self.conn.compute.servers(details=True, all_projects=True, compute_host=host)
             result["servers"] = [to_plain(s) for s in servers]
             ids = sorted({image_id(s) for s in result["servers"]} - {None})
             with concurrent.futures.ThreadPoolExecutor(max_workers=WORKERS) as pool:
