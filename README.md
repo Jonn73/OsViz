@@ -36,7 +36,8 @@ Contents:
   [Resource Inventory](#resource-inventory),
   [Instance Network Visualisation](#instance-network-visualisation), [Instance Search](#instance-search),
   [Log search](#log-search),
-  [Migration Status](#migration-status)
+  [Migration Status](#migration-status), and the
+  [instance console](#instance-console) they all link to
 * [Debugging OpenStack API calls](#debugging-openstack-api-calls),
   [Troubleshooting](#troubleshooting)
 * [Development](#development) and [Adding a tool](#adding-a-tool)
@@ -77,8 +78,9 @@ of that user's roles. It's the right kind of credential for a service:
 
 ### Which roles it needs
 
-The suite only reads, but all tools share the one credential, so it needs
-what the most demanding **enabled** tool needs.
+The suite only reads, except that the [instance console](#instance-console)
+opens interactive VNC consoles. All tools share the one credential, so it
+needs what the most demanding **enabled** tool needs.
 
 | Tool | Needs | Why |
 |---|---|---|
@@ -89,6 +91,7 @@ what the most demanding **enabled** tool needs.
 | Instance Search | `admin` | Searches Neutron ports and floating IPs and Nova servers in every project; a project `reader` only finds its own project's instances. Owner (user) and project names come from Keystone and are left blank if it refuses. |
 | Migration Status | `admin` | Listing migrations (`os-migrations`) is admin-only in Nova's default policy; instance names need reading servers in every project |
 | Log search | `admin` for host suggestions | Suggests hosts from Nova compute services, Neutron agents and Cinder services, which are admin-only by default. Without them the host box still works, with no suggestions. The logs themselves are read with OpenSearch's own [settings](#settings) (and [credentials](#opensearch-credentials), if it needs any). |
+| [Instance console](#instance-console) (every tool) | the instance's project `member`, or `admin` | Nova's default policy lets project members and admins read an instance's console log and open its VNC console; with a `reader` credential the console page shows the error |
 | Octavia Visualisation | `reader` and `load-balancer_global_observer`, or `admin` | Reads Octavia, Neutron ports and floating IPs, and Nova servers. A plain `reader` only sees its own project's load balancers. Amphora details always need `admin`. |
 
 So for the whole suite, create the credential with the **`admin`** role,
@@ -941,6 +944,46 @@ table (refreshing the same way). The [instance view](#instance-network-visualisa
 links to it as **Migration history**. Nova keeps migration records for as
 long as the instance exists, unless its database has been purged. `GET
 /migrations/api/instance/<instance id>` returns them as JSON.
+
+## Instance console
+
+Wherever a tool shows an instance ID, there is a **console icon** (a
+terminal window) beside it:
+
+* Instance Search results
+* the instance tool's header, its list of instances sharing a name, and
+  its instance panel
+* member instances in the Octavia tool
+* the instances of each hypervisor in Aggregate Capacity, Hypervisor usage
+  and Resource Inventory
+* Migration Status and an instance's migration history
+
+The icon opens `/console/<instance id>` in a popup window. One window is
+reused for every instance, and without JavaScript it opens in a new tab.
+The popup shows:
+
+* the instance's name, status and ID (with a copy button)
+* its **console log**, what `openstack console log show <id>` prints:
+  the last 500 lines by default. **Last** chooses 100, 500 or 2000 lines,
+  or the whole log, and **Refresh** reads it again. The log scrolls to its
+  end, where the latest output is.
+* the `openstack console log show` and `openstack console url show`
+  commands, with copy buttons
+* **Open VNC console**, which asks Nova for a new noVNC console URL (what
+  `openstack console url show <id>` prints) and opens it in a new tab. The
+  URL carries a short-lived token, so it is only made when you click the
+  link. If the cloud has no noVNC proxy, or the instance has no VNC
+  console (an Ironic node, for example), the tab shows Nova's error.
+
+**The VNC console is interactive.** Anyone who can reach the site can type
+into any instance's console the suite's credential can open, which with
+an `admin` credential is every instance. So
+[restrict who can reach the site](#with-deployinstallsh) (for example with
+an [Okta sign-in](OKTA.md)). An empty log usually means the image doesn't
+write to a serial console (`console=ttyS0`), or the instance hasn't booted.
+
+In demo mode every instance has the same demo boot log, and the VNC link
+shows a page explaining that there is no real console.
 
 ## Debugging OpenStack API calls
 

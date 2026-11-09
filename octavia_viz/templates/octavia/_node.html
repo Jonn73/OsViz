@@ -1,4 +1,5 @@
 {% from "osviz/_copy.html" import copy_button, cli_lines %}
+{% from "osviz/_console.html" import console_link %}
 {% macro card(n, extra_class="") -%}
 <article class="node node-{{ n.kind }} st-{{ n.status }} {{ extra_class }}{% if n.admin_down %} admin-down{% endif %}" id="{{ n.dom_id }}">
   <header class="node-head">
@@ -40,7 +41,7 @@
       {% if it.heading %}<div class="item-heading">{{ it.heading }}</div>{% endif %}
       <table class="kv">
         {% for r in it.rows %}
-        <tr><th>{{ r.key }}</th><td>{% if r.copy_text %}{{ copy_button(r.copy_text) }}{% endif %}{% if r.pre %}<pre>{{ r.value }}</pre>{% else %}{{ r.value }}{% endif %}</td></tr>
+        <tr><th>{{ r.key }}</th><td>{% if r.copy_text %}{{ copy_button(r.copy_text) }}{% endif %}{% if r.console_id %}{{ console_link(r.console_id) }}{% endif %}{% if r.pre %}<pre>{{ r.value }}</pre>{% else %}{{ r.value }}{% endif %}</td></tr>
         {% endfor %}
       </table>
     {% else %}

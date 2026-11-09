@@ -1,4 +1,5 @@
 {% from "osviz/_copy.html" import copy_button %}
+{% from "osviz/_console.html" import console_link %}
 <!doctype html>
 <html lang="en">
 <head>
@@ -62,7 +63,7 @@
               {% for i in result.instances %}
               <tr>
                 <td class="mono nowrap">
-                  {{ copy_button(i.id, "instance ID") }}
+                  {{ copy_button(i.id, "instance ID") }}{{ console_link(i.id, i.name) }}
                   {% if instance_tool %}<a href="{{ url_for('instance.index', q=i.id) }}"
                      data-loading="Querying Nova, Neutron and Cinder for {{ i.name or i.id }}…">{{ i.id }}</a>
                   {% else %}{{ i.id }}{% endif %}

@@ -1,4 +1,5 @@
 {% from "osviz/_copy.html" import copy_button, cli_lines %}
+{% from "osviz/_console.html" import console_link %}
 {% set instance_tool = osviz_tools | selectattr("slug", "equalto", "instance") | list %}
 <!doctype html>
 <html lang="en">
@@ -37,7 +38,7 @@
           <tbody>
             {% for r in view.rows %}
             <tr>
-              <td class="nowrap">{{ copy_button(r.id, "instance ID") }}<span class="mono">{{ r.id }}</span></td>
+              <td class="nowrap">{{ copy_button(r.id, "instance ID") }}{{ console_link(r.id, r.name) }}<span class="mono">{{ r.id }}</span></td>
               <td>{% if instance_tool %}<a href="{{ url_for('instance.index', q=r.id) }}"
                      data-loading="Querying Nova, Neutron and Cinder for {{ r.name or r.id }}…">{{ r.name or r.id }}</a>{% else %}{{ r.name }}{% endif %}</td>
               <td><span class="status st-{{ r.state }}"><span class="dot"></span>{{ r.status }}</span></td>

@@ -1,0 +1,9 @@
+{# A console icon for an instance ID: opens /console/<id> (the console log, with a link to the
+   VNC console) in a popup window (static/console.js; a new tab without JavaScript). Renders
+   nothing when the app has no console (the osviz_console Jinja global), so it is safe to use
+   in any template, imported with or without context. #}
+{% macro console_link(server_id, name=None) -%}
+{% if osviz_console and server_id %}<a class="console-link" href="{{ url_for('console.show', server_id=server_id) }}"
+   target="osviz-console" data-console data-no-loading title="Console of {{ name or server_id }}"
+   aria-label="Console log and VNC console of {{ name or server_id }}">{% include "osviz/_console_icon.html" %}</a>{% endif %}
+{%- endmacro %}
