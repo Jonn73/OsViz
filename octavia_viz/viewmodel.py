@@ -126,7 +126,8 @@ def instance_summary(server):
             continue
         text, pre = fmt(value, key)
         copy = identifier(value) if key in _SUMMARY_COPY else None
-        out.append({"key": key, "value": text, "pre": pre or "\n" in text, "copy_text": copy})
+        out.append({"key": key, "value": text, "pre": pre or "\n" in text, "copy_text": copy,
+                    "console_id": server.get("id") if key == "id" else None})
     return out
 
 

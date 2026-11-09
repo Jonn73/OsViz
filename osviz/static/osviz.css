@@ -148,6 +148,16 @@ html.js .copy { display: inline-flex; }
   border-color: var(--bad); }
 .kv .copy { margin-right: 4px; }
 
+/* Console icons (osviz/_console.html, console.js): a link, so shown without JavaScript too. */
+.console-link {
+  display: inline-flex; align-items: center; margin-right: 6px; padding: 3px 5px; border-radius: 5px;
+  vertical-align: -3px; line-height: 1; color: var(--muted); border: 1px solid transparent;
+}
+.console-link .icon { display: block; }
+.console-link:hover { color: var(--accent); border-color: var(--border); }
+.console-link:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.kv .console-link { margin-right: 4px; }
+
 /* The openstack commands that show a pane's details (cli_lines in osviz/_copy.html). */
 .cli { margin: 8px 0 10px; }
 .cli-title { font-size: 10.5px; font-weight: 600; text-transform: uppercase; letter-spacing: .05em;
@@ -158,3 +168,40 @@ html.js .copy { display: inline-flex; }
   flex: 1; min-width: 0; overflow-wrap: anywhere; padding: 3px 6px; border-radius: 4px;
   font-family: var(--mono); font-size: 12px; background: var(--surface-2); border: 1px solid var(--border);
 }
+
+/* The console popup (/console/<id>, osviz/console.html): fills the window; the log scrolls. */
+body.console-page { display: flex; flex-direction: column; height: 100vh; margin: 0; overflow: hidden; }
+.console-head {
+  display: flex; flex-wrap: wrap; gap: 8px 20px; align-items: center; justify-content: space-between;
+  padding: 10px 16px; background: var(--surface); border-bottom: 1px solid var(--border);
+}
+.console-head h1 { margin: 0; font-size: 16px; }
+.console-status {
+  font-size: 11px; font-weight: 600; padding: 1px 7px; margin-left: 6px; border-radius: 10px;
+  border: 1px solid var(--border); color: var(--muted); vertical-align: 2px;
+}
+.console-id { font-size: 12px; margin-top: 2px; }
+.console-id code { font-family: var(--mono); }
+.console-actions { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; font-size: 13px; }
+.console-actions form { display: flex; gap: 6px; align-items: center; }
+.console-actions select, .console-actions button {
+  font: inherit; padding: 4px 8px; border-radius: 6px; color: var(--text);
+  background: var(--bg); border: 1px solid var(--border);
+}
+.console-actions button { cursor: pointer; color: var(--accent); }
+.console-vnc {
+  padding: 5px 12px; border-radius: 6px; text-decoration: none; font-weight: 600;
+  color: #fff; background: var(--accent); border: 1px solid var(--accent);
+}
+.console-main { flex: 1; min-height: 0; display: flex; flex-direction: column; padding: 4px 16px 12px; }
+.console-main .cli { flex: none; }
+.console-log {
+  flex: 1; min-height: 0; overflow: auto; margin: 0; padding: 10px 12px; border-radius: 6px;
+  font-family: var(--mono); font-size: 12px; line-height: 1.4; white-space: pre-wrap; overflow-wrap: anywhere;
+  color: #d8dee9; background: #11151c; border: 1px solid var(--border);
+}
+.console-error {
+  margin: 12px 0; padding: 10px 14px; border-radius: 6px; background: var(--surface);
+  border: 1px solid var(--bad); border-left-width: 4px;
+}
+.console-note { color: var(--muted); font-size: 13px; }

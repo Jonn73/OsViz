@@ -33,7 +33,7 @@ import os
 from flask import Flask, redirect, render_template, request, url_for
 from werkzeug.security import safe_join
 
-from . import apilog, tools as tool_registry
+from . import apilog, console as console_mod, tools as tool_registry
 from .client import OpenStackClient
 
 log = logging.getLogger(__name__)
@@ -67,12 +67,15 @@ def _truthy(value):
     return (value or "").strip().lower() in ("1", "true", "yes")
 
 
-def create_app(backends=None, mock=None, tools=None):
+def create_app(backends=None, mock=None, tools=None, console=None):
     """Build the app.
 
     ``backends`` maps tool slugs to ready-made backends (tests use this).
     ``mock`` forces demo data on or off (default: ``OSVIZ_MOCK``). ``tools``
     restricts the mounted tools to these slugs (default: ``OSVIZ_TOOLS`` or all).
+    ``console`` is the instance console's backend (default: demo or the shared
+    client; without either, as when every tool's backend is injected, there is no
+    console and no console icons).
     """
     app = Flask(__name__)
     # Tools' static files are served by Flask (nginx proxies everything), so let
@@ -102,6 +105,15 @@ def create_app(backends=None, mock=None, tools=None):
         app.register_blueprint(tool.blueprint(backend), url_prefix=f"/{tool.slug}")
     app.config["OSVIZ_TOOLS"] = enabled
     app.config["OSVIZ_CLIENT"] = client
+
+    # The instance console (/console/<id>): shared by every tool's instance IDs.
+    if console is None:
+        console = console_mod.MockConsoleBackend() if mock else (
+            console_mod.ConsoleBackend(client) if client else None)
+    if console is not None:
+        app.register_blueprint(console_mod.blueprint(console), url_prefix="/console")
+    # A Jinja global, not only a context variable, so macros imported without context see it.
+    app.jinja_env.globals["osviz_console"] = console is not None
 
     @app.context_processor
     def suite_context():

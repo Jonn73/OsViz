@@ -1,0 +1,61 @@
+{% from "osviz/_copy.html" import copy_button, cli_lines %}
+{# /console/<id>: an instance's console log (openstack console log show), opened in a popup
+   window by the console icons, with a link to the interactive VNC console (/console/<id>/vnc). #}
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Console · {{ server.name or server.id }} · OpenStack Visualiser</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='osviz.css') }}">
+  <script>document.documentElement.classList.add("js");</script>
+</head>
+<body class="console-page">
+  <header class="console-head">
+    <div class="console-title">
+      <h1>Console of {{ server.name or "instance" }}
+        {% if server.status %}<span class="console-status">{{ server.status }}</span>{% endif %}</h1>
+      <div class="console-id">{{ copy_button(server.id, "instance ID") }}<code>{{ server.id }}</code></div>
+    </div>
+    {% if output is not none or demo_vnc %}
+    <nav class="console-actions">
+      <a class="console-vnc" href="{{ url_for('console.vnc', server_id=server.id) }}" target="_blank" rel="noopener"
+         data-no-loading title="Ask Nova for a new noVNC console URL and open it in a new tab">Open VNC console ↗</a>
+      {% if output is not none %}
+      <form method="get" action="{{ url_for('console.show', server_id=server.id) }}" data-no-loading>
+        <label for="lines">Last</label>
+        <select id="lines" name="lines">
+          {% for n in choices %}<option value="{{ n }}"{% if n == lines %} selected{% endif %}>{{ n ~ " lines" if n else "whole log" }}</option>{% endfor %}
+        </select>
+        <button type="submit">Refresh</button>
+      </form>
+      {% endif %}
+    </nav>
+    {% endif %}
+  </header>
+
+  <main class="console-main">
+    {% if error %}<div class="console-error">{{ error }}</div>{% endif %}
+    {% if demo_vnc %}
+    <p class="console-note">Demo data: there is no real VNC console. On a cloud this link redirects to the noVNC URL
+      that <code>openstack console url show {{ server.id }}</code> prints, opened in a new tab.</p>
+    {% endif %}
+    {% if output is not none %}
+      {{ cli_lines(commands) }}
+      {% if output %}
+      <pre class="console-log" id="console-log" tabindex="0" aria-label="Console log">{{ output }}</pre>
+      {% else %}
+      <p class="console-note">The console log is empty (the instance may not write to a serial console, or
+        hasn't booted yet).</p>
+      {% endif %}
+    {% endif %}
+  </main>
+  <script src="{{ url_for('static', filename='copy.js') }}"></script>
+  <script>
+    // Show the end of the log, where the latest output is.
+    (function () { var log = document.getElementById("console-log"); if (log) log.scrollTop = log.scrollHeight; })();
+    // Changing the line count refreshes at once.
+    (function () { var s = document.getElementById("lines"); if (s) s.addEventListener("change", function () { s.form.submit(); }); })();
+  </script>
+</body>
+</html>

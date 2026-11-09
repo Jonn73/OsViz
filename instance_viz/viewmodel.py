@@ -57,6 +57,14 @@ def _rows(pairs):
     return out
 
 
+def _console_row(section, server_id):
+    """Give the section's ``id`` row a console icon (``console_id``, osviz/_console.html)."""
+    for row in (section or {}).get("rows", []):
+        if row["key"] == "id":
+            row["console_id"] = server_id
+    return section
+
+
 def _short(uuid):
     return (uuid or "?")[:8]
 
@@ -143,7 +151,7 @@ class _Builder:
                      for net, addrs in sorted((s.get("addresses") or {}).items()) for a in addrs]
         pop = self.pop(
             "Instance", s.get("name") or s["id"],
-            self.rows_section("Instance", [
+            _console_row(self.rows_section("Instance", [
                 ("id", s.get("id")), ("status", s.get("status")),
                 ("power state", POWER_STATES.get(power, power)),
                 ("vm state", s.get("OS-EXT-STS:vm_state")), ("task state", s.get("OS-EXT-STS:task_state")),
@@ -158,7 +166,7 @@ class _Builder:
                 ("updated", s.get("updated")),
                 ("locked", s.get("locked") or None),
                 ("fault", f"{fault.get('code')}: {fault.get('message')}" if fault else None),
-            ]),
+            ]), s.get("id")),
             self.table_section("Addresses", ["Network", "Address", "Type", "MAC"], addresses),
             self.raw_section(s, skip=("flavor", "addresses", "security_groups")),
             cli=[cli("server", "show", s["id"])],

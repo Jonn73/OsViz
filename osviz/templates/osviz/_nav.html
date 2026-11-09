@@ -1,5 +1,6 @@
 {# Suite navigation, included at the top of the portal and every tool page.
-   It also loads the suite-wide loading overlay (static/loading.js). #}
+   It also loads the suite-wide loading overlay (static/loading.js) and the console icons'
+   popup handler (static/console.js). #}
 <nav class="suite-nav" aria-label="OpenStack Visualiser tools">
   <a class="suite-home" href="{{ url_for('portal') }}"{% if request.endpoint == 'portal' %} aria-current="page"{% endif %}>OpenStack Visualiser</a>
   {% for t in osviz_tools %}
@@ -11,3 +12,4 @@
   </span>
 </nav>
 <script src="{{ url_for('static', filename='loading.js') }}" defer></script>
+{% if osviz_console %}<script src="{{ url_for('static', filename='console.js') }}" defer></script>{% endif %}

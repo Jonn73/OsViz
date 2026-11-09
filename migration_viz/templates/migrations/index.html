@@ -1,3 +1,4 @@
+{% from "osviz/_console.html" import console_link %}
 <!doctype html>
 <html lang="en">
 <head>
@@ -24,7 +25,7 @@
     {% set instance_tool = osviz_tools | selectattr("slug", "equalto", "instance") | list %}
     <div class="history-head">
       <h2>Migration history of {{ (view and view.instance_name) or "instance" }}</h2>
-      <code>{{ instance_id }}</code>
+      <span>{{ console_link(instance_id, view and view.instance_name) }}<code>{{ instance_id }}</code></span>
       {% if instance_tool %}<a href="{{ url_for('instance.index', q=instance_id) }}" data-loading="Querying Nova, Neutron and Cinder…">Instance details</a>{% endif %}
       <a href="{{ url_for('migrations.index') }}">All migrations (last 24 hours)</a>
     </div>

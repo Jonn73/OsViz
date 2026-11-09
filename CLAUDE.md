@@ -23,6 +23,8 @@ credentials) with a portal at `/` and one tool per sub-path:
   match.
 - `/migrations/` (`migration_viz`): Nova migrations of the last 24 hours with source/destination
   hypervisor and status (running green, queued yellow, failed red), refreshing every 30 seconds.
+- `/console/<instance id>` (`osviz/console.py`, shared by every tool): an instance's console log in a
+  popup window, linked from a console icon beside every instance ID, with a link to its VNC console.
 - `/logs/` (`logs_viz`): search OpenSearch logs (Kolla's `flog-*` by default) by hypervisor or control node
   (autocompleted from OpenStack), program (a list), regular expression and time range (default the last
   24 hours), with `opensearch-py` and settings from a file.
@@ -98,6 +100,20 @@ Document new variables there and in the README.
   content. Content added later (cloned templates, fetched fragments, refreshed tables) calls
   `window.osvizCopy.refresh(root)`. Every kv macro renders `r.copy_text`; keep it on hand-built rows. Put
   buttons in panes, never inside a clickable card or row (the click would also toggle it).
+- Instance console (`console.py`, not a tool: no card or nav entry): blueprint at `/console/`
+  registered by `create_app(console=...)` (default `MockConsoleBackend` in demo mode, else
+  `ConsoleBackend(client)`; none when there is no client, as when tests inject every tool's backend).
+  `/console/<uuid>` renders `templates/osviz/console.html` (the console log via
+  `get_server_console_output(length=)`, `?lines=` from `LINES`, the `console log show`/`console url show`
+  commands); `/console/<uuid>/vnc` calls `create_console(console_type="novnc")` and redirects to an
+  http(s) URL (the mock renders a demo note). `NotFound` → 404, other failures → 502 and `reset()`.
+  `templates/osviz/_console.html` `console_link(server_id, name)` (icon `_console_icon.html`, from
+  `console.svg`) goes beside every instance ID: rows carry `console_id` (Octavia `instance_summary()`,
+  instance tool `_console_row()`) and the kv macros render it. It checks the `osviz_console` **Jinja
+  global** (not a context variable, so macros imported without context see it) and renders nothing
+  without a console. `static/console.js` (loaded by `_nav.html` only with a console) opens the links in
+  one `osviz-console` popup window (delegated, so later content works; `stopPropagation` so a card
+  doesn't toggle). The link has `data-no-loading`.
 - `static/loading.js` (loaded by `_nav.html`, so on every page): a `window`-level click/submit listener
   that runs after the page's own handlers and skips anything `defaultPrevented`. It shows a loading
   overlay 250 ms into same-site navigation. The message comes from the nearest `data-loading`
