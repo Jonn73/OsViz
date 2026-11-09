@@ -1,0 +1,83 @@
+{#- One flavour's popup: details, extra specs and its eligible hypervisors. Rendered into the
+    index page's dialog (/flavors/flavor/panel?id=) and as a page (flavor.html). Needs: d, error. -#}
+{% from "osviz/_copy.html" import copy_button, cli_lines %}
+<div class="flavor-detail">
+{% if error %}
+  <div class="alert">{{ error }}</div>
+{% else %}
+  {% set f = d.flavor %}
+  <div class="detail-badges">
+    {% if not f.public %}<span class="badge b-warn">private</span>{% endif %}
+    {% if f.disabled %}<span class="badge b-off">disabled</span>{% endif %}
+  </div>
+  {{ cli_lines(d.cli) }}
+  <div class="detail-cols">
+    <section>
+      <h3>Details</h3>
+      <table class="kv">
+        {% for r in d.rows %}<tr><th>{{ r.key }}</th><td>{% if r.copy_text %}{{ copy_button(r.copy_text) }}{% endif %}{{ r.value }}</td></tr>{% endfor %}
+      </table>
+    </section>
+    <section>
+      <h3>Extra specs</h3>
+      {% if d.specs %}
+      <table class="kv specs">
+        {% for s in d.specs %}<tr{% if s.used %} class="used"{% endif %}><th class="mono">{{ s.key }}</th>
+          <td class="mono">{{ s.value }}{% if s.used %} <span class="badge b-info" title="Checked against aggregate metadata">aggregate</span>{% endif %}</td></tr>{% endfor %}
+      </table>
+      {% else %}<p class="empty">None.</p>{% endif %}
+    </section>
+  </div>
+
+  <section>
+    <h3>Eligible hypervisors{% if d.known %} ({{ d.eligible|length }} of {{ d.eligible|length + d.blocked|length }}){% endif %}</h3>
+    {% if not d.known %}
+      <p class="empty">Unknown: aggregates or hypervisors couldn't be read.</p>
+    {% else %}
+      <p class="hint">
+        {% if d.requirements %}Hosts whose aggregates' metadata satisfy
+          {% for k, v in d.requirements %}<code>{{ k }}={{ v }}</code>{{ ", " if not loop.last }}{% endfor %}
+          (Nova's AggregateInstanceExtraSpecsFilter; a host in no aggregate has no metadata).
+        {% else %}This flavour has no <code>aggregate_instance_extra_specs</code>, so the filter allows every hypervisor.
+        {% endif %}
+        Capacity, availability zones and other scheduler filters aren't considered.
+      </p>
+      {% if d.eligible %}
+      <div class="table-scroll">
+        <table class="hvs">
+          <thead><tr><th>Hypervisor</th><th>Host</th><th>State</th>{% if d.requirements %}<th>Matched by</th>{% endif %}</tr></thead>
+          <tbody>
+            {% for h in d.eligible %}
+            <tr>
+              <td class="nowrap">{{ copy_button(h.name, "hypervisor name") }}{{ h.name }}</td>
+              <td class="mono">{{ h.host or "—" }}</td>
+              <td class="nowrap"><span class="dot st-{{ 'bad' if h.state == 'down' else 'warn' if h.status == 'disabled' else 'ok' }}"></span>
+                {{ h.state or "?" }} · {{ h.status or "?" }}</td>
+              {% if d.requirements %}<td>{% for c in h.checks %}<span class="match" title="{{ c.key }}={{ c.matched }}">{{ c.key }}={{ c.matched }} <span class="muted">({{ c.aggregates | join(", ") }})</span></span>{% endfor %}</td>{% endif %}
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      {% else %}
+      <p class="empty none">No hypervisor's aggregates satisfy this flavour's requirements, so it can't be scheduled.</p>
+      {% endif %}
+      {% if d.blocked %}
+      <details class="blocked">
+        <summary>Not eligible ({{ d.blocked|length }})</summary>
+        <table class="hvs">
+          <thead><tr><th>Hypervisor</th><th>Host</th><th>Why</th></tr></thead>
+          <tbody>
+            {% for h in d.blocked %}
+            <tr><td class="nowrap">{{ h.name }}</td><td class="mono">{{ h.host or "—" }}</td>
+              <td>{% for c in h.failed %}<div><code>{{ c.key }}={{ c.requirement }}</code>:
+                {% if c["values"] %}has {{ c["values"] | join(", ") }}{% else %}not in its aggregates' metadata{% endif %}</div>{% endfor %}</td></tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </details>
+      {% endif %}
+    {% endif %}
+  </section>
+{% endif %}
+</div>

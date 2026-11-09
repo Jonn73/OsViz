@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Flavours · OpenStack Visualiser</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='osviz.css') }}">
+  <link rel="stylesheet" href="{{ url_for('flavors.static', filename='flavors.css') }}">
+  <script>document.documentElement.classList.add("js");</script>
+</head>
+<body>
+  {% include "osviz/_nav.html" %}
+  <header class="topbar">
+    <h1><a href="{{ url_for('flavors.index') }}">Flavours</a></h1>
+    <a class="button ghost" href="{{ url_for('flavors.index') }}"
+       data-loading="Reading flavours, aggregates and hypervisors…">Refresh</a>
+  </header>
+
+  <main>
+    {% if error %}<div class="alert">{{ error }}</div>{% endif %}
+    {% if view %}
+      {% for w in view.warnings %}<div class="alert alert-soft">{{ w }}</div>{% endfor %}
+      <p class="totals">
+        <span><strong>{{ view.flavors }}</strong> flavours</span>
+        <span><strong>{{ view.types }}</strong> types</span>
+        {% if view.hypervisors is not none %}<span><strong>{{ view.hypervisors }}</strong> hypervisors</span>
+        <span><strong>{{ view.aggregates }}</strong> aggregates</span>{% endif %}
+      </p>
+      <p class="hint">Flavours named <code>&lt;type&gt;.&lt;size&gt;</code> are grouped by type; other names are under
+        “Special cases”. Open a group to compare its sizes (bars are relative to the group's largest vCPUs, RAM and
+        disk), and choose a flavour to see the hypervisors its <code>aggregate_instance_extra_specs</code> allow.</p>
+
+      <div class="groups" data-groups>
+        {% for g in view.groups %}
+        <details class="group{% if g.special %} special{% endif %}" id="{{ g.dom_id }}">
+          <summary>
+            <span class="group-name">{{ g.label }}</span>
+            <span class="group-count">{{ g.flavors|length }} flavour{{ "" if g.flavors|length == 1 else "s" }}</span>
+            <span class="group-ranges">{{ g.ranges | join(" · ") }}</span>
+            {% if g.restricted %}<span class="badge b-info" title="Flavours with aggregate requirements">{{ g.restricted }} restricted</span>{% endif %}
+          </summary>
+          <div class="sizes" role="list">
+            <div class="size-head" aria-hidden="true"><span>{{ "Flavour" if g.special else "Size" }}</span>
+              <span>vCPUs</span><span>RAM</span><span>Disk</span><span>Hypervisors</span></div>
+            {% for f in g.flavors %}
+            <a class="size{% if f.disabled %} disabled{% endif %}" role="listitem"
+               href="{{ url_for('flavors.flavor', id=f.id) }}" data-panel="{{ url_for('flavors.flavor_panel', id=f.id) }}"
+               data-title="{{ f.name }}" data-no-loading title="Eligible hypervisors for {{ f.name }}">
+              <span class="size-name"><strong>{{ f.size }}</strong>
+                {% if not g.special %}<span class="muted">{{ f.name }}</span>{% endif %}
+                {% if not f.public %}<span class="badge b-warn">private</span>{% endif %}
+                {% if f.disabled %}<span class="badge b-off">disabled</span>{% endif %}
+              </span>
+              {% for b in f.bars %}
+              <span class="bar bar-{{ b.attr }}" title="{{ b.label }}: {{ b.text }}">
+                <span class="track"><span class="fill" style="width: {{ b.pct }}%"></span></span>
+                <span class="val">{{ b.text }}</span>
+              </span>
+              {% endfor %}
+              <span class="eligible">
+                {% if f.eligible is none %}<span class="muted">unknown</span>
+                {% else %}<strong class="{{ 'none' if not f.eligible else '' }}">{{ f.eligible }}</strong> of {{ f.hypervisors }}
+                {% if f.requirements %}<span class="req" title="{{ f.requirements | dictsort | map('join', '=') | join(', ') }}">⚑</span>{% endif %}{% endif %}
+              </span>
+            </a>
+            {% endfor %}
+          </div>
+        </details>
+        {% endfor %}
+      </div>
+      {% if not view.groups %}<p class="empty">No flavours.</p>{% endif %}
+    {% endif %}
+  </main>
+
+  <dialog id="flavor-dialog" class="flavor-dialog" aria-labelledby="flavor-dialog-title">
+    <header class="dialog-head">
+      <h2 id="flavor-dialog-title">Flavour</h2>
+      <button type="button" class="dialog-close" data-close aria-label="Close">×</button>
+    </header>
+    <div class="dialog-body" id="flavor-dialog-body"></div>
+  </dialog>
+  <script src="{{ url_for('static', filename='copy.js') }}"></script>
+  <script src="{{ url_for('flavors.static', filename='flavors.js') }}"></script>
+</body>
+</html>
