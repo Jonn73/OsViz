@@ -86,7 +86,7 @@ needs what the most demanding **enabled** tool needs.
 | Tool | Needs | Why |
 |---|---|---|
 | Aggregate Capacity | `admin` | Listing aggregates, hypervisors and compute services is admin-only in Nova's default policy |
-| Flavours | `admin` | Private flavours, aggregates and hypervisors are admin-only in Nova's default policy. Without `admin` it shows the public flavours, with no eligible hypervisors |
+| Flavours | `admin` | Private flavours, their project access, aggregates and hypervisors are admin-only in Nova's default policy, and project names come from Keystone (IDs only if it refuses). Without `admin` it shows the public flavours, with no eligible hypervisors |
 | Hypervisor usage | `admin` | Lists every server in every project, hypervisors, aggregates, Keystone projects and Placement inventories |
 | Resource Inventory | `admin` | Reads every Placement resource provider with its inventories and usages (admin-only in Placement's default policy), and Nova hypervisors for their state; each host's instance list needs Nova admin (all projects), and Glance read for image names |
 | Instance Network Visualisation | `reader`, or `admin` for every project | Reads the instance, its ports, networks, subnets, routers, security groups, floating IPs and volumes. A project `reader` only finds its own project's instances, and sees no hypervisor, L3 or DHCP agents, or port bindings (the nodes running routers and DHCP), which are admin-only. |
@@ -531,8 +531,13 @@ RAM and disk. It also counts the flavours that have aggregate requirements
 its flavours by size: vCPUs, then RAM, then disk. Each flavour has three
 bars, **vCPUs, RAM and disk**, each relative to the group's largest, so you
 can see how each size grows, for example a type whose disk stays the same
-while its vCPUs and RAM grow. Private flavours have a badge, and disabled
-ones are faded. The last column counts the hypervisors the flavour can
+while its vCPUs and RAM grow. Disabled flavours are faded.
+
+**Private flavours are yellow.** Their row shows which projects may use
+them ("2 projects: batch, web-team"; hover for the IDs), or "no projects"
+when none has been given access, so only admins can use it. A group whose
+flavours are all private is yellow too, and other groups count their
+private flavours. The last column counts the hypervisors the flavour can
 use; ⚑ marks flavours with aggregate requirements (hover for them). The open
 group is kept in the URL (`/flavors/#type-m1`), so it can be linked to.
 
@@ -543,6 +548,8 @@ group is kept in the URL (`/flavors/#type-m1`), so it can be linked to.
   ephemeral, swap, public, disabled, description) and the `openstack flavor
   show` and `openstack aggregate list --long` commands
 * its extra specs, with the ones checked against aggregates marked
+* for a private flavour, **project access**: each project's name and ID
+  (with a copy button), or how to grant access if no project has it
 * the **eligible hypervisors**: name, compute host, state and status, and
   which metadata value matched each requirement, in which aggregate
 * **Not eligible**: the other hypervisors (collapsed), with the
@@ -573,9 +580,10 @@ assumes the filter is enabled in the scheduler, and it doesn't consider
 free capacity, availability zones, tenant isolation, Placement traits or
 other filters.
 
-The page reads flavours, aggregates and hypervisors afresh each time (three
-Nova calls, plus one per flavour with extra specs on clouds older than
-microversion 2.61). The popups reuse that data for 5 minutes, so opening
+The page reads flavours, aggregates and hypervisors afresh each time: three
+Nova calls, plus one per private flavour for its project access, one
+Keystone call for the projects' names, and one per flavour with extra specs
+on clouds older than microversion 2.61. The popups reuse that data for 5 minutes, so opening
 them doesn't query Nova again. If aggregates or hypervisors can't be read,
 the flavours are still shown, with eligibility "unknown".
 `GET /flavors/api/inventory` returns the raw data as JSON.

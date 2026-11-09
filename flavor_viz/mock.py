@@ -9,7 +9,9 @@ with ``gpu=a100`` and ``pinned=true``, compute-07/08 in no aggregate), so:
 * ``c2.*``: ``pinned=true`` (plus ``hw:`` specs the filter ignores)
 * ``gpu.a100``: ``gpu=a100``; ``gpu.any``: ``<or> a100 <or> h100``; ``gpu.h100``:
   ``gpu=h100``, which no aggregate has, so no hypervisor
-* ``r5.2xlarge`` is private, ``m1.legacy`` disabled
+* private: ``r5.2xlarge`` (two projects), ``c2.8xlarge`` (no project yet) and
+  the whole ``hpc`` type (one project, plus one whose name Keystone doesn't
+  give); ``m1.legacy`` is disabled
 * special cases: ``tiny`` (no dot), ``g1.vgpu.large`` (two dots), ``bm-gold``
 """
 
@@ -17,14 +19,20 @@ import copy
 import time
 
 from aggregate_viz.mock import _INVENTORY as AGGREGATES
+from instance_viz.mock import PROJECTS
 from osviz import mock_delay
 
 SCOPE = "aggregate_instance_extra_specs"
 
 
+_WEB, _BATCH = list(PROJECTS)
+_GONE = "0d0d0d0d0d0d4d0d8d0d0d0d0d0d0d0d"  # a project Keystone no longer has
+
+
 def _flavor(n, name, vcpus, ram_gb, disk, specs=None, public=True, disabled=False, ephemeral=0, swap=0,
-            description=None):
-    return {"id": f"f1a0{n:04d}-0000-4000-8000-{n:012d}", "name": name, "vcpus": vcpus,
+            description=None, access=()):
+    extra = {} if public else {"access_project_ids": list(access)}
+    return extra | {"id": f"f1a0{n:04d}-0000-4000-8000-{n:012d}", "name": name, "vcpus": vcpus,
             "ram": int(ram_gb * 1024), "disk": disk, "swap": swap, "OS-FLV-EXT-DATA:ephemeral": ephemeral,
             "os-flavor-access:is_public": public, "OS-FLV-DISABLED:disabled": disabled,
             "rxtx_factor": 1.0, "description": description, "extra_specs": specs or {}}
@@ -43,9 +51,12 @@ FLAVORS = [
     _flavor(10, "c2.large", 4, 8, 40, PINNED),
     _flavor(11, "c2.xlarge", 8, 16, 40, PINNED),
     _flavor(12, "c2.4xlarge", 32, 64, 40, PINNED, ephemeral=200),
+    _flavor(13, "c2.8xlarge", 64, 128, 40, PINNED, public=False, description="Waiting for a project"),
+    _flavor(50, "hpc.large", 32, 256, 100, PINNED, public=False, access=(_BATCH,)),
+    _flavor(51, "hpc.xlarge", 64, 512, 100, PINNED, public=False, access=(_BATCH, _GONE)),
     _flavor(20, "r5.large", 2, 16, 40, SSD),
     _flavor(21, "r5.xlarge", 4, 32, 80, SSD),
-    _flavor(22, "r5.2xlarge", 8, 64, 160, SSD, public=False, swap=4096),
+    _flavor(22, "r5.2xlarge", 8, 64, 160, SSD, public=False, swap=4096, access=(_WEB, _BATCH)),
     _flavor(30, "gpu.a100", 16, 128, 200, {f"{SCOPE}:gpu": "a100", "resources:PGPU": "1"}),
     _flavor(31, "gpu.any", 8, 64, 100, {f"{SCOPE}:gpu": "<or> a100 <or> h100"}),
     _flavor(32, "gpu.h100", 16, 128, 200, {f"{SCOPE}:gpu": "h100"}),  # no aggregate has it
@@ -58,7 +69,7 @@ FLAVORS = [
 
 def inventory():
     return {"flavors": FLAVORS, "aggregates": AGGREGATES["aggregates"],
-            "hypervisors": AGGREGATES["hypervisors"], "warnings": []}
+            "hypervisors": AGGREGATES["hypervisors"], "projects": dict(PROJECTS), "warnings": []}
 
 
 class MockBackend:

@@ -160,7 +160,11 @@ sub-path.
 - `backend.FlavorBackend.inventory()`: `compute.flavors(details=True, is_public="None",
   get_extra_specs=...)` (`"None"` = public and private, admin only; extra specs come with the list from
   2.61, so `get_extra_specs` only when the cloud is older, or every specless flavour costs a call), then
-  `aggregates()` and `hypervisors(details=True)`; if those fail they are None with a warning.
+  `aggregates()` and `hypervisors(details=True)`; if those fail they are None with a warning. `_access()`
+  sets `access_project_ids` on each private flavour (`get_flavor_access`, `WORKERS` at a time; None on
+  failure, one warning) and `projects` (id → name, one `identity.projects()`; optional).
+- Private flavours: `viewmodel.access()` gives `projects` (`[{id, name}]`, None if public or unreadable);
+  rows get `.private` (yellow), groups `private`/`all_private`; the popup has a "Project access" section.
 - `eligibility.py` ports Nova's `AggregateInstanceExtraSpecsFilter` and `extra_specs_ops.match()`:
   `requirements()` (scope `aggregate_instance_extra_specs:` or unscoped; other scopes ignored),
   `host_metadata()` (per host, every value of each key over its aggregates, with the aggregate names),

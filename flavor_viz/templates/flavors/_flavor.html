@@ -29,6 +29,24 @@
     </section>
   </div>
 
+  {% if not f.public %}
+  <section class="access-section">
+    <h3>Project access{% if f.projects %} ({{ f.projects|length }}){% endif %}</h3>
+    {% if f.projects is none %}
+      <p class="empty">Unknown: the projects with access couldn't be read.</p>
+    {% elif not f.projects %}
+      <p class="empty none">No project has access, so only admins can use this private flavour
+        (<code>openstack flavor set --project &lt;project&gt; {{ f.name }}</code> grants it).</p>
+    {% else %}
+      <p class="hint">This flavour is private: only these projects (and admins) can use it.</p>
+      <table class="kv projects">
+        {% for p in f.projects %}<tr><th>{% if p.name %}{{ p.name }}{% else %}<span class="muted">name unknown</span>{% endif %}</th>
+          <td class="mono">{{ copy_button(p.id, "project ID") }}{{ p.id }}</td></tr>{% endfor %}
+      </table>
+    {% endif %}
+  </section>
+  {% endif %}
+
   <section>
     <h3>Eligible hypervisors{% if d.known %} ({{ d.eligible|length }} of {{ d.eligible|length + d.blocked|length }}){% endif %}</h3>
     {% if not d.known %}

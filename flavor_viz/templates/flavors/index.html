@@ -1,3 +1,16 @@
+{#- Who may use a private flavour, on its row: "2 projects: batch, web-team". -#}
+{% macro access_text(projects) -%}
+{%- if projects is none %}access unknown
+{%- elif not projects %}no projects
+{%- else %}{{ projects|length }} project{{ "" if projects|length == 1 else "s" }}: {{ projects | map(attribute="name") | map("default", "?", true) | join(", ") | truncate(60) }}
+{%- endif %}
+{%- endmacro %}
+{% macro access_title(projects) -%}
+{%- if projects is none %}The projects with access couldn't be read
+{%- elif not projects %}No project has access: only admins can use it
+{%- else %}{% for p in projects %}{{ p.name or "(name unknown)" }} ({{ p.id }}){{ "\n" if not loop.last }}{% endfor %}
+{%- endif %}
+{%- endmacro %}
 <!doctype html>
 <html lang="en">
 <head>
@@ -28,27 +41,31 @@
       </p>
       <p class="hint">Flavours named <code>&lt;type&gt;.&lt;size&gt;</code> are grouped by type; other names are under
         “Special cases”. Open a group to compare its sizes (bars are relative to the group's largest vCPUs, RAM and
-        disk), and choose a flavour to see the hypervisors its <code>aggregate_instance_extra_specs</code> allow.</p>
+        disk), and choose a flavour to see the hypervisors its <code>aggregate_instance_extra_specs</code> allow.
+        Private flavours are yellow, with the projects that may use them.</p>
 
       <div class="groups" data-groups>
         {% for g in view.groups %}
-        <details class="group{% if g.special %} special{% endif %}" id="{{ g.dom_id }}">
+        <details class="group{% if g.special %} special{% endif %}{% if g.all_private %} private{% endif %}" id="{{ g.dom_id }}">
           <summary>
             <span class="group-name">{{ g.label }}</span>
             <span class="group-count">{{ g.flavors|length }} flavour{{ "" if g.flavors|length == 1 else "s" }}</span>
             <span class="group-ranges">{{ g.ranges | join(" · ") }}</span>
+            {% if g.all_private %}<span class="badge b-warn" title="Only the projects given access may use them">all private</span>
+            {% elif g.private %}<span class="badge b-warn" title="Only the projects given access may use them">{{ g.private }} private</span>{% endif %}
             {% if g.restricted %}<span class="badge b-info" title="Flavours with aggregate requirements">{{ g.restricted }} restricted</span>{% endif %}
           </summary>
           <div class="sizes" role="list">
             <div class="size-head" aria-hidden="true"><span>{{ "Flavour" if g.special else "Size" }}</span>
               <span>vCPUs</span><span>RAM</span><span>Disk</span><span>Hypervisors</span></div>
             {% for f in g.flavors %}
-            <a class="size{% if f.disabled %} disabled{% endif %}" role="listitem"
+            <a class="size{% if f.disabled %} disabled{% endif %}{% if not f.public %} private{% endif %}" role="listitem"
                href="{{ url_for('flavors.flavor', id=f.id) }}" data-panel="{{ url_for('flavors.flavor_panel', id=f.id) }}"
                data-title="{{ f.name }}" data-no-loading title="Eligible hypervisors for {{ f.name }}">
               <span class="size-name"><strong>{{ f.size }}</strong>
                 {% if not g.special %}<span class="muted">{{ f.name }}</span>{% endif %}
-                {% if not f.public %}<span class="badge b-warn">private</span>{% endif %}
+                {% if not f.public %}<span class="badge b-warn">private</span>
+                <span class="access" title="{{ access_title(f.projects) }}">{{ access_text(f.projects) }}</span>{% endif %}
                 {% if f.disabled %}<span class="badge b-off">disabled</span>{% endif %}
               </span>
               {% for b in f.bars %}

@@ -42,11 +42,11 @@ def test_split_name():
 
 
 def test_groups_by_type_with_special_cases_last(view):
-    assert [g["label"] for g in view["groups"]] == ["c2", "gpu", "m1", "r5", "Special cases"]
+    assert [g["label"] for g in view["groups"]] == ["c2", "gpu", "hpc", "m1", "r5", "Special cases"]
     special = _group(view, "Special cases")
     assert special["special"] and special["dom_id"] == "special-cases"
     assert [f["name"] for f in special["flavors"]] == ["tiny", "g1.vgpu.large", "bm-gold"]
-    assert view["flavors"] == 18 and view["types"] == 4 and view["hypervisors"] == 7
+    assert view["flavors"] == 21 and view["types"] == 5 and view["hypervisors"] == 7
 
 
 def test_sizes_sorted_and_bars_relative_to_the_group(view):
@@ -125,10 +125,10 @@ def test_page_groups_and_popup_links(client):
     r = client.get("/flavors/")
     html = r.get_data(as_text=True)
     assert r.status_code == 200
-    assert re.findall(r'<details class="group(?: special)?" id="([^"]+)">', html) == [
-        "type-c2", "type-gpu", "type-m1", "type-r5", "special-cases"]
+    assert re.findall(r'<details class="group(?: special)?(?: private)?" id="([^"]+)">', html) == [
+        "type-c2", "type-gpu", "type-hpc", "type-m1", "type-r5", "special-cases"]
     links = re.findall(r'href="/flavors/flavor\?id=([^"]+)" data-panel="/flavors/flavor/panel\?id=\1"', html)
-    assert len(links) == 18 and _fid(20) in links
+    assert len(links) == 21 and _fid(20) in links
     assert 'id="flavor-dialog"' in html and "/flavors/static/flavors.js?v=" in html
     assert '<span class="badge b-warn">private</span>' in html and '<span class="badge b-off">disabled</span>' in html
     assert 'style="width: 100%"' in html
@@ -170,10 +170,23 @@ def test_errors_reset_the_connection():
 # -- backend against a fake SDK connection -----------------------------------------------
 
 
-def _conn(calls, aggregates_fail=False):
+def _conn(calls, aggregates_fail=False, access_fail=(), projects_fail=False):
     def flavors(**query):
         calls.append(query)
-        return [{"id": "1", "name": "m1.tiny", "vcpus": 1, "ram": 512, "disk": 1, "extra_specs": {}}]
+        return [{"id": "1", "name": "m1.tiny", "vcpus": 1, "ram": 512, "disk": 1, "extra_specs": {}},
+                {"id": "2", "name": "p.one", "os-flavor-access:is_public": False},
+                {"id": "3", "name": "p.two", "os-flavor-access:is_public": False}]
+
+    def get_flavor_access(flavor_id):
+        calls.append(("access", flavor_id))
+        if flavor_id in access_fail:
+            raise RuntimeError("403 forbidden")
+        return [{"flavor_id": flavor_id, "tenant_id": "pa"}, {"flavor_id": flavor_id, "tenant_id": "pb"}]
+
+    def projects():
+        if projects_fail:
+            raise RuntimeError("keystone says no")
+        return [NS(id="pa", name="alpha"), NS(id="pz", name="other")]
 
     def aggregates():
         if aggregates_fail:
@@ -183,7 +196,8 @@ def _conn(calls, aggregates_fail=False):
     def hypervisors(details):
         return [{"id": "x", "hypervisor_hostname": "h1.example.com", "service": {"host": "h1"}}]
 
-    return NS(compute=NS(flavors=flavors, aggregates=aggregates, hypervisors=hypervisors))
+    return NS(compute=NS(flavors=flavors, aggregates=aggregates, hypervisors=hypervisors,
+                         get_flavor_access=get_flavor_access), identity=NS(projects=projects))
 
 
 @pytest.mark.parametrize("supported", [True, False])
@@ -194,8 +208,11 @@ def test_backend_lists_every_flavour(monkeypatch, supported):
     monkeypatch.setattr(utils, "supports_microversion", lambda adapter, version: supported)
     calls = []
     inv = FlavorBackend(FakeClient(_conn(calls))).inventory()
-    assert calls == [{"details": True, "is_public": "None", "get_extra_specs": not supported}]
+    assert calls[0] == {"details": True, "is_public": "None", "get_extra_specs": not supported}
+    assert sorted(calls[1:]) == [("access", "2"), ("access", "3")]  # only the private flavours
     assert inv["flavors"][0]["name"] == "m1.tiny" and inv["aggregates"][0]["name"] == "a"
+    assert "access_project_ids" not in inv["flavors"][0] and inv["flavors"][1]["access_project_ids"] == ["pa", "pb"]
+    assert inv["projects"] == {"pa": "alpha"}
     assert inv["hypervisors"][0]["service"]["host"] == "h1" and inv["warnings"] == []
 
 
@@ -206,4 +223,47 @@ def test_backend_without_aggregates(monkeypatch):
     monkeypatch.setattr(utils, "supports_microversion", lambda adapter, version: True)
     inv = FlavorBackend(FakeClient(_conn([], aggregates_fail=True))).inventory()
     assert inv["aggregates"] is None and inv["hypervisors"] is None and "forbidden" in inv["warnings"][0]
-    assert len(inv["flavors"]) == 1
+    assert len(inv["flavors"]) == 3
+
+
+def test_backend_access_failures(monkeypatch):
+    pytest.importorskip("openstack")
+    from openstack import utils
+
+    monkeypatch.setattr(utils, "supports_microversion", lambda adapter, version: True)
+    inv = FlavorBackend(FakeClient(_conn([], access_fail={"3"}, projects_fail=True))).inventory()
+    assert inv["flavors"][1]["access_project_ids"] == ["pa", "pb"] and inv["flavors"][2]["access_project_ids"] is None
+    assert any("1 private flavour(s) (p.two): 403 forbidden" in w for w in inv["warnings"])
+    assert any("Project names unavailable" in w for w in inv["warnings"]) and inv["projects"] == {}
+
+
+# -- private flavours --------------------------------------------------------------
+
+
+def test_private_flavours_and_their_projects(view):
+    hpc = _group(view, "hpc")
+    assert hpc["all_private"] and hpc["private"] == 2
+    r5 = _group(view, "r5")
+    assert r5["private"] == 1 and not r5["all_private"]
+    by_name = {f["name"]: f for g in view["groups"] for f in g["flavors"]}
+    assert by_name["m1.large"]["projects"] is None and by_name["m1.large"]["public"]
+    assert [p["name"] for p in by_name["r5.2xlarge"]["projects"]] == ["batch", "web-team"]
+    assert by_name["c2.8xlarge"]["projects"] == []
+    assert [p["name"] for p in by_name["hpc.xlarge"]["projects"]] == ["batch", None]  # unknown names last
+    unreadable = {"os-flavor-access:is_public": False, "access_project_ids": None}
+    assert viewmodel.access(unreadable, {}) is None
+
+
+def test_private_flavours_are_yellow_with_their_projects(client):
+    html = client.get("/flavors/").get_data(as_text=True)
+    assert '<details class="group private" id="type-hpc">' in html
+    rows = re.findall(r'<a class="size( disabled)?( private)?"', html)
+    assert sum(1 for _, private in rows if private) == 4
+    assert ">2 projects: batch, web-team</span>" in html and ">no projects</span>" in html
+    assert "1 private</span>" in html and "all private</span>" in html
+    frag = client.get(f"/flavors/flavor/panel?id={_fid(22)}").get_data(as_text=True)
+    assert "Project access (2)" in frag and 'data-copy="9c1f0e4b6a2d4f0e8b1a3c5d7e9f1a2b"' in frag
+    nobody = client.get(f"/flavors/flavor/panel?id={_fid(13)}").get_data(as_text=True)
+    assert "No project has access" in nobody and "openstack flavor set --project &lt;project&gt; c2.8xlarge" in nobody
+    public = client.get(f"/flavors/flavor/panel?id={_fid(4)}").get_data(as_text=True)
+    assert "Project access" not in public

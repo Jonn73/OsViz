@@ -73,7 +73,19 @@ def evaluate(flavor, hvs, metadata):
     return reqs, out
 
 
-def _flavor(f, size, hvs, metadata):
+def access(f, projects):
+    """The projects that may use a private flavour, ``[{id, name}]`` sorted by name; None if unknown
+    (or public, which every project may use)."""
+    if f.get("os-flavor-access:is_public", True) is not False:
+        return None
+    ids = f.get("access_project_ids")
+    if ids is None:
+        return None
+    rows = [{"id": p, "name": (projects or {}).get(p)} for p in ids]
+    return sorted(rows, key=lambda r: ((r["name"] or "~").lower(), r["id"]))
+
+
+def _flavor(f, size, hvs, metadata, projects=None):
     vcpus, ram, disk = _int(f.get("vcpus")), _int(f.get("ram")), _int(f.get("disk"))
     reqs, results = evaluate(f, hvs, metadata) if hvs is not None else (
         eligibility.requirements(f.get("extra_specs")), None)
@@ -82,6 +94,7 @@ def _flavor(f, size, hvs, metadata):
         "vcpus": vcpus, "ram": ram, "disk": disk,
         "ephemeral": _int(f.get("OS-FLV-EXT-DATA:ephemeral")), "swap": _int(f.get("swap")),
         "public": f.get("os-flavor-access:is_public", True) is not False,
+        "projects": access(f, projects),
         "disabled": bool(f.get("OS-FLV-DISABLED:disabled")),
         "requirements": reqs,
         "eligible": None if results is None else sum(1 for r in results if r["eligible"]),
@@ -120,7 +133,8 @@ def build(inventory):
     for f in inventory.get("flavors") or []:
         parts = split_name(f.get("name"))
         key = parts[0] if parts else None
-        groups.setdefault(key, []).append(_flavor(f, parts[1] if parts else f.get("name"), hvs, metadata))
+        groups.setdefault(key, []).append(_flavor(f, parts[1] if parts else f.get("name"), hvs, metadata,
+                                                      inventory.get("projects")))
 
     out = []
     for key in sorted(groups, key=lambda k: (k is None, natural_key(k))):
@@ -134,6 +148,8 @@ def build(inventory):
             "flavors": flavors,
             "ranges": _ranges(flavors),
             "restricted": sum(1 for x in flavors if x["requirements"]),
+            "private": sum(1 for x in flavors if not x["public"]),
+            "all_private": all(not x["public"] for x in flavors),
         })
     return {"groups": out, "flavors": sum(len(g["flavors"]) for g in out),
             "types": sum(1 for g in out if not g["special"]),
@@ -154,7 +170,7 @@ def detail(inventory, flavor_id):
     hvs = hypervisors(inventory)
     metadata = eligibility.host_metadata(inventory.get("aggregates"))
     parts = split_name(f.get("name"))
-    flavor = _flavor(f, parts[1] if parts else f.get("name"), hvs, metadata)
+    flavor = _flavor(f, parts[1] if parts else f.get("name"), hvs, metadata, inventory.get("projects"))
     reqs, results = evaluate(f, hvs, metadata) if hvs is not None else (flavor["requirements"], None)
     specs = []
     for key, value in sorted((f.get("extra_specs") or {}).items()):
@@ -179,5 +195,6 @@ def detail(inventory, flavor_id):
     return {
         "flavor": flavor, "rows": rows, "specs": specs, "requirements": sorted(reqs.items()),
         "known": results is not None, "eligible": eligible, "blocked": blocked,
+        # flavor show also lists a private flavour's access_project_ids.
         "cli": [cli("flavor", "show", flavor["id"]), cli("aggregate", "list", "--long")],
     }
