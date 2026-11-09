@@ -288,7 +288,8 @@ a drop-in instead (`systemctl edit osviz`), which it leaves alone.
 **Restrict who can reach the site.** It shows internal addresses and
 topology, and holds a credential that may be an admin one. Use the
 `allow`/`deny` or `auth_basic` lines in the nginx site, or put the site
-behind your SSO proxy.
+behind your SSO proxy. [OKTA.md](OKTA.md) explains how to require an Okta
+sign-in with oauth2-proxy.
 
 ### HTTPS and certificates
 
