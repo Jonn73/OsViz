@@ -358,8 +358,9 @@ def test_copy_buttons_and_export_link(client):
     export = '<a href="/address/export.csv?q=10.20.0.8&amp;mode=address" download>Export to CSV</a>'
     assert export in html and html.index(export) > html.index("</table>")  # below the results
     assert html.count('<svg class="icon" viewBox="0 0 32 32"') == 2 and 'fill="currentColor"' in html
-    assert re.search(r'src="/address/static/address\.js\?v=\d+"', html)
-    assert client.get("/address/static/address.js").status_code == 200
+    assert 'aria-label="Copy instance ID ' in html
+    assert re.search(r'src="/static/copy\.js\?v=\d+"', html)  # the suite's shared copy script
+    assert client.get("/static/copy.js").status_code == 200
 
 
 def test_csv_export(client):

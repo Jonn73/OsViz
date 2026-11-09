@@ -467,3 +467,12 @@ def test_hypervisor_slugs_are_unique():
     for name, slug in slugs.items():
         assert snap.hypervisor_by_slug(slug).name == name
     assert snap.hypervisor_slug(None) is None
+
+
+def test_hypervisor_panel_has_cli_commands_and_copy_buttons(client):
+    frag = client.get("/usage/hypervisors/compute-02-example-com/panel").get_data(as_text=True)
+    assert "<code>openstack hypervisor show compute-02.example.com</code>" in frag
+    assert re.search(r"<code>openstack server list --all-projects --host \S+ --long</code>", frag)
+    assert frag.count('aria-label="Copy instance ID ') == 8 and 'aria-label="Copy project ID ' in frag
+    page = client.get("/usage/hypervisors/compute-02-example-com").get_data(as_text=True)
+    assert 'classList.add("js")' in page and "/static/copy.js?v=" in page

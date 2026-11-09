@@ -282,3 +282,11 @@ def test_instance_view_links_to_history_only_with_the_migrations_tool():
     assert f'href="/migrations/instance/{_WEB01}"' in html and "Migration history" in html
     alone = create_app(mock=True, tools=["instance"]).test_client()
     assert "/migrations/instance/" not in alone.get("/instance/?q=web-01").get_data(as_text=True)
+
+
+def test_instance_ids_have_copy_buttons(client):
+    html = client.get("/migrations/").get_data(as_text=True)
+    ids = set(re.findall(r'aria-label="Copy instance ID ([0-9a-f-]{36})"', html))
+    assert ids and "/static/copy.js?v=" in html
+    table = client.get("/migrations/table").get_data(as_text=True)
+    assert set(re.findall(r'aria-label="Copy instance ID ([0-9a-f-]{36})"', table)) == ids

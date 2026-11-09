@@ -1,3 +1,4 @@
+{% from "osviz/_copy.html" import copy_button, cli_lines %}
 {# A diagram card: only kind, badges, title, subtitle and chips are on screen; the rest
    opens in the side panel on click (data-pop names a <template> rendered by pop()). #}
 {% macro card(n) -%}
@@ -21,7 +22,7 @@
 
 {% macro kv(rows) -%}
 <table class="kv">
-  {% for r in rows %}<tr><th>{{ r.key }}</th><td>{% if r.pre %}<pre>{{ r.value }}</pre>{% else %}{{ r.value }}{% endif %}</td></tr>{% endfor %}
+  {% for r in rows %}<tr><th>{{ r.key }}</th><td>{% if r.copy_text %}{{ copy_button(r.copy_text) }}{% endif %}{% if r.pre %}<pre>{{ r.value }}</pre>{% else %}{{ r.value }}{% endif %}</td></tr>{% endfor %}
 </table>
 {%- endmacro %}
 
@@ -30,6 +31,7 @@
 <template id="{{ p.id }}">
   <div class="pop-kind">{{ p.kind }}</div>
   <div class="pop-title">{{ p.title }}</div>
+  {{ cli_lines(p.cli) }}
   {% for s in p.sections %}
   {% if s.raw %}
   <details class="pop-raw">

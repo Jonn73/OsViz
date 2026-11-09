@@ -58,6 +58,7 @@
     if (title) title.remove();
     var body = panel.querySelector(".panel-body");
     body.replaceChildren(copy);
+    if (window.osvizCopy) window.osvizCopy.refresh(body);  // re-mark what is on the clipboard
     body.scrollTop = 0;
 
     document.querySelectorAll(".toggle").forEach(function (t) {

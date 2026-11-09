@@ -1,0 +1,17 @@
+{# A copy-to-clipboard button for `text` (an ID or a command line), handled by the
+   suite's static/copy.js. `what` names it for the tooltip and screen readers. #}
+{% macro copy_button(text, what="ID") -%}
+<button type="button" class="copy" data-copy="{{ text }}" title="Copy the {{ what }}"
+        aria-label="Copy {{ what }} {{ text }}">{% include "osviz/_copy_icon.html" %}</button>
+{%- endmacro %}
+
+{# The `openstack` commands (osviz.display.cli) that show the same details as a pane, each
+   with a copy button. #}
+{% macro cli_lines(commands) -%}
+{% if commands %}
+<div class="cli">
+  <div class="cli-title">OpenStack CLI</div>
+  {% for c in commands %}<div class="cli-line">{{ copy_button(c, "command") }}<code>{{ c }}</code></div>{% endfor %}
+</div>
+{% endif %}
+{%- endmacro %}

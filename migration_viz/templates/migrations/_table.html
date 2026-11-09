@@ -1,4 +1,5 @@
 {# The refreshed part of the page: rendered into index.html and served alone at /migrations/table. #}
+{% from "osviz/_copy.html" import copy_button %}
 {% set instance_tool = osviz_tools | selectattr("slug", "equalto", "instance") | list %}
 {% set logs_tool = osviz_tools | selectattr("slug", "equalto", "logs") | list %}
 {% if error %}<div class="alert">{{ error }}</div>{% endif %}
@@ -22,7 +23,7 @@
               {% if instance_tool %}<a href="{{ url_for('instance.index', q=r.instance_id) }}" data-loading="Querying Nova, Neutron and Cinder for {{ r.instance_name }}…">{{ r.instance_name }}</a>
               {% else %}{{ r.instance_name }}{% endif %}
             {% else %}<span class="muted">not found (deleted?)</span>{% endif %}
-            <div class="mono muted small">{{ r.instance_id }}</div>
+            <div class="mono muted small">{% if r.instance_id %}{{ copy_button(r.instance_id, "instance ID") }}{% endif %}{{ r.instance_id }}</div>
           </td>
           <td>{{ r.type }}</td>
           <td class="host">{{ r.source or "—" }}{% if r.source_node and r.source_node != r.source %}<div class="mono muted small">{{ r.source_node }}</div>{% endif %}

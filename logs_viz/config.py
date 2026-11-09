@@ -30,7 +30,7 @@ PROGRAMS = (
     "ironic*", "ironic-api-access", "ironic-conductor", "ironic-inspector",
     "keystone*", "keystone", "keystone-apache-public-access", "keystone-apache-public-error",
     "neutron*", "neutron-dhcp-agent", "neutron-l3-agent", "neutron-openvswitch-agent", "neutron-server",
-    "nova*", "nova-api", "nova-api-uwsgi", "nova-compute", "nova-compute-ironic", "nova-metadata-uwsgi",
+    "nova*", "nova-api", "nova-api-uwsgi", "nova-compute", "nova-compute-ironic", "nova-conductor", "nova-metadata-uwsgi",
     "nova-scheduler",
     "octavia*", "octavia-api-access",
     "placement*", "placement-api", "placement-api-uwsgi",

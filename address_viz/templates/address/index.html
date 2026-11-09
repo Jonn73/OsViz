@@ -1,3 +1,4 @@
+{% from "osviz/_copy.html" import copy_button %}
 <!doctype html>
 <html lang="en">
 <head>
@@ -61,8 +62,7 @@
               {% for i in result.instances %}
               <tr>
                 <td class="mono nowrap">
-                  <button type="button" class="copy" data-copy="{{ i.id }}" title="Copy the instance ID"
-                          aria-label="Copy instance ID {{ i.id }}">{% include "address/_copy_icon.html" %}</button>
+                  {{ copy_button(i.id, "instance ID") }}
                   {% if instance_tool %}<a href="{{ url_for('instance.index', q=i.id) }}"
                      data-loading="Querying Nova, Neutron and Cinder for {{ i.name or i.id }}…">{{ i.id }}</a>
                   {% else %}{{ i.id }}{% endif %}
@@ -84,6 +84,6 @@
     {% endif %}
   </main>
   <p id="copy-status" class="visually-hidden" aria-live="polite"></p>
-  <script src="{{ url_for('address.static', filename='address.js') }}" defer></script>
+  <script src="{{ url_for('static', filename='copy.js') }}" defer></script>
 </body>
 </html>

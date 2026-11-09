@@ -45,22 +45,6 @@ table.results td a { text-decoration: none; }
 
 .export { margin: 12px 0 0; font-size: 13px; }
 
-/* Copy buttons need JavaScript (the clipboard API), so they only show under html.js. */
-.copy {
-  display: none; align-items: center; gap: 4px; font: inherit; font-size: 11px; margin-right: 6px;
-  padding: 3px 5px; border-radius: 5px; cursor: pointer; vertical-align: -3px; line-height: 1;
-  color: var(--muted); background: transparent; border: 1px solid transparent;
-}
-html.js .copy { display: inline-flex; }
-.copy .icon { display: block; }
-.copy:hover { color: var(--accent); border-color: var(--border); }
-.copy:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
-/* The ID copied last: a filled background that stays until another is copied. */
-.copy.in-clipboard { color: var(--ok); background: color-mix(in srgb, var(--ok) 20%, transparent);
-  border-color: var(--ok); }
-.copy.failed { color: var(--bad); background: color-mix(in srgb, var(--bad) 20%, transparent);
-  border-color: var(--bad); }
-
 @media (max-width: 700px) {
   .topbar, main { padding-left: 16px; padding-right: 16px; }
   .search { flex-basis: 100%; }

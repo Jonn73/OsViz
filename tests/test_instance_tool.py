@@ -166,6 +166,44 @@ def test_horizon_links_go_in_popups():
     assert _pop(_view(), _view()["instance"]["pop_id"])["links"] == []
 
 
+def test_popups_carry_openstack_cli_commands():
+    view = _view()
+    inst = _pop(view, view["instance"]["pop_id"])
+    assert inst["cli"] == [f"openstack server show {mock._WEB01}"]
+    port = view["ports"][0]
+    assert _pop(view, port["pop_id"])["cli"] == [f"openstack port show {port['dom_id'].removeprefix('port-')}"]
+    net = view["networks"][0]["network"]
+    nid = net["dom_id"].removeprefix("network-")
+    assert _pop(view, net["pop_id"])["cli"] == [
+        f"openstack network show {nid}", f"openstack network agent list --network {nid}",
+        f"openstack subnet list --network {nid}"]
+    subnet = view["networks"][0]["subnets"][0]
+    assert _pop(view, subnet["pop_id"])["cli"] == [f"openstack subnet show {subnet['dom_id'].removeprefix('subnet-')}"]
+    router = view["routers"][0]
+    rid = router["dom_id"].removeprefix("router-")
+    assert _pop(view, router["pop_id"])["cli"][0] == f"openstack router show {rid}"
+    for node in (view["hypervisor"], *view["security_groups"], *view["volumes"]):
+        assert _pop(view, node["pop_id"])["cli"][0].startswith("openstack ")
+    # Text-only popups have no command; arguments are shell-quoted.
+    assert viewmodel.cli("flavor", "show", "m1 small") == "openstack flavor show 'm1 small'"
+    assert viewmodel.cli("port", "show", None) is None
+
+
+def test_id_rows_get_copy_values():
+    view = _view()
+    inst = _pop(view, view["instance"]["pop_id"])
+    rows = {r["key"]: r for r in inst["sections"][0]["rows"]}
+    assert rows["id"]["copy_text"] == mock._WEB01
+    assert rows["project"]["copy_text"] and " " not in rows["project"]["copy_text"]  # the ID, not "name (id)"
+    assert rows["status"]["copy_text"] is None
+    port = _pop(view, view["ports"][0]["pop_id"])
+    prow = {r["key"]: r for r in port["sections"][0]["rows"]}
+    assert prow["network"]["copy_text"] and prow["network"]["copy_text"] in prow["network"]["value"]
+    raw = next(s for s in port["sections"] if s.get("raw"))["raw"]
+    assert all(r["copy_text"] for r in raw if r["key"] in ("id", "network_id"))
+    assert not any(r["copy_text"] for r in raw if r["key"] in ("mac_address", "status"))
+
+
 def test_no_ports_or_networks():
     topo = mock.topology(mock._APP_A)
     topo.update(ports=[], networks=[], routers=[], security_groups=[])
@@ -200,6 +238,23 @@ def test_cards_and_chips_open_the_side_panel(client):
     targets = re.findall(r'data-pop="pop-\d+"([^>]*)>', html)
     assert targets and all('aria-controls="info-panel"' in attrs for attrs in targets)
     assert 'id="info-panel"' not in client.get("/instance/").get_data(as_text=True)
+
+
+def test_copy_buttons_and_cli_in_the_panel(client):
+    html = client.get("/instance/?q=web-01").get_data(as_text=True)
+    assert f'<button type="button" class="copy" data-copy="{mock._WEB01}"' in html  # header and panel
+    assert f'data-copy="openstack server show {mock._WEB01}"' in html
+    assert f"<code>openstack server show {mock._WEB01}</code>" in html
+    assert 'title="Copy the command"' in html
+    assert "built-in method" not in html  # row keys must not shadow dict methods in Jinja
+    assert f'data-copy="{mock._WEB01}" title="Copy the ID"' in html  # the panel's id row
+    assert 'data-copy="ACTIVE"' not in html
+    # Buttons sit in the popups and header, never inside a clickable card.
+    cards = re.findall(r'<div class="node .*?\n</div>', html, re.S)
+    assert cards and not any("class=\"copy\"" in c for c in cards)
+    assert re.search(r'<script src="/static/copy\.js\?v=\d+"></script>', html)
+    candidates = client.get("/instance/?q=app").get_data(as_text=True)
+    assert f'data-copy="{mock._APP_A}"' in candidates and f'data-copy="{mock._APP_B}"' in candidates
 
 
 def test_shared_name_lists_candidates(client):

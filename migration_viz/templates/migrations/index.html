@@ -41,6 +41,7 @@
       {% include "migrations/_table.html" %}
     </div>
   </main>
+  <script src="{{ url_for('static', filename='copy.js') }}" defer></script>
   <script src="{{ url_for('migrations.static', filename='migrations.js') }}" defer></script>
 </body>
 </html>

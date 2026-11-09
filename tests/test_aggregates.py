@@ -201,3 +201,22 @@ def test_page_lists_multi_aggregate_hypervisors(client):
     assert cards[0] == "agg-1" and cards[-1] == "agg-unassigned"
     assert re.search(r'class="agg-card st-\w+ synthetic" id="agg-unassigned"', html)
     assert html.count(" synthetic\"") == 1  # only the default card is styled as special
+
+
+def test_detail_panes_have_cli_commands_and_copy_buttons(view, client):
+    real = next(g for g in view["groups"] if not g["synthetic"])
+    assert real["cli"] == [f"openstack aggregate show {real['id']}"]
+    assert next(g for g in view["groups"] if g["synthetic"])["cli"] == []
+    hv = real["hypervisors"][0]
+    assert hv["cli"][0].startswith("openstack hypervisor show ")
+    assert f"openstack compute service list --host {hv['host']} --service nova-compute" in hv["cli"]
+    assert any(r["copy_text"] for r in hv["details"] if r["key"] == "id")
+    html = client.get("/aggregates/").get_data(as_text=True)
+    assert f"<code>openstack aggregate show {real['id']}</code>" in html
+    assert 'title="Copy the command"' in html and "/static/copy.js?v=" in html
+    assert "built-in method" not in html
+    # Not on the clickable cards or table rows, which would toggle them.
+    for block in re.findall(r'<article class="agg-card.*?</article>', html, re.S):
+        assert 'class="copy"' not in block
+    for row in re.findall(r'<tr class="hv-row.*?</tr>', html, re.S):
+        assert 'class="copy"' not in row

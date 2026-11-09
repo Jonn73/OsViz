@@ -124,6 +124,8 @@ svg.edges { position: absolute; top: 0; left: 0; z-index: 0; overflow: visible; 
 .pop-kind { font-size: 10.5px; font-weight: 600; letter-spacing: .05em; text-transform: uppercase; color: var(--muted); }
 .pop-title { font-weight: 600; font-size: 15px; overflow-wrap: anywhere; margin-bottom: 4px; }
 .pop-section { margin-top: 10px; }
+.result-head .copy, .choices .copy { margin-right: 4px; }
+.nowrap { white-space: nowrap; }
 .section-title { font-size: 10.5px; font-weight: 600; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); margin-bottom: 3px; }
 .pop-text { margin: 2px 0; color: var(--muted); max-width: 60ch; }
 .pop-links { margin: 10px 0 0; display: flex; gap: 12px; }

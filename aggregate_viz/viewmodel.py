@@ -7,11 +7,15 @@ can appear in several aggregates; those are also listed together in
 ``multi``. Hypervisors whose host is in no aggregate go into the synthetic
 ``unassigned`` group, which is always last. The real aggregates are
 ordered by hypervisor count, largest first, then by name.
+
+Aggregates and hypervisors carry ``cli``, the ``openstack`` commands that
+show the same details, and identifier rows carry ``copy_text`` (from
+:func:`osviz.display.rows`); the detail panes give both copy buttons.
 """
 
 from collections import defaultdict
 
-from osviz.display import rows
+from osviz.display import cli, rows
 
 UNASSIGNED = "unassigned"
 # Keys shown as their own table columns or sections rather than in "All fields".
@@ -87,6 +91,11 @@ def _hypervisor_row(hv, group_dom, service, memberships, current):
         "cpu_info": rows({"cpu_info": hv.get("cpu_info")}) if hv.get("cpu_info") else [],
         "servers": sorted(servers, key=lambda s: (s.get("name") or "").lower()),
         "servers_known": "servers" in hv,
+        "cli": [c for c in (
+            cli("hypervisor", "show", hv["id"]),
+            cli("compute", "service", "list", "--host", _host(hv), "--service", "nova-compute"),
+            cli("server", "list", "--all-projects", "--host", _host(hv)),
+        ) if c],
     }
 
 
@@ -107,7 +116,8 @@ def _group(dom_id, name, agg, hvs, missing_hosts, services, memberships, synthet
         "id": (agg or {}).get("id"),
         "availability_zone": (agg or {}).get("availability_zone"),
         "metadata": sorted(metadata.items()),
-        "metadata_rows": [{"key": k, "value": str(v), "pre": False} for k, v in sorted(metadata.items())],
+        "metadata_rows": [{"key": k, "value": str(v), "pre": False, "copy_text": None}
+                          for k, v in sorted(metadata.items())],
         "host_count": len((agg or {}).get("hosts") or []) if agg else len({_host(hv) for hv in hvs}),
         "hypervisor_count": len(hvs),
         "up": sum(1 for hv in hvs if hv.get("state") == "up"),
@@ -122,6 +132,7 @@ def _group(dom_id, name, agg, hvs, missing_hosts, services, memberships, synthet
         "hypervisors": hv_rows,
         "missing_hosts": [{"host": h, "service": services.get(h)} for h in missing_hosts],
         "details": rows(agg, skip={"hosts", "metadata"}) if agg else [],
+        "cli": [cli("aggregate", "show", agg["id"])] if agg and agg.get("id") is not None else [],
     }
 
 

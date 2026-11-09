@@ -26,6 +26,7 @@ import time
 
 from flask import Blueprint, abort, jsonify, redirect, render_template, request, url_for
 
+from osviz.display import cli
 from osviz.tools import Tool
 
 from . import fmt
@@ -71,6 +72,9 @@ def hypervisor_context(snap, slug):
         "member_of": snap.aggregates_of(hv),
         "ram_total": sum(i.ram_mb or 0 for i in hv.instances),
         "disk_total": sum(i.disk_gb or 0 for i in hv.instances),
+        # The openstack commands that show the same, with copy buttons in the panel.
+        "cli": [c for c in (cli("hypervisor", "show", hv.name),
+                            cli("server", "list", "--all-projects", "--host", hv.host, "--long")) if c],
     }
 
 

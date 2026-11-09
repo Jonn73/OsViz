@@ -1,7 +1,8 @@
 {#- One hypervisor's instances and flavours. Rendered inside the floating panel
     (hypervisor_panel.html) and as a page (hypervisor.html). Needs: snap, hv,
-    flavors, member_of, ram_total, disk_total. -#}
+    flavors, member_of, ram_total, disk_total, cli. -#}
 {% from "usage/_macros.html" import stat with context %}
+{% from "osviz/_copy.html" import copy_button, cli_lines %}
 {% macro th(label, num=false, initial="none") -%}
   <th{% if num %} class="num"{% endif %} aria-sort="{{ initial }}"><button type="button" class="sort" data-sort-table>{{ label }}</button></th>
 {%- endmacro %}
@@ -16,6 +17,7 @@
       <a href="{{ url_for('usage.aggregate', slug=a.slug) }}">{{ a.name }}</a>{% if a.synthetic %} (in no aggregate){% endif %}{% if not loop.last %}, {% endif %}
     {% endfor %}
   </p>
+  {{ cli_lines(cli) }}
   <div class="stats">
     {{ stat(hv.instances|length, "instances") }}
     {% if hv.vcpu_limit is not none %}
@@ -63,7 +65,7 @@
     <tbody>
       {% for i in hv.instances %}
       <tr>
-        <td data-sort="{{ i.name|lower }} {{ i.id }}">{{ i.name }}<br><span class="id">{{ i.id }}</span></td>
+        <td data-sort="{{ i.name|lower }} {{ i.id }}">{{ i.name }}<br>{{ copy_button(i.id, "instance ID") }}<span class="id">{{ i.id }}</span></td>
         <td data-sort="{{ i.status }}">{{ i.status }}</td>
         <td data-sort="{{ i.flavor_name|lower }}">{{ i.flavor_name }}</td>
         <td class="num" data-sort="{{ i.vcpus if i.vcpus is not none else '' }}">{{ fmt.num(i.vcpus) }}</td>
@@ -71,7 +73,7 @@
         <td class="num" data-sort="{{ i.disk_gb if i.disk_gb is not none else '' }}">{{ fmt.disk(i.disk_gb) }}</td>
         <td data-sort="{{ i.launched_at or '' }}">{{ fmt.launched(i.launched_at) }}</td>
         <td data-sort="{{ i.project_name|lower }}">{{ i.project_name or fmt.DASH }}</td>
-        <td class="id" data-sort="{{ i.project_id }}">{{ i.project_id }}</td>
+        <td class="id" data-sort="{{ i.project_id }}">{% if i.project_id %}{{ copy_button(i.project_id, "project ID") }}{% endif %}{{ i.project_id }}</td>
       </tr>
       {% endfor %}
     </tbody>

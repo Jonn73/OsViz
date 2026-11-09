@@ -107,6 +107,7 @@
         // escaped) by this app's templates; anything else gets a plain message.
         if (res.status === 200 || res.status === 202 || res.status === 502) {
           panelBody.innerHTML = res.html;
+          if (window.osvizCopy) window.osvizCopy.refresh(panelBody);  // re-mark what is on the clipboard
         } else if (res.status === 404) {
           panelBody.innerHTML = '<p class="panel-message">This hypervisor is no longer in the usage data. ' +
             "Reload the page to see the latest data.</p>";

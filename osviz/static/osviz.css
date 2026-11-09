@@ -129,3 +129,32 @@ html.is-loading body { cursor: progress; }
   .spinner { animation: osviz-pulse 1.6s ease-in-out infinite; }
   @keyframes osviz-pulse { 50% { opacity: .35; } }
 }
+
+/* Copy-to-clipboard buttons (osviz/_copy.html, copy.js). They need JavaScript, so
+   they only show under html.js. The icon never changes: the button copied last
+   keeps a green background until another is copied; a failure flashes red. */
+.copy {
+  display: none; align-items: center; font: inherit; font-size: 11px; margin-right: 6px;
+  padding: 3px 5px; border-radius: 5px; cursor: pointer; vertical-align: -3px; line-height: 1;
+  color: var(--muted); background: transparent; border: 1px solid transparent;
+}
+html.js .copy { display: inline-flex; }
+.copy .icon { display: block; }
+.copy:hover { color: var(--accent); border-color: var(--border); }
+.copy:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.copy.in-clipboard { color: var(--ok); background: color-mix(in srgb, var(--ok) 20%, transparent);
+  border-color: var(--ok); }
+.copy.failed { color: var(--bad); background: color-mix(in srgb, var(--bad) 20%, transparent);
+  border-color: var(--bad); }
+.kv .copy { margin-right: 4px; }
+
+/* The openstack commands that show a pane's details (cli_lines in osviz/_copy.html). */
+.cli { margin: 8px 0 10px; }
+.cli-title { font-size: 10.5px; font-weight: 600; text-transform: uppercase; letter-spacing: .05em;
+  color: var(--muted); margin-bottom: 3px; }
+.cli-line { display: flex; align-items: flex-start; gap: 2px; margin: 3px 0; }
+.cli-line .copy { margin-top: 1px; }
+.cli-line code {
+  flex: 1; min-width: 0; overflow-wrap: anywhere; padding: 3px 6px; border-radius: 4px;
+  font-family: var(--mono); font-size: 12px; background: var(--surface-2); border: 1px solid var(--border);
+}

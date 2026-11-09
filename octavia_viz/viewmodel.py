@@ -1,7 +1,12 @@
-"""Turn a backend topology into diagram nodes, tiers and edges for rendering."""
+"""Turn a backend topology into diagram nodes, tiers and edges for rendering.
+
+Each section lists in ``cli`` the ``openstack`` commands that show the same
+details, and identifier rows carry ``copy_text``; the panel gives both copy
+buttons.
+"""
 
 from osviz import display
-from osviz.display import fmt
+from osviz.display import cli, fmt, identifier
 
 OPERATING_CLASS = {
     "ONLINE": "ok",
@@ -32,8 +37,9 @@ def rows(data, skip=_STRUCTURAL):
     return display.rows(data, skip=skip)
 
 
-def section(sid, label, items, empty="Nothing to show."):
-    return {"id": sid, "label": label, "items": items, "empty": empty}
+def section(sid, label, items, empty="Nothing to show.", cli=()):
+    """A card section; ``cli`` lists commands (from :func:`osviz.display.cli`) showing the same."""
+    return {"id": sid, "label": label, "items": items, "empty": empty, "cli": [c for c in cli if c]}
 
 
 def item(rows_, heading=None):
@@ -67,10 +73,10 @@ def _label(data, fallback):
     return data.get("name") or fallback
 
 
-def _stats_section(stats):
+def _stats_section(stats, command=None):
     if stats is None:
-        return section("stats", "Statistics", [], empty="Statistics unavailable.")
-    return section("stats", "Statistics", [item(rows(stats, skip=set()))])
+        return section("stats", "Statistics", [], empty="Statistics unavailable.", cli=[command])
+    return section("stats", "Statistics", [item(rows(stats, skip=set()))], cli=[command])
 
 
 # Nova power_state integers (OS-EXT-STS:power_state).
@@ -119,8 +125,12 @@ def instance_summary(server):
         if value in (None, ""):
             continue
         text, pre = fmt(value, key)
-        out.append({"key": key, "value": text, "pre": pre or "\n" in text})
+        copy = identifier(value) if key in _SUMMARY_COPY else None
+        out.append({"key": key, "value": text, "pre": pre or "\n" in text, "copy_text": copy})
     return out
+
+
+_SUMMARY_COPY = frozenset({"id", "compute host", "hypervisor", "project"})
 
 
 def _member_backend(member, horizon_url):
@@ -140,21 +150,24 @@ def _member_backend(member, horizon_url):
         fact = "lookup failed" if backend.get("error") else "not found"
 
     def note_item():
-        return [item([{"key": "note", "value": message, "pre": False}])] if message else []
+        return [item([{"key": "note", "value": message, "pre": False, "copy_text": None}])] if message else []
 
     def heading(srv):
         return f"{srv.get('name') or srv['id']} · {srv.get('status')}"
 
+    server_show = [cli("server", "show", srv["id"]) for srv in instances]
     sections = [
         section("instance", "Instance",
                 note_item() + [item(instance_summary(srv), heading(srv)) for srv in instances],
-                empty=message or "No instance found."),
+                empty=message or "No instance found.", cli=server_show),
         section("instance-raw", "Instance details",
                 [item(rows(srv), heading(srv)) for srv in instances],
-                empty=message or "No instance found."),
+                empty=message or "No instance found.", cli=server_show),
         section("port", f"Port{'s' if len(ports) > 1 else ''}",
                 [item(rows(p), p.get("name") or p["id"]) for p in ports],
-                empty=message or "No port found."),
+                empty=message or "No port found.",
+                cli=[cli("port", "show", p["id"]) for p in ports]
+                or [cli("port", "list", "--fixed-ip", f"ip-address={member.get('address')}")]),
     ]
     links = []
     if horizon_url:
@@ -186,15 +199,17 @@ def build(topology, horizon_url=None):
             ("Listeners / pools", f"{len(listeners)} / {len(pools)}"),
         ],
         sections=[
-            section("details", "Details", [item(rows(lb))]),
-            _stats_section(topology.get("stats")),
+            section("details", "Details", [item(rows(lb))], cli=[cli("loadbalancer", "show", lb["id"])]),
+            _stats_section(topology.get("stats"), cli("loadbalancer", "stats", "show", lb["id"])),
             section("fips", f"Floating IPs ({len(topology['floating_ips'])})",
                     [item(rows(f), f.get("floating_ip_address")) for f in topology["floating_ips"]],
-                    empty="No floating IP is associated with the VIP port."),
+                    empty="No floating IP is associated with the VIP port.",
+                    cli=[cli("floating", "ip", "list", "--port", lb.get("vip_port_id"))]),
             section("amphorae", f"Amphorae ({len(topology['amphorae'])})",
                     [item(rows(a), f"{a.get('role') or 'amphora'} · {a.get('id')}")
                      for a in topology["amphorae"]],
-                    empty="No amphorae visible (non-amphora provider or no admin rights)."),
+                    empty="No amphorae visible (non-amphora provider or no admin rights).",
+                    cli=[cli("loadbalancer", "amphora", "list", "--loadbalancer", lb["id"])]),
         ],
     )
 
@@ -230,10 +245,14 @@ def build(topology, horizon_url=None):
                 ("L7 policies", len(policies)),
             ],
             sections=[
-                section("details", "Details", [item(rows(lst))]),
-                _stats_section(lst.get("stats")),
+                section("details", "Details", [item(rows(lst))],
+                        cli=[cli("loadbalancer", "listener", "show", lst["id"])]),
+                _stats_section(lst.get("stats"), cli("loadbalancer", "listener", "stats", "show", lst["id"])),
                 section("l7", f"L7 policies ({len(policies)})", policy_items,
-                        empty="No L7 policies; all traffic goes to the default pool."),
+                        empty="No L7 policies; all traffic goes to the default pool.",
+                        cli=[cli("loadbalancer", "l7policy", "list", "--listener", lst["id"]),
+                             *(cli("loadbalancer", "l7rule", "list", pol["id"])
+                               for pol in policies if pol.get("rules"))]),
             ],
         )
         listener_nodes.append(n)
@@ -270,7 +289,9 @@ def build(topology, horizon_url=None):
                 ("Members online", f"{online} / {len(members)}"),
                 ("Health monitor", hm.get("type") if hm else "none"),
             ],
-            sections=[section("details", "Details", [item(rows(pool))])],
+            sections=[section("details", "Details", [item(rows(pool))],
+                              cli=[cli("loadbalancer", "pool", "show", pool["id"]),
+                                   cli("loadbalancer", "member", "list", pool["id"])])],
         )
         pn["unattached"] = pid not in referenced
         pool_nodes.append(pn)
@@ -292,7 +313,8 @@ def build(topology, horizon_url=None):
                     ("Delay / timeout", f"{hm.get('delay')}s / {hm.get('timeout')}s"),
                     ("Retries up / down", f"{hm.get('max_retries')} / {hm.get('max_retries_down')}"),
                 ],
-                sections=[section("details", "Details", [item(rows(hm))])],
+                sections=[section("details", "Details", [item(rows(hm))],
+                                  cli=[cli("loadbalancer", "healthmonitor", "show", hm.get("id"))])],
             )
             edges.append({"from": pn["dom_id"], "to": hm_node["dom_id"], "kind": "monitor",
                           "status": hm_node["status"], "label": "health monitor"})
@@ -310,7 +332,9 @@ def build(topology, horizon_url=None):
                     ("Backup", m.get("backup")),
                     *inst_facts,
                 ],
-                sections=[section("details", "Details", [item(rows(m))]), *inst_sections],
+                sections=[section("details", "Details", [item(rows(m))],
+                                  cli=[cli("loadbalancer", "member", "show", pid, m["id"])]),
+                          *inst_sections],
                 links=inst_links,
             )
             member_nodes.append(mn)
