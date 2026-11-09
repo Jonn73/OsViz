@@ -10,6 +10,7 @@ application credential. A portal page at `/` links to each tool:
 | `/octavia/`    | [Octavia Visualisation](#octavia-visualisation): look up a load balancer by IP or DNS name and draw its topology |
 | `/aggregates/` | [Aggregate Capacity](#aggregate-capacity): every Nova aggregate and its hypervisors |
 | `/usage/`      | [Hypervisor usage](#hypervisor-usage): instances and vCPUs per hypervisor, oversubscription, instances by flavor |
+| `/resources/`  | [Resource Inventory](#resource-inventory): the Placement inventory of every hypervisor in a grid sorted by name, with a filter |
 | `/instance/`   | [Instance Network Visualisation](#instance-network-visualisation): look up an instance by ID or name and draw its networks, routers, security groups, volumes and hypervisor |
 | `/address/`    | [Instance Search](#instance-search): find the instance(s) behind an IP address or host name, or whose names match a regular expression, with owner and project |
 | `/migrations/` | [Migration Status](#migration-status): the last 24 hours of migrations, refreshing every 30 seconds |
@@ -32,6 +33,7 @@ Contents:
 * [Configuration](#configuration)
 * The tools: [Octavia Visualisation](#octavia-visualisation),
   [Aggregate Capacity](#aggregate-capacity), [Hypervisor usage](#hypervisor-usage),
+  [Resource Inventory](#resource-inventory),
   [Instance Network Visualisation](#instance-network-visualisation), [Instance Search](#instance-search),
   [Log search](#log-search),
   [Migration Status](#migration-status)
@@ -82,6 +84,7 @@ what the most demanding **enabled** tool needs.
 |---|---|---|
 | Aggregate Capacity | `admin` | Listing aggregates, hypervisors and compute services is admin-only in Nova's default policy |
 | Hypervisor usage | `admin` | Lists every server in every project, hypervisors, aggregates, Keystone projects and Placement inventories |
+| Resource Inventory | `admin` | Reads every Placement resource provider with its inventories and usages (admin-only in Placement's default policy), and Nova hypervisors for their state |
 | Instance Network Visualisation | `reader`, or `admin` for every project | Reads the instance, its ports, networks, subnets, routers, security groups, floating IPs and volumes. A project `reader` only finds its own project's instances, and sees no hypervisor, L3 or DHCP agents, or port bindings (the nodes running routers and DHCP), which are admin-only. |
 | Instance Search | `admin` | Searches Neutron ports and floating IPs and Nova servers in every project; a project `reader` only finds its own project's instances. Owner (user) and project names come from Keystone and are left blank if it refuses. |
 | Migration Status | `admin` | Listing migrations (`os-migrations`) is admin-only in Nova's default policy; instance names need reading servers in every project |
@@ -199,8 +202,8 @@ openstack network agent list                       # instance tool (L3 and DHCP 
 openstack volume list --all-projects --limit 1     # instance tool
 ```
 
-`openstack resource provider list` also checks Placement, but it needs the
-`osc-placement` plugin.
+`openstack resource provider list` also checks Placement (the usage and
+resource inventory tools), but it needs the `osc-placement` plugin.
 
 ### Rotating it
 
@@ -551,6 +554,44 @@ across restarts. Only one worker collects at a time, and the others report
 its progress. The header shows how old the data is. Problems found while
 collecting, such as a hypervisor with no Placement resource provider, are
 listed under "warnings while collecting".
+
+## Resource Inventory
+
+Served at `/resources/`. It shows the **Placement inventory of every
+hypervisor** as a grid of cells, sorted by name with numbers compared as
+numbers (`compute-2` before `compute-10`). Each cell has:
+
+* the hypervisor's name, its state and status from Nova (up or down,
+  enabled or disabled, with the disabled reason), type, compute host and IP
+* a bar per **resource class** (`VCPU`, `MEMORY_MB` shown in GiB, `DISK_GB`,
+  then any others such as `VGPU` or a baremetal `CUSTOM_*` class) with what
+  is used against the **capacity**, (total − reserved) × allocation ratio,
+  which is what Placement lets instances allocate. Bars turn amber at 85% and
+  red at 95%; overcommitted resources show more than 100%.
+* nested providers (vGPUs, PCI devices, bandwidth) below their hypervisor,
+  each with its own bars
+* **Details**: the provider UUID and compute host (with copy buttons), the
+  `openstack resource provider show`, `inventory list` and `usage show`
+  commands (with copy buttons; they need the `osc-placement` plugin), and
+  the full inventory: total, reserved, allocation ratio, capacity, used,
+  free, and min unit / max unit / step size.
+
+The cell's top edge is green for a hypervisor that is up and enabled, amber
+when disabled, red when down, and blue for a resource provider with no Nova
+hypervisor (for example a shared storage pool). A hypervisor with no resource
+provider gets a cell saying so. Above the grid are the cloud's totals per
+resource class.
+
+**Filter** shows only the hypervisors whose name or compute host contains
+the text, ignoring case. It filters as you type (Esc clears it) and keeps the
+filter in the URL, so `/resources/?filter=gpu` can be bookmarked or shared;
+without JavaScript the **Filter** button does the same.
+
+Each page load reads Placement afresh: one call to list the providers, then
+two per provider (inventories and usages), eight at a time, plus one Nova
+call for the hypervisors. A provider that can't be read shows the error in
+its cell, and a refused hypervisor list only loses the state badges.
+`GET /resources/api/inventory` returns the raw data as JSON.
 
 ## Instance Network Visualisation
 

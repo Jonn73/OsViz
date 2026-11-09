@@ -1,0 +1,191 @@
+"""The resource inventory tool (Placement inventories per hypervisor)."""
+
+import json
+import re
+from types import SimpleNamespace as NS
+
+import pytest
+
+from osviz import create_app
+from resource_viz import viewmodel
+from resource_viz.backend import ResourceBackend
+from resource_viz.mock import MockBackend, inventory
+
+from .conftest import FakeClient
+
+
+@pytest.fixture
+def view():
+    return viewmodel.build(inventory())
+
+
+@pytest.fixture
+def client():
+    return create_app(backends={"resources": MockBackend()}, tools=["resources"]).test_client()
+
+
+def _cell(view, name):
+    return next(c for c in view["cells"] if c["name"] == name)
+
+
+# -- view model ------------------------------------------------------------------
+
+
+def test_cells_sorted_by_name_numerically(view):
+    names = [c["name"] for c in view["cells"]]
+    assert names == sorted(names, key=viewmodel.natural_key)
+    assert names.index("compute-2.example.com") < names.index("compute-10.example.com")
+    assert viewmodel.natural_key("a10") > viewmodel.natural_key("a9")
+
+
+def test_capacity_is_total_minus_reserved_times_ratio(view):
+    vcpu = _cell(view, "compute-1.example.com")["resources"][0]
+    assert vcpu["rc"] == "VCPU" and vcpu["capacity"] == (64 - 2) * 4.0 and vcpu["used"] == 40
+    assert vcpu["level"] == "ok" and vcpu["text"] == "40 / 248 (16%)"
+    ram = _cell(view, "compute-1.example.com")["resources"][1]
+    assert ram["rc"] == "MEMORY_MB" and ram["text"].endswith("GiB (59%)")
+    over = _cell(view, "compute-3.example.com")["resources"][0]
+    assert over["pct"] > 100 and over["bar"] == 100 and over["level"] == "bad"
+    assert _cell(view, "compute-2.example.com")["resources"][0]["level"] == "warn"
+    assert viewmodel.resource("X", {}, 3)["pct"] == 100  # used with no inventory
+
+
+def test_classes_ordered_and_nested_providers_inside_their_root(view):
+    gpu = _cell(view, "gpu-01.example.com")
+    assert [r["rc"] for r in gpu["resources"]] == ["VCPU", "MEMORY_MB", "DISK_GB"]
+    assert [k["name"] for k in gpu["children"]] == ["gpu-01.example.com_pci_0000_3b_00_0",
+                                                    "gpu-01.example.com_pci_0000_86_00_0"]
+    assert gpu["children"][1]["resources"][0]["text"] == "8 / 8 (100%)"
+    assert not any(c["name"].startswith("gpu-01.example.com_pci") for c in view["cells"])
+
+
+def test_hypervisor_matching_and_odd_providers(view):
+    c1 = _cell(view, "compute-1.example.com")
+    assert c1["kind"] == "Hypervisor" and c1["status"] == "ok" and c1["hypervisor"]["host"] == "compute-1"
+    assert _cell(view, "compute-10.example.com")["status"] == "warn"
+    assert _cell(view, "compute-11.example.com")["status"] == "bad"
+    ironic = _cell(view, "8f1e2d3c-ironic-node-0001")  # matched by name
+    assert ironic["kind"] == "Hypervisor" and ironic["resources"][0]["rc"] == "CUSTOM_BAREMETAL_GOLD"
+    shared = _cell(view, "ceph-shared-pool")
+    assert shared["kind"] == "Resource provider" and shared["hypervisor"] is None and shared["status"] == "info"
+    missing = _cell(view, "compute-50.example.com")
+    assert missing["uuid"] is None and "No Placement resource provider" in missing["error"]
+    assert _cell(view, "compute-13.example.com")["error"].startswith("HttpException")
+    assert view["hypervisors"] == 10 and view["down"] == 1 and view["disabled"] == 1
+    assert {r["rc"] for r in view["summary"]} >= {"VCPU", "MEMORY_MB", "DISK_GB", "VGPU"}
+
+
+def test_filter_matches_name_or_host(view):
+    assert view["shown"] == len(view["cells"]) and view["filter"] == ""
+    gpu = viewmodel.build(inventory(), "GPU")
+    assert [c["name"] for c in gpu["cells"] if c["shown"]] == ["gpu-01.example.com"] and gpu["shown"] == 1
+    by_host = viewmodel.build(inventory(), "ironic-conductor")
+    assert [c["name"] for c in by_host["cells"] if c["shown"]] == ["8f1e2d3c-ironic-node-0001"]
+    assert viewmodel.build(inventory(), "compute-1")["shown"] == 5  # compute-1, -10, -11, -12, -13
+
+
+def test_cli_commands(view):
+    c1 = _cell(view, "compute-1.example.com")
+    assert c1["cli"] == [f"openstack resource provider show {c1['uuid']}",
+                         f"openstack resource provider inventory list {c1['uuid']}",
+                         f"openstack resource provider usage show {c1['uuid']}"]
+    assert _cell(view, "compute-50.example.com")["cli"] == []
+
+
+# -- pages -------------------------------------------------------------------------
+
+
+def test_page_grid_and_filter(client):
+    r = client.get("/resources/")
+    html = r.get_data(as_text=True)
+    assert r.status_code == 200 and "Resource Inventory" in html
+    cells = re.findall(r'<article class="cell st-(\w+)" id="[^"]+" data-search="([^"]*)"( hidden)?>', html)
+    assert len(cells) == 11 and not any(hidden for _, _, hidden in cells)
+    assert 'id="filter" name="filter" type="search" value=""' in html
+    assert "/static/copy.js?v=" in html and "/resources/static/resources.js?v=" in html
+    assert "<code>openstack resource provider inventory list " in html and "built-in method" not in html
+
+    filtered = client.get("/resources/?filter=gpu").get_data(as_text=True)
+    cells = re.findall(r'<article class="cell[^>]*data-search="([^"]*)"( hidden)?>', filtered)
+    assert [s for s, hidden in cells if not hidden] == ["gpu-01.example.com gpu-01"]
+    assert 'value="gpu"' in filtered and "Showing <strong data-shown>1</strong> of 11" in filtered
+    none = client.get("/resources/?filter=zzz").get_data(as_text=True)
+    assert '<p class="empty no-match">' in none and "zzz" in none
+
+
+def test_api_and_errors():
+    class Broken(MockBackend):
+        resets = 0
+
+        def inventory(self):
+            raise RuntimeError("placement is down")
+
+        def reset(self):
+            Broken.resets += 1
+
+    c = create_app(backends={"resources": Broken()}, tools=["resources"]).test_client()
+    r = c.get("/resources/")
+    assert r.status_code == 502 and "placement is down" in r.get_data(as_text=True) and Broken.resets == 1
+    assert c.get("/resources/api/inventory").status_code == 502
+    ok = create_app(backends={"resources": MockBackend()}, tools=["resources"]).test_client()
+    data = ok.get("/resources/api/inventory").get_json()
+    assert len(data["providers"]) == 12 and len(data["hypervisors"]) == 10
+
+
+# -- backend against a fake SDK connection ------------------------------------------------
+
+
+class _Response:
+    def __init__(self, status, body):
+        self.status_code, self._body = status, body
+        self.headers, self.reason, self.url = {}, "", ""
+        self.text = json.dumps(body)
+
+    def json(self):
+        return self._body
+
+
+def _conn(fail=(), hypervisors_fail=False, calls=None):
+    calls = calls if calls is not None else []
+    rps = [{"uuid": "u1", "name": "hv1", "parent_provider_uuid": None, "root_provider_uuid": "u1", "generation": 1},
+           {"uuid": "u2", "name": "hv1_pgpu", "parent_provider_uuid": "u1", "root_provider_uuid": "u1",
+            "generation": 1}]
+
+    def get(path, microversion=None):
+        calls.append((path, microversion))
+        if path == "/resource_providers":
+            return _Response(200, {"resource_providers": rps})
+        uuid = path.split("/")[2]
+        if uuid in fail:
+            return _Response(503, {"errors": [{"detail": "boom"}]})
+        if path.endswith("/inventories"):
+            return _Response(200, {"inventories": {"VCPU": {"total": 8, "reserved": 0, "allocation_ratio": 2.0}}})
+        return _Response(200, {"usages": {"VCPU": 3}})
+
+    def hypervisors(details):
+        if hypervisors_fail:
+            raise RuntimeError("forbidden")
+        return [{"id": "u1", "hypervisor_hostname": "hv1", "state": "up", "status": "enabled"}]
+
+    return NS(placement=NS(get=get), compute=NS(hypervisors=hypervisors))
+
+
+def test_backend_reads_every_provider():
+    pytest.importorskip("openstack")
+    calls = []
+    inv = ResourceBackend(FakeClient(_conn(calls=calls))).inventory()
+    assert [p["uuid"] for p in inv["providers"]] == ["u1", "u2"]
+    assert inv["providers"][0]["inventories"]["VCPU"]["total"] == 8 and inv["providers"][1]["usages"] == {"VCPU": 3}
+    assert inv["hypervisors"][0]["hypervisor_hostname"] == "hv1" and inv["warnings"] == []
+    assert {mv for _, mv in calls} == {"1.14"} and len(calls) == 1 + 2 * 2
+    view = viewmodel.build(inv)
+    assert len(view["cells"]) == 1 and view["cells"][0]["children"][0]["name"] == "hv1_pgpu"
+
+
+def test_backend_failures_become_warnings():
+    pytest.importorskip("openstack")
+    inv = ResourceBackend(FakeClient(_conn(fail={"u2"}, hypervisors_fail=True))).inventory()
+    assert inv["providers"][0]["error"] is None and inv["providers"][1]["error"]
+    assert inv["hypervisors"] == []
+    assert any("1 resource provider(s): hv1_pgpu" in w for w in inv["warnings"])
+    assert any("hypervisors unavailable" in w for w in inv["warnings"])

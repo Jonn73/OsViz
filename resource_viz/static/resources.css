@@ -1,0 +1,105 @@
+/* Tool styles; colour tokens and base page styles come from the shared osviz.css. */
+code, pre, .mono { font-family: var(--mono); font-size: 12px; }
+.muted { color: var(--muted); }
+.nowrap { white-space: nowrap; }
+.visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+
+/* Top bar & filter */
+.topbar {
+  display: flex; flex-wrap: wrap; gap: 12px 24px; align-items: center;
+  padding: 14px 24px; background: var(--surface); border-bottom: 1px solid var(--border);
+}
+.topbar h1 { margin: 0; font-size: 17px; white-space: nowrap; }
+.topbar h1 a { color: inherit; text-decoration: none; }
+.search { display: flex; gap: 8px; flex: 1 1 360px; max-width: 620px; }
+.search input {
+  flex: 1; min-width: 0; padding: 8px 12px; font: inherit; color: var(--text);
+  background: var(--bg); border: 1px solid var(--border); border-radius: 6px;
+}
+.search input:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
+.search button, .button {
+  font: inherit; padding: 8px 14px; border-radius: 6px; cursor: pointer; text-decoration: none;
+  border: 1px solid var(--accent); background: var(--accent); color: #fff;
+}
+.button.ghost { background: transparent; color: var(--accent); font-size: 13px; padding: 6px 12px; }
+
+main { padding: 16px 24px 48px; }
+.alert {
+  margin: 12px 0; padding: 10px 14px; border-radius: 6px;
+  border: 1px solid var(--bad); border-left-width: 4px; background: var(--surface);
+}
+.alert-soft { border-color: var(--warn); color: var(--muted); font-size: 13px; }
+.empty { color: var(--muted); font-style: italic; margin: 4px 0; font-size: 13px; }
+.totals { display: flex; flex-wrap: wrap; gap: 4px 16px; margin: 0 0 12px; color: var(--muted); }
+.totals strong { color: var(--text); }
+.totals .t-bad strong { color: var(--bad); }
+.totals .t-warn strong { color: var(--warn); }
+.totals .count { margin-left: auto; }
+.section-title {
+  font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .05em;
+  color: var(--muted); margin: 10px 0 4px;
+}
+.summary { max-width: 760px; margin-bottom: 12px; }
+.summary-bars { display: grid; gap: 4px 24px; grid-template-columns: repeat(auto-fill, minmax(min(320px, 100%), 1fr)); }
+.legend {
+  display: flex; flex-wrap: wrap; gap: 6px 18px; list-style: none;
+  margin: 4px 0 14px; padding: 0; color: var(--muted); font-size: 12px;
+}
+.legend li { display: flex; align-items: center; gap: 6px; }
+.legend .hint-item { margin-left: auto; font-style: italic; }
+.dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; background: var(--c); }
+.st-ok { --c: var(--ok); } .st-warn { --c: var(--warn); } .st-bad { --c: var(--bad); }
+.st-info { --c: var(--info); } .st-off { --c: var(--off); }
+
+/* The grid: one cell per hypervisor, sorted by name */
+.grid { display: grid; gap: 14px; grid-template-columns: repeat(auto-fill, minmax(min(300px, 100%), 1fr)); align-items: start; }
+.cell {
+  --c: var(--info);
+  background: var(--surface); border: 1px solid var(--border); border-top: 4px solid var(--c);
+  border-radius: 8px; box-shadow: var(--shadow); padding: 10px 14px 12px; min-width: 0;
+  display: flex; flex-direction: column; gap: 4px;
+}
+.cell[hidden] { display: none; }
+.cell-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.cell-kind { font-size: 11px; font-weight: 600; letter-spacing: .05em; text-transform: uppercase; color: var(--muted); }
+.badges { display: flex; gap: 4px; }
+.badge {
+  font-size: 11px; font-weight: 600; padding: 1px 7px; border-radius: 10px; white-space: nowrap;
+  color: var(--c, var(--muted)); border: 1px solid var(--c, var(--border));
+}
+.b-ok { --c: var(--ok); } .b-warn { --c: var(--warn); } .b-bad { --c: var(--bad); } .b-info { --c: var(--info); }
+.cell-name { font-weight: 600; font-size: 15px; overflow-wrap: anywhere; }
+.cell-sub { color: var(--muted); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cell-error { color: var(--bad); font-size: 12px; margin: 2px 0; overflow-wrap: anywhere; }
+.bars { display: flex; flex-direction: column; gap: 3px; margin-top: 4px; }
+.child { margin-top: 6px; padding-top: 6px; border-top: 1px dashed var(--border); }
+.child-name { font-size: 12px; color: var(--muted); font-family: var(--mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* A resource class: name, bar, used / capacity */
+.res { display: grid; grid-template-columns: 92px 1fr; column-gap: 8px; align-items: center; font-size: 11.5px; }
+.res-name { font-family: var(--mono); font-size: 11px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.res-track { height: 7px; border-radius: 4px; background: var(--surface-2); border: 1px solid var(--border); overflow: hidden; }
+.res-fill { display: block; height: 100%; background: var(--ok); }
+.res-fill.lv-warn { background: var(--warn); }
+.res-fill.lv-bad { background: var(--bad); }
+.res-text { grid-column: 2; color: var(--muted); white-space: nowrap; }
+
+/* Details: provider UUID, CLI commands and the full inventory */
+.cell-details { margin-top: 8px; font-size: 12px; }
+.cell-details summary { cursor: pointer; color: var(--accent); font-size: 12px; }
+.table-scroll { overflow-x: auto; }
+.kv { width: 100%; border-collapse: collapse; font-size: 12px; margin-top: 6px; }
+.kv th, .kv td { text-align: left; vertical-align: top; padding: 3px 6px 3px 0; border-bottom: 1px solid var(--border); }
+.kv th { width: 30%; font-weight: 500; color: var(--muted); }
+.kv td { overflow-wrap: anywhere; }
+table.inv { width: 100%; border-collapse: collapse; font-size: 11.5px; }
+table.inv th, table.inv td { padding: 3px 6px; border-bottom: 1px solid var(--border); text-align: left; }
+table.inv th { font-size: 10.5px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); font-weight: 600; }
+.num { text-align: right !important; font-variant-numeric: tabular-nums; }
+
+@media (max-width: 640px) {
+  .topbar, main { padding-left: 16px; padding-right: 16px; }
+  .search { flex-basis: 100%; }
+  .totals .count, .legend .hint-item { margin-left: 0; }
+  .grid { grid-template-columns: 1fr; }
+}

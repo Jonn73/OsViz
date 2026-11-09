@@ -1,0 +1,122 @@
+{% from "osviz/_copy.html" import copy_button, cli_lines %}
+{% macro bar(r) -%}
+<div class="res" title="{{ r.rc }}: {{ r.text }}">
+  <span class="res-name">{{ r.rc }}</span>
+  <span class="res-track"><span class="res-fill lv-{{ r.level }}" style="width: {{ r.bar }}%"></span></span>
+  <span class="res-text">{{ r.text }}</span>
+</div>
+{%- endmacro %}
+{% macro inventory_table(rows) -%}
+<table class="inv">
+  <thead><tr><th>Class</th><th class="num">Total</th><th class="num">Reserved</th><th class="num">Ratio</th>
+    <th class="num">Capacity</th><th class="num">Used</th><th class="num">Free</th><th class="num" title="min unit / max unit / step size">Units</th></tr></thead>
+  <tbody>
+    {% for r in rows %}<tr><td class="mono">{{ r.rc }}</td><td class="num">{{ r.detail.total }}</td><td class="num">{{ r.detail.reserved }}</td>
+      <td class="num">{{ r.detail.ratio }}</td><td class="num">{{ r.detail.capacity }}</td><td class="num">{{ r.detail.used }}</td>
+      <td class="num">{{ r.detail.free }}</td><td class="num nowrap">{{ r.detail.units }}</td></tr>{% endfor %}
+  </tbody>
+</table>
+{%- endmacro %}
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% if filter %}{{ filter }} · {% endif %}Resource Inventory · OpenStack Visualiser</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='osviz.css') }}">
+  <link rel="stylesheet" href="{{ url_for('resources.static', filename='resources.css') }}">
+  <script>document.documentElement.classList.add("js");</script>
+</head>
+<body>
+  {% include "osviz/_nav.html" %}
+  <header class="topbar">
+    <h1><a href="{{ url_for('resources.index') }}">Resource Inventory</a></h1>
+    <form class="search" method="get" action="{{ url_for('resources.index') }}" role="search"
+          data-loading="Reading Placement inventories and usages…">
+      <label for="filter" class="visually-hidden">Filter hypervisors by name</label>
+      <input id="filter" name="filter" type="search" value="{{ filter }}" placeholder="Filter hypervisors by name, e.g. compute-1 or gpu"
+             autocomplete="off" spellcheck="false">
+      <button type="submit">Filter</button>
+    </form>
+    <a class="button ghost" href="{{ url_for('resources.index', filter=filter or None) }}"
+       data-loading="Reading Placement inventories and usages…">Refresh</a>
+  </header>
+
+  <main>
+    {% if error %}<div class="alert">{{ error }}</div>{% endif %}
+    {% if view %}
+      {% for w in view.warnings %}<div class="alert alert-soft">{{ w }}</div>{% endfor %}
+      <p class="totals">
+        <span><strong>{{ view.hypervisors }}</strong> hypervisors</span>
+        <span><strong>{{ view.providers }}</strong> resource providers</span>
+        <span class="{{ 't-bad' if view.down else '' }}"><strong>{{ view.down }}</strong> down</span>
+        <span class="{{ 't-warn' if view.disabled else '' }}"><strong>{{ view.disabled }}</strong> disabled</span>
+        <span class="count" aria-live="polite">Showing <strong data-shown>{{ view.shown }}</strong> of {{ view.cells|length }}</span>
+      </p>
+      {% if view.summary %}
+      <section class="summary" aria-label="Cloud totals">
+        <div class="section-title">All providers</div>
+        <div class="summary-bars">{% for r in view.summary %}{{ bar(r) }}{% endfor %}</div>
+      </section>
+      {% endif %}
+      <ul class="legend">
+        <li><span class="dot st-ok"></span>Up &amp; enabled</li>
+        <li><span class="dot st-warn"></span>Disabled</li>
+        <li><span class="dot st-bad"></span>Down</li>
+        <li><span class="dot st-info"></span>No Nova hypervisor</li>
+        <li class="hint-item">Capacity is (total − reserved) × allocation ratio; bars turn amber at 85% and red at 95%.</li>
+      </ul>
+
+      <div class="grid" data-grid>
+        {% for c in view.cells %}
+        <article class="cell st-{{ c.status }}" id="{{ c.dom_id }}" data-search="{{ c.search }}"{% if not c.shown %} hidden{% endif %}>
+          <header class="cell-head">
+            <span class="cell-kind">{{ c.kind }}</span>
+            {% if c.hypervisor %}<span class="badges">
+              <span class="badge b-{{ 'bad' if c.hypervisor.state == 'down' else 'ok' if c.hypervisor.state == 'up' else 'info' }}">{{ c.hypervisor.state or "?" }}</span>
+              <span class="badge b-{{ 'warn' if c.hypervisor.status == 'disabled' else 'ok' if c.hypervisor.status == 'enabled' else 'info' }}">{{ c.hypervisor.status or "?" }}</span>
+            </span>{% endif %}
+          </header>
+          <div class="cell-name" title="{{ c.name }}">{{ c.name }}</div>
+          {% if c.hypervisor %}
+          <div class="cell-sub">{{ [c.hypervisor.type, c.hypervisor.host, c.hypervisor.host_ip] | select | join(" · ") }}</div>
+          {% if c.hypervisor.disabled_reason %}<div class="cell-sub reason" title="{{ c.hypervisor.disabled_reason }}">{{ c.hypervisor.disabled_reason }}</div>{% endif %}
+          {% endif %}
+          {% if c.error %}<p class="cell-error">{{ c.error }}</p>{% endif %}
+          {% if c.resources %}
+          <div class="bars">{% for r in c.resources %}{{ bar(r) }}{% endfor %}</div>
+          {% elif not c.error %}<p class="empty">No inventory.</p>{% endif %}
+          {% for k in c.children %}
+          <div class="child">
+            <div class="child-name" title="{{ k.name }}">↳ {{ k.name }}</div>
+            {% if k.error %}<p class="cell-error">{{ k.error }}</p>{% endif %}
+            <div class="bars">{% for r in k.resources %}{{ bar(r) }}{% endfor %}</div>
+          </div>
+          {% endfor %}
+          {% if c.uuid %}
+          <details class="cell-details">
+            <summary>Details</summary>
+            <table class="kv">
+              <tr><th>provider</th><td>{{ copy_button(c.uuid, "resource provider UUID") }}<span class="mono">{{ c.uuid }}</span></td></tr>
+              {% if c.hypervisor and c.hypervisor.host %}<tr><th>compute host</th><td>{{ copy_button(c.hypervisor.host, "host name") }}{{ c.hypervisor.host }}</td></tr>{% endif %}
+            </table>
+            {{ cli_lines(c.cli) }}
+            {% if c.resources %}<div class="table-scroll">{{ inventory_table(c.resources) }}</div>{% endif %}
+            {% for k in c.children %}
+            <div class="section-title">↳ {{ k.name }}</div>
+            <table class="kv"><tr><th>provider</th><td>{{ copy_button(k.uuid, "resource provider UUID") }}<span class="mono">{{ k.uuid }}</span></td></tr></table>
+            {{ cli_lines(k.cli) }}
+            {% if k.resources %}<div class="table-scroll">{{ inventory_table(k.resources) }}</div>{% endif %}
+            {% endfor %}
+          </details>
+          {% endif %}
+        </article>
+        {% endfor %}
+      </div>
+      <p class="empty no-match"{% if view.shown %} hidden{% endif %}>No hypervisors match “<span data-filter-text>{{ filter }}</span>”.</p>
+    {% endif %}
+  </main>
+  <script src="{{ url_for('static', filename='copy.js') }}"></script>
+  <script src="{{ url_for('resources.static', filename='resources.js') }}"></script>
+</body>
+</html>
