@@ -29,6 +29,16 @@
     history.replaceState(null, "", url);
   }
 
+  // An open Details makes its cell span the whole row (CSS); mark it for browsers without :has(),
+  // and keep the cell in view, since spanning moves it.
+  grid.addEventListener("toggle", function (ev) {
+    var details = ev.target;
+    if (!details.classList || !details.classList.contains("cell-details")) return;
+    var cell = details.closest(".cell");
+    cell.classList.toggle("expanded", details.open);
+    if (details.open) cell.scrollIntoView({ block: "nearest" });
+  }, true);  // toggle doesn't bubble
+
   input.addEventListener("input", apply);
   input.form.addEventListener("submit", function (ev) {
     ev.preventDefault();  // already applied while typing; no need to query Placement again

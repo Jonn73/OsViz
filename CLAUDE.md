@@ -188,7 +188,9 @@ inline handlers.
   renders non-matching cells `hidden`, and `static/resources.js` applies the same test to
   `data-search` as you type, keeping `?filter=` in the URL with `replaceState`.
 - Details (`<details>`, not a clickable card) hold copy buttons and `resource provider show` /
-  `inventory list` / `usage show` commands.
+  `inventory list` / `usage show` commands. An open one makes its cell span the grid row
+  (`.cell:has(> .cell-details[open])`, plus `.expanded` from a capturing `toggle` listener in
+  `resources.js` for browsers without `:has()`); `table.inv` keeps its natural width.
 
 ### Instance tool (`instance_viz/`)
 
