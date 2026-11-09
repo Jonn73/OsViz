@@ -12,6 +12,9 @@ credentials) with a portal at `/` and one tool per sub-path:
   group.
 - `/usage/` (`usage_viz`): instances and vCPUs per hypervisor by aggregate, oversubscription against
   Placement, instances by flavor, and instances not on any hypervisor.
+- `/resources/` (`resource_viz`, "Resource Inventory"): the Placement inventory and usage of every
+  hypervisor (root resource provider, with nested providers inside) as a grid sorted by name, with a
+  name filter.
 - `/instance/` (`instance_viz`): look up an instance by ID or name (a list to choose from when the name
   is shared) and draw its ports, networks/subnets, routers, security groups, volumes and hypervisor, with
   the L3/DHCP agent nodes.
@@ -168,6 +171,34 @@ by tests. `MockBackend(delay)` has the same interface. **Bump
 `assign_slugs()`. `POST /usage/refresh` recollects and redirects only to paths under `/usage/`.
 Templates import macros `with context` (they need `fmt`). `static/usage.js` uses event delegation, not
 inline handlers.
+
+### Resource inventory tool (`resource_viz/`)
+
+- `backend.ResourceBackend.inventory()`: `GET /resource_providers` (Placement microversion 1.14, for
+  `parent_provider_uuid`/`root_provider_uuid`) through `conn.placement.get()`, which does **not** raise on
+  an error status, so `_get()` calls `openstack.exceptions.raise_from_response()`. Then
+  `/resource_providers/<uuid>/inventories` and `/usages` per provider in a `ThreadPoolExecutor`
+  (`WORKERS`); a failure sets that provider's `error` (one summary warning). Nova
+  `hypervisors(details=True)` is optional (a warning). No caching: every page load reads afresh.
+- `viewmodel.build(inventory, filter_text)`: root providers become cells, children go into their root's
+  `children`. Hypervisors match by UUID, else `hypervisor_hostname` == provider name; unmatched
+  hypervisors get a cell with an error. Sorted with `natural_key()`. `resource()`: capacity =
+  (total − reserved) × allocation_ratio, levels at `LEVEL_WARN`/`LEVEL_BAD`, `CLASS_ORDER` first.
+  `matches()` (case-insensitive substring of `search` = name + compute host) sets `shown`; the page
+  renders non-matching cells `hidden`, and `static/resources.js` applies the same test to
+  `data-search` as you type, keeping `?filter=` in the URL with `replaceState`.
+- Details (`<details>`, not a clickable card) hold copy buttons and `resource provider show` /
+  `inventory list` / `usage show` commands. An open one makes its cell span the grid row
+  (`.cell:has(> .cell-details[open])`, plus `.expanded` from a capturing `toggle` listener in
+  `resources.js` for browsers without `:has()`); `table.inv` keeps its natural width. The
+  `[data-close-details]` button at the end closes it (shown only under `html.js`).
+- Each hypervisor's name links to `/resources/hosts/<host>/instances` (`/api/hosts/<host>/instances`;
+  `HOST_RE`, else 404): `ResourceBackend.instances(host)` = `compute.servers(details=True,
+  all_projects=True, compute_host=...)` (**not** `host=`: that is also a `Server` attribute, so the SDK
+  would also filter on it client side and return nothing) plus image names (`get_image` per unique ID; failures give None and one
+  warning). `viewmodel.instances()` gives the CLI's columns (`networks()` like its Networks column),
+  sorted by name; `instances.html` links names to `instance.index` when that tool is enabled. The mock's
+  `SERVERS` reuse the instance tool's demo IDs.
 
 ### Instance tool (`instance_viz/`)
 

@@ -1,0 +1,59 @@
+{% from "osviz/_copy.html" import copy_button, cli_lines %}
+{% set instance_tool = osviz_tools | selectattr("slug", "equalto", "instance") | list %}
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{ host }} instances · Resource Inventory · OpenStack Visualiser</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='osviz.css') }}">
+  <link rel="stylesheet" href="{{ url_for('resources.static', filename='resources.css') }}">
+  <script>document.documentElement.classList.add("js");</script>
+</head>
+<body>
+  {% include "osviz/_nav.html" %}
+  <header class="topbar">
+    <h1><a href="{{ url_for('resources.index') }}">Resource Inventory</a></h1>
+    <a class="button ghost" href="{{ url_for('resources.index', filter=filter or None) }}"
+       data-loading="Reading Placement inventories and usages…">← All hypervisors</a>
+    <a class="button ghost" href="{{ url_for('resources.host_instances', host=host, filter=filter or None) }}"
+       data-loading="Listing the instances on {{ host }}…">Refresh</a>
+  </header>
+
+  <main>
+    <h2 class="page-title">Instances on {{ copy_button(host, "host name") }}<span class="mono">{{ host }}</span></h2>
+    {% if error %}<div class="alert">{{ error }}</div>{% endif %}
+    {% if view %}
+      {% for w in view.warnings %}<div class="alert alert-soft">{{ w }}</div>{% endfor %}
+      <div class="cli-box">{{ cli_lines(view.cli) }}</div>
+      <p class="totals">
+        <span><strong>{{ view.rows|length }}</strong> instance{{ "" if view.rows|length == 1 else "s" }}</span>
+        {% for status, n in view.statuses %}<span><strong>{{ n }}</strong> {{ status or "no status" }}</span>{% endfor %}
+      </p>
+      {% if view.rows %}
+      <div class="table-scroll">
+        <table class="servers">
+          <thead><tr><th>ID</th><th>Name</th><th>Status</th><th>Networks</th><th>Image</th><th>Flavor</th></tr></thead>
+          <tbody>
+            {% for r in view.rows %}
+            <tr>
+              <td class="nowrap">{{ copy_button(r.id, "instance ID") }}<span class="mono">{{ r.id }}</span></td>
+              <td>{% if instance_tool %}<a href="{{ url_for('instance.index', q=r.id) }}"
+                     data-loading="Querying Nova, Neutron and Cinder for {{ r.name or r.id }}…">{{ r.name or r.id }}</a>{% else %}{{ r.name }}{% endif %}</td>
+              <td><span class="status st-{{ r.state }}"><span class="dot"></span>{{ r.status }}</span></td>
+              <td class="mono">{{ r.networks }}</td>
+              <td>{{ r.image }}</td>
+              <td class="nowrap">{{ r.flavor }}</td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      {% else %}
+      <p class="empty">No instances on {{ host }}.</p>
+      {% endif %}
+    {% endif %}
+  </main>
+  <script src="{{ url_for('static', filename='copy.js') }}"></script>
+</body>
+</html>
