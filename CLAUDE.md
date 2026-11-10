@@ -10,6 +10,9 @@ credentials) with a portal at `/` and one tool per sub-path:
 - `/octavia/` (`octavia_viz`): look up an Octavia load balancer by IP/DNS and draw its topology.
 - `/aggregates/` (`aggregate_viz`): Nova host aggregates and their hypervisors, plus an `unassigned`
   group.
+- `/flavors/` (`flavor_viz`, "Flavours"): flavours grouped by type (`<type>.<size>` names; others under
+  "Special cases"), sizes compared by vCPUs/RAM/disk, and a popup of the hypervisors each flavour's
+  `aggregate_instance_extra_specs` allow.
 - `/usage/` (`usage_viz`): instances and vCPUs per hypervisor by aggregate, oversubscription against
   Placement, instances by flavor, and instances not on any hypervisor.
 - `/resources/` (`resource_viz`, "Resource Inventory"): the Placement inventory and usage of every
@@ -151,6 +154,35 @@ sub-path.
   --host`, `server list --all-projects --host`), rendered by `cli_lines` in the detail panes.
 - `static/aggregates.js`: single-selection cards, expandable rows, filter, and hash sync. Under
   `html.js`, CSS hides unselected `.agg-detail` and closed `.hv-details`.
+
+### Flavour tool (`flavor_viz/`)
+
+- `backend.FlavorBackend.inventory()`: `compute.flavors(details=True, is_public="None",
+  get_extra_specs=...)` (`"None"` = public and private, admin only; extra specs come with the list from
+  2.61, so `get_extra_specs` only when the cloud is older, or every specless flavour costs a call), then
+  `aggregates()` and `hypervisors(details=True)`; if those fail they are None with a warning. `_access()`
+  sets `access_project_ids` on each private flavour (`get_flavor_access`, `WORKERS` at a time; None on
+  failure, one warning) and `projects` (id → name, one `identity.projects()`; optional).
+  `_instance_counts()` sets `instance_counts` (`{by_id, by_name, total}`, None with a warning on failure)
+  from one `servers(details=True, all_projects=True)`: `flavor_ref()` counts by embedded `original_name`
+  (2.47+; the SDK copies it into `id`, so `id` is only used without it), else by ID.
+  `viewmodel.instance_count()` adds both for a flavour; groups and the page total them, and `unmatched`
+  is the rest of `total` (deleted flavours).
+- Private flavours: `viewmodel.access()` gives `projects` (`[{id, name}]`, None if public or unreadable);
+  rows get `.private` (yellow), groups `private`/`all_private`; the popup has a "Project access" section.
+- `eligibility.py` ports Nova's `AggregateInstanceExtraSpecsFilter` and `extra_specs_ops.match()`:
+  `requirements()` (scope `aggregate_instance_extra_specs:` or unscoped; other scopes ignored),
+  `host_metadata()` (per host, every value of each key over its aggregates, with the aggregate names),
+  `check()`. Numeric operators on non-numbers count as no match (Nova would raise).
+- `viewmodel.build()`: `split_name()` (`NAME_RE`, exactly one dot) → groups by type, `None` = "Special
+  cases" (last); flavours sorted by vcpus, ram, disk, name; `bars` relative to the group's maxima
+  (`_pct()`, minimum 2% when non-zero); `eligible` counts. `detail()` gives one flavour's popup (rows,
+  extra specs with `used`, `eligible`, `blocked` with the `failed` checks, `cli`).
+- Groups are `<details class="group">` (an open one spans the row; `flavors.js` keeps it in the hash).
+  Flavour rows are `a.size[data-panel]` linking to `/flavors/flavor?id=` (page, `flavor.html`); the JS
+  fetches `/flavors/flavor/panel?id=` (`_flavor.html`) into `<dialog id="flavor-dialog">`. The popups
+  reuse the last inventory for `POPUP_REUSE_SECONDS` (per worker); the index always reads afresh.
+- The mock reuses `aggregate_viz.mock`'s aggregates and hypervisors.
 
 ### Usage tool (`usage_viz/`)
 

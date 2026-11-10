@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{ d.flavor.name if d else flavor_id }} · Flavours · OpenStack Visualiser</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='osviz.css') }}">
+  <link rel="stylesheet" href="{{ url_for('flavors.static', filename='flavors.css') }}">
+  <script>document.documentElement.classList.add("js");</script>
+</head>
+<body>
+  {% include "osviz/_nav.html" %}
+  <header class="topbar">
+    <h1><a href="{{ url_for('flavors.index') }}">Flavours</a></h1>
+    <a class="button ghost" href="{{ url_for('flavors.index') }}"
+       data-loading="Reading flavours, aggregates and hypervisors…">← All flavours</a>
+  </header>
+  <main class="flavor-page">
+    <h2>{{ d.flavor.name if d else "Flavour" }}</h2>
+    {% include "flavors/_flavor.html" %}
+  </main>
+  <script src="{{ url_for('static', filename='copy.js') }}"></script>
+</body>
+</html>

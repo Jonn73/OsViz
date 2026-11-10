@@ -9,6 +9,7 @@ application credential. A portal page at `/` links to each tool:
 | `/`            | Portal: a card per tool, and a warning if the credentials can't be found |
 | `/octavia/`    | [Octavia Visualisation](#octavia-visualisation): look up a load balancer by IP or DNS name and draw its topology |
 | `/aggregates/` | [Aggregate Capacity](#aggregate-capacity): every Nova aggregate and its hypervisors |
+| `/flavors/`    | [Flavours](#flavours): flavours grouped by type and size, compared by vCPUs, RAM and disk, with the hypervisors each can use |
 | `/usage/`      | [Hypervisor usage](#hypervisor-usage): instances and vCPUs per hypervisor, oversubscription, instances by flavor |
 | `/resources/`  | [Resource Inventory](#resource-inventory): the Placement inventory of every hypervisor in a grid sorted by name, with a filter |
 | `/instance/`   | [Instance Network Visualisation](#instance-network-visualisation): look up an instance by ID or name and draw its networks, routers, security groups, volumes and hypervisor |
@@ -32,7 +33,7 @@ Contents:
 * [Installing](#installing) with `deploy/install.sh`
 * [Configuration](#configuration)
 * The tools: [Octavia Visualisation](#octavia-visualisation),
-  [Aggregate Capacity](#aggregate-capacity), [Hypervisor usage](#hypervisor-usage),
+  [Aggregate Capacity](#aggregate-capacity), [Flavours](#flavours), [Hypervisor usage](#hypervisor-usage),
   [Resource Inventory](#resource-inventory),
   [Instance Network Visualisation](#instance-network-visualisation), [Instance Search](#instance-search),
   [Log search](#log-search),
@@ -85,6 +86,7 @@ needs what the most demanding **enabled** tool needs.
 | Tool | Needs | Why |
 |---|---|---|
 | Aggregate Capacity | `admin` | Listing aggregates, hypervisors and compute services is admin-only in Nova's default policy |
+| Flavours | `admin` | Private flavours, their project access, aggregates and hypervisors are admin-only in Nova's default policy, and project names come from Keystone (IDs only if it refuses). Listing every project's instances (for the counts) needs `admin` too. Without `admin` it shows the public flavours, with no eligible hypervisors |
 | Hypervisor usage | `admin` | Lists every server in every project, hypervisors, aggregates, Keystone projects and Placement inventories |
 | Resource Inventory | `admin` | Reads every Placement resource provider with its inventories and usages (admin-only in Placement's default policy), and Nova hypervisors for their state; each host's instance list needs Nova admin (all projects), and Glance read for image names |
 | Instance Network Visualisation | `reader`, or `admin` for every project | Reads the instance, its ports, networks, subnets, routers, security groups, floating IPs and volumes. A project `reader` only finds its own project's instances, and sees no hypervisor, L3 or DHCP agents, or port bindings (the nodes running routers and DHCP), which are admin-only. |
@@ -509,6 +511,91 @@ If the cloud can't provide them, the usage bars are hidden and a notice
 explains why.
 
 `GET /aggregates/api/inventory` returns the raw data as JSON.
+
+## Flavours
+
+Served at `/flavors/`. It shows every Nova flavour, public and private,
+grouped by **type**:
+
+* A flavour named `<type>.<size>` (exactly one dot, like `m1.large` or
+  `gpu.a100`) is in its type's group.
+* Any other name (`tiny`, `g1.vgpu.large`, `bm-gold`) is in a group called
+  **Special cases**, always last.
+
+Groups are sorted by type name, with numbers compared as numbers. Each
+group's card shows how many flavours it has, how many instances use them,
+and the range of their vCPUs, RAM and disk. It also counts the flavours that have aggregate requirements
+("restricted").
+
+**Opening a group** (click its card) widens it to the full row and lists
+its flavours by size: vCPUs, then RAM, then disk. Each flavour has three
+bars, **vCPUs, RAM and disk**, each relative to the group's largest, so you
+can see how each size grows, for example a type whose disk stays the same
+while its vCPUs and RAM grow. Disabled flavours are faded.
+
+**Private flavours are yellow.** Their row shows which projects may use
+them ("2 projects: batch, web-team"; hover for the IDs), or "no projects"
+when none has been given access, so only admins can use it. A group whose
+flavours are all private is yellow too, and other groups count their
+private flavours. The **Instances** column counts the instances using each
+flavour, in every project. The totals above the groups include instances
+whose flavour has been deleted ("on unlisted flavours"). The last column
+counts the hypervisors the flavour can use; ⚑ marks flavours with aggregate requirements (hover for them). The open
+group is kept in the URL (`/flavors/#type-m1`), so it can be linked to.
+
+**Choosing a flavour** opens a popup (without JavaScript, the page
+`/flavors/flavor?id=<flavour id>`) with:
+
+* the flavour's details (ID and name with copy buttons, vCPUs, RAM, disk,
+  ephemeral, swap, instances, public, disabled, description) and the
+  `openstack flavor show`, `openstack aggregate list --long` and `openstack
+  server list --all-projects --flavor` commands
+* its extra specs, with the ones checked against aggregates marked
+* for a private flavour, **project access**: each project's name and ID
+  (with a copy button), or how to grant access if no project has it
+* the **eligible hypervisors**: name, compute host, state and status, and
+  which metadata value matched each requirement, in which aggregate
+* **Not eligible**: the other hypervisors (collapsed), with the
+  requirement each one fails and the values its aggregates do have
+
+Eligibility follows Nova's `AggregateInstanceExtraSpecsFilter`:
+
+* **Which extra specs count:** keys scoped `aggregate_instance_extra_specs:`,
+  and unscoped keys (no `:`). Other scopes, such as `hw:`, `resources:` and
+  `trait:`, are ignored.
+* **A host's metadata:** every value of each key, over all the aggregates
+  the host is in. A requirement passes if any of those values matches it,
+  and fails if the key is missing. So a host in no aggregate fails every
+  requirement, and a flavour with no requirements can use every
+  hypervisor.
+* **Operators:** a requirement can start with one, as in Nova:
+  * `=`: a number at least this
+  * `==`, `!=`, `>=`, `<=`: numeric comparisons
+  * `s==`, `s!=`, `s<`, `s<=`, `s>`, `s>=`: string comparisons
+  * `<in>`: contains this text
+  * `<all-in>`: contains all of these
+  * `<or>`: equals one of these, e.g. `<or> a100 <or> h100`
+
+  Without an operator, the value must be equal.
+
+This shows what that filter allows, not where an instance will land. It
+assumes the filter is enabled in the scheduler, and it doesn't consider
+free capacity, availability zones, tenant isolation, Placement traits or
+other filters.
+
+The page reads flavours, aggregates, hypervisors and instances afresh each
+time: four Nova calls (the instance listing is paged, so a large cloud
+takes a few more), plus one per private flavour for its project access, one
+Keystone call for the projects' names, and one per flavour with extra specs
+on clouds older than microversion 2.61. The popups reuse that data for 5 minutes, so opening
+them doesn't query Nova again. If aggregates or hypervisors can't be read,
+the flavours are still shown, with eligibility "unknown"; if instances
+can't be listed, their counts are "?".
+
+Instances are counted by flavour ID or, from Nova microversion 2.47 (where
+an instance records its flavour by name, not ID), by name. So instances of
+a deleted flavour count towards a listed flavour with the same name.
+`GET /flavors/api/inventory` returns the raw data as JSON.
 
 ## Hypervisor usage
 
