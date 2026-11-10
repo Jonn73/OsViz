@@ -9,6 +9,8 @@ names::
                      "extra_specs": {...},
                      "access_project_ids": [project id, ...] (private flavours; None if unreadable)}],
         "projects": {project id: name},   # names of the projects above, if Keystone allows
+        "instance_counts": {"by_id": {flavor id: n}, "by_name": {flavor name: n}, "total": n}
+                           # instances per flavour (None if the servers couldn't be listed)
         "aggregates": [{"id", "name", "availability_zone", "hosts": [...], "metadata": {...}}],
         "hypervisors": [{"id", "hypervisor_hostname", "state", "status", "hypervisor_type",
                          "service": {"host", ...}}],
@@ -20,6 +22,11 @@ Extra specs come with the list from microversion 2.61; older clouds cost one
 call per flavour with extra specs. Each private flavour costs one call for
 the projects that may use it (``os-flavor-access``, ``WORKERS`` at a time),
 plus one Keystone call for their names.
+
+Instances are counted per flavour from one ``servers(details=True,
+all_projects=True)`` listing. From microversion 2.47 a server embeds its
+flavour by ``original_name`` (no ID), so those are counted by name; older
+clouds give the flavour's ID.
 """
 
 import concurrent.futures
@@ -31,6 +38,27 @@ log = logging.getLogger(__name__)
 
 EXTRA_SPECS_MICROVERSION = "2.61"
 WORKERS = 8  # concurrent flavour access requests
+
+
+def _attr(obj, key):
+    """A field of an SDK resource or a plain dict."""
+    if obj is None:
+        return None
+    if isinstance(obj, dict) and not hasattr(obj, "_body"):
+        return obj.get(key)
+    return getattr(obj, key, None)
+
+
+def flavor_ref(server_flavor):
+    """``(name, id)`` of a server's flavour: the embedded ``original_name`` (2.47+, id None), else the ID.
+
+    Don't trust ``id`` when ``original_name`` is set: the SDK copies the name into it.
+    """
+    name = _attr(server_flavor, "original_name")
+    if name:
+        return name, None
+    flavor_id = _attr(server_flavor, "id")
+    return None, (str(flavor_id) if flavor_id else None)
 
 
 class FlavorBackend(Backend):
@@ -51,6 +79,7 @@ class FlavorBackend(Backend):
             result["flavors"] = [to_plain(f) for f in compute.flavors(details=True, is_public="None",
                                                                       get_extra_specs=not listed)]
             self._access(result)
+            result["instance_counts"] = self._instance_counts(result["warnings"])
             try:
                 result["aggregates"] = [to_plain(a) for a in compute.aggregates()]
                 result["hypervisors"] = [to_plain(h) for h in compute.hypervisors(details=True)]
@@ -60,6 +89,23 @@ class FlavorBackend(Backend):
                     f"Aggregates or hypervisors unavailable, so eligible hypervisors aren't shown: {exc}")
                 result["aggregates"] = result["hypervisors"] = None
         return result
+
+    def _instance_counts(self, warnings):
+        """Instances per flavour, ``{by_id, by_name, total}``; None (and a warning) if unavailable."""
+        by_id, by_name, total = {}, {}, 0
+        try:
+            for server in self.conn.compute.servers(details=True, all_projects=True):
+                total += 1
+                name, flavor_id = flavor_ref(_attr(server, "flavor"))
+                if name:
+                    by_name[name] = by_name.get(name, 0) + 1
+                elif flavor_id:
+                    by_id[flavor_id] = by_id.get(flavor_id, 0) + 1
+        except Exception as exc:  # noqa: BLE001 - flavours are still worth showing
+            log.info("Servers unavailable: %s", exc)
+            warnings.append(f"Instances couldn't be listed, so instance counts aren't shown: {exc}")
+            return None
+        return {"by_id": by_id, "by_name": by_name, "total": total}
 
     def _flavor_access(self, flavor_id):
         try:

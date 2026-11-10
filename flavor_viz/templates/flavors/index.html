@@ -26,7 +26,7 @@
   <header class="topbar">
     <h1><a href="{{ url_for('flavors.index') }}">Flavours</a></h1>
     <a class="button ghost" href="{{ url_for('flavors.index') }}"
-       data-loading="Reading flavours, aggregates and hypervisors…">Refresh</a>
+       data-loading="Reading flavours, aggregates, hypervisors and instances…">Refresh</a>
   </header>
 
   <main>
@@ -36,6 +36,8 @@
       <p class="totals">
         <span><strong>{{ view.flavors }}</strong> flavours</span>
         <span><strong>{{ view.types }}</strong> types</span>
+        {% if view.instances is not none %}<span><strong>{{ view.instances }}</strong> instances</span>
+        {% if view.unmatched %}<span title="Their flavour has been deleted (or isn't listed)"><strong>{{ view.unmatched }}</strong> on unlisted flavours</span>{% endif %}{% endif %}
         {% if view.hypervisors is not none %}<span><strong>{{ view.hypervisors }}</strong> hypervisors</span>
         <span><strong>{{ view.aggregates }}</strong> aggregates</span>{% endif %}
       </p>
@@ -50,6 +52,7 @@
           <summary>
             <span class="group-name">{{ g.label }}</span>
             <span class="group-count">{{ g.flavors|length }} flavour{{ "" if g.flavors|length == 1 else "s" }}</span>
+            {% if g.instances is not none %}<span class="group-count">· {{ g.instances }} instance{{ "" if g.instances == 1 else "s" }}</span>{% endif %}
             <span class="group-ranges">{{ g.ranges | join(" · ") }}</span>
             {% if g.all_private %}<span class="badge b-warn" title="Only the projects given access may use them">all private</span>
             {% elif g.private %}<span class="badge b-warn" title="Only the projects given access may use them">{{ g.private }} private</span>{% endif %}
@@ -57,7 +60,7 @@
           </summary>
           <div class="sizes" role="list">
             <div class="size-head" aria-hidden="true"><span>{{ "Flavour" if g.special else "Size" }}</span>
-              <span>vCPUs</span><span>RAM</span><span>Disk</span><span>Hypervisors</span></div>
+              <span>vCPUs</span><span>RAM</span><span>Disk</span><span class="num">Instances</span><span>Hypervisors</span></div>
             {% for f in g.flavors %}
             <a class="size{% if f.disabled %} disabled{% endif %}{% if not f.public %} private{% endif %}" role="listitem"
                href="{{ url_for('flavors.flavor', id=f.id) }}" data-panel="{{ url_for('flavors.flavor_panel', id=f.id) }}"
@@ -74,6 +77,10 @@
                 <span class="val">{{ b.text }}</span>
               </span>
               {% endfor %}
+              <span class="instances" title="Instances using {{ f.name }}">
+                {% if f.instances is none %}<span class="muted">?</span>
+                {% else %}<strong class="{{ 'zero' if not f.instances else '' }}">{{ f.instances }}</strong><span class="unit"> instance{{ "" if f.instances == 1 else "s" }}</span>{% endif %}
+              </span>
               <span class="eligible">
                 {% if f.eligible is none %}<span class="muted">unknown</span>
                 {% else %}<strong class="{{ 'none' if not f.eligible else '' }}">{{ f.eligible }}</strong> of {{ f.hypervisors }}

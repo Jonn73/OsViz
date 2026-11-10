@@ -13,6 +13,8 @@ with ``gpu=a100`` and ``pinned=true``, compute-07/08 in no aggregate), so:
   the whole ``hpc`` type (one project, plus one whose name Keystone doesn't
   give); ``m1.legacy`` is disabled
 * special cases: ``tiny`` (no dot), ``g1.vgpu.large`` (two dots), ``bm-gold``
+* instance counts mostly by name (as from microversion 2.47), ``m1.legacy``'s
+  by ID (an older server record), and 3 on a deleted flavour
 """
 
 import copy
@@ -67,9 +69,19 @@ FLAVORS = [
 ]
 
 
+_BY_NAME = {"m1.tiny": 4, "m1.small": 12, "m1.medium": 23, "m1.large": 17, "m1.xlarge": 5,
+            "c2.large": 6, "c2.xlarge": 3, "c2.4xlarge": 1, "hpc.large": 2, "r5.large": 8, "r5.xlarge": 4,
+            "r5.2xlarge": 2, "gpu.a100": 3, "gpu.any": 1, "tiny": 9, "g1.vgpu.large": 2,
+            "m1.retired": 3}  # m1.retired: a deleted flavour
+_BY_ID = {FLAVORS[5]["id"]: 2}  # m1.legacy, from servers that give the flavour's ID
+INSTANCE_COUNTS = {"by_id": _BY_ID, "by_name": _BY_NAME,
+                   "total": sum(_BY_NAME.values()) + sum(_BY_ID.values())}
+
+
 def inventory():
     return {"flavors": FLAVORS, "aggregates": AGGREGATES["aggregates"],
-            "hypervisors": AGGREGATES["hypervisors"], "projects": dict(PROJECTS), "warnings": []}
+            "hypervisors": AGGREGATES["hypervisors"], "projects": dict(PROJECTS),
+            "instance_counts": INSTANCE_COUNTS, "warnings": []}
 
 
 class MockBackend:

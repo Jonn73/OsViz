@@ -98,11 +98,13 @@ TOOL = Tool(
     slug="flavors",
     title="Flavours",
     nav="Flavours",
-    description="Flavours grouped by type and size, with their vCPUs, RAM and disk side by side, and the "
-                "hypervisors each one can use under its aggregate_instance_extra_specs.",
-    needs="Nova admin: private flavours, aggregates and hypervisors (without them, only flavours are shown).",
+    description="Flavours grouped by type and size, with their vCPUs, RAM and disk side by side, how many "
+                "instances use each, and the hypervisors each one can use under its "
+                "aggregate_instance_extra_specs.",
+    needs="Nova admin: private flavours, aggregates, hypervisors and every project's instances "
+          "(without them, only flavours are shown).",
     make_backend=_make_backend,
     make_mock=_make_mock,
     blueprint=blueprint,
-    loading="Reading flavours, aggregates and hypervisors…",
+    loading="Reading flavours, aggregates, hypervisors and instances…",
 )

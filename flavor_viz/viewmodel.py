@@ -8,7 +8,10 @@ then RAM, then disk, then name.
 
 Each flavour gets three bars, vCPUs, RAM and disk, relative to the largest
 of each in its group, and the number of hypervisors that Nova's
-AggregateInstanceExtraSpecsFilter allows (:mod:`.eligibility`).
+AggregateInstanceExtraSpecsFilter allows (:mod:`.eligibility`), plus the
+number of instances using it (by ID, plus by name for servers that embed the
+flavour, microversion 2.47+, so a deleted flavour's instances count towards a
+listed one of the same name).
 """
 
 import re
@@ -85,7 +88,14 @@ def access(f, projects):
     return sorted(rows, key=lambda r: ((r["name"] or "~").lower(), r["id"]))
 
 
-def _flavor(f, size, hvs, metadata, projects=None):
+def instance_count(f, counts):
+    """Instances using flavour ``f``; None if unknown."""
+    if counts is None:
+        return None
+    return (counts.get("by_id") or {}).get(str(f.get("id")), 0) + (counts.get("by_name") or {}).get(f.get("name"), 0)
+
+
+def _flavor(f, size, hvs, metadata, projects=None, counts=None):
     vcpus, ram, disk = _int(f.get("vcpus")), _int(f.get("ram")), _int(f.get("disk"))
     reqs, results = evaluate(f, hvs, metadata) if hvs is not None else (
         eligibility.requirements(f.get("extra_specs")), None)
@@ -95,6 +105,7 @@ def _flavor(f, size, hvs, metadata, projects=None):
         "ephemeral": _int(f.get("OS-FLV-EXT-DATA:ephemeral")), "swap": _int(f.get("swap")),
         "public": f.get("os-flavor-access:is_public", True) is not False,
         "projects": access(f, projects),
+        "instances": instance_count(f, counts),
         "disabled": bool(f.get("OS-FLV-DISABLED:disabled")),
         "requirements": reqs,
         "eligible": None if results is None else sum(1 for r in results if r["eligible"]),
@@ -129,12 +140,13 @@ def _ranges(flavors):
 def build(inventory):
     hvs = hypervisors(inventory)
     metadata = eligibility.host_metadata(inventory.get("aggregates"))
+    counts = inventory.get("instance_counts")
     groups = {}
     for f in inventory.get("flavors") or []:
         parts = split_name(f.get("name"))
         key = parts[0] if parts else None
         groups.setdefault(key, []).append(_flavor(f, parts[1] if parts else f.get("name"), hvs, metadata,
-                                                      inventory.get("projects")))
+                                                      inventory.get("projects"), counts))
 
     out = []
     for key in sorted(groups, key=lambda k: (k is None, natural_key(k))):
@@ -150,8 +162,13 @@ def build(inventory):
             "restricted": sum(1 for x in flavors if x["requirements"]),
             "private": sum(1 for x in flavors if not x["public"]),
             "all_private": all(not x["public"] for x in flavors),
+            "instances": None if counts is None else sum(x["instances"] for x in flavors),
         })
+    counted = sum(g["instances"] for g in out) if counts is not None else None
     return {"groups": out, "flavors": sum(len(g["flavors"]) for g in out),
+            "instances": None if counts is None else counts.get("total", counted),
+            # Instances whose flavour isn't listed (deleted, or a name/ID that matches none).
+            "unmatched": None if counts is None else max(0, counts.get("total", counted) - counted),
             "types": sum(1 for g in out if not g["special"]),
             "hypervisors": None if hvs is None else len(hvs),
             "aggregates": len(inventory.get("aggregates") or []),
@@ -170,7 +187,8 @@ def detail(inventory, flavor_id):
     hvs = hypervisors(inventory)
     metadata = eligibility.host_metadata(inventory.get("aggregates"))
     parts = split_name(f.get("name"))
-    flavor = _flavor(f, parts[1] if parts else f.get("name"), hvs, metadata, inventory.get("projects"))
+    flavor = _flavor(f, parts[1] if parts else f.get("name"), hvs, metadata, inventory.get("projects"),
+                     inventory.get("instance_counts"))
     reqs, results = evaluate(f, hvs, metadata) if hvs is not None else (flavor["requirements"], None)
     specs = []
     for key, value in sorted((f.get("extra_specs") or {}).items()):
@@ -183,6 +201,7 @@ def detail(inventory, flavor_id):
                              ("disk", f"{flavor['disk']} GB" if flavor["disk"] else "0 (boot from volume)", False),
                              ("ephemeral", f"{flavor['ephemeral']} GB" if flavor["ephemeral"] else None, False),
                              ("swap", ram_text(flavor["swap"]) if flavor["swap"] else None, False),
+                             ("instances", flavor["instances"], False),
                              ("public", "yes" if flavor["public"] else "no (private)", False),
                              ("disabled", "yes" if flavor["disabled"] else None, False),
                              ("description", f.get("description"), False)):
@@ -196,5 +215,6 @@ def detail(inventory, flavor_id):
         "flavor": flavor, "rows": rows, "specs": specs, "requirements": sorted(reqs.items()),
         "known": results is not None, "eligible": eligible, "blocked": blocked,
         # flavor show also lists a private flavour's access_project_ids.
-        "cli": [cli("flavor", "show", flavor["id"]), cli("aggregate", "list", "--long")],
+        "cli": [cli("flavor", "show", flavor["id"]), cli("aggregate", "list", "--long"),
+                cli("server", "list", "--all-projects", "--flavor", flavor["id"])],
     }

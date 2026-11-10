@@ -163,6 +163,11 @@ sub-path.
   `aggregates()` and `hypervisors(details=True)`; if those fail they are None with a warning. `_access()`
   sets `access_project_ids` on each private flavour (`get_flavor_access`, `WORKERS` at a time; None on
   failure, one warning) and `projects` (id → name, one `identity.projects()`; optional).
+  `_instance_counts()` sets `instance_counts` (`{by_id, by_name, total}`, None with a warning on failure)
+  from one `servers(details=True, all_projects=True)`: `flavor_ref()` counts by embedded `original_name`
+  (2.47+; the SDK copies it into `id`, so `id` is only used without it), else by ID.
+  `viewmodel.instance_count()` adds both for a flavour; groups and the page total them, and `unmatched`
+  is the rest of `total` (deleted flavours).
 - Private flavours: `viewmodel.access()` gives `projects` (`[{id, name}]`, None if public or unreadable);
   rows get `.private` (yellow), groups `private`/`all_private`; the popup has a "Project access" section.
 - `eligibility.py` ports Nova's `AggregateInstanceExtraSpecsFilter` and `extra_specs_ops.match()`:

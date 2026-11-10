@@ -170,7 +170,7 @@ def test_errors_reset_the_connection():
 # -- backend against a fake SDK connection -----------------------------------------------
 
 
-def _conn(calls, aggregates_fail=False, access_fail=(), projects_fail=False):
+def _conn(calls, aggregates_fail=False, access_fail=(), projects_fail=False, servers_fail=False):
     def flavors(**query):
         calls.append(query)
         return [{"id": "1", "name": "m1.tiny", "vcpus": 1, "ram": 512, "disk": 1, "extra_specs": {}},
@@ -188,6 +188,15 @@ def _conn(calls, aggregates_fail=False, access_fail=(), projects_fail=False):
             raise RuntimeError("keystone says no")
         return [NS(id="pa", name="alpha"), NS(id="pz", name="other")]
 
+    def servers(**query):
+        calls.append(("servers", query))
+        if servers_fail:
+            raise RuntimeError("servers forbidden")
+        # An SDK-like embedded flavour (2.47+: original_name, with the name copied into id), a plain
+        # dict with only an ID (older clouds), and a server without a flavour.
+        return [NS(flavor=NS(original_name="m1.tiny", id="m1.tiny")), NS(flavor=NS(original_name="m1.tiny", id="m1.tiny")),
+                NS(flavor={"id": "2"}), NS(flavor=None)]
+
     def aggregates():
         if aggregates_fail:
             raise RuntimeError("forbidden")
@@ -197,7 +206,7 @@ def _conn(calls, aggregates_fail=False, access_fail=(), projects_fail=False):
         return [{"id": "x", "hypervisor_hostname": "h1.example.com", "service": {"host": "h1"}}]
 
     return NS(compute=NS(flavors=flavors, aggregates=aggregates, hypervisors=hypervisors,
-                         get_flavor_access=get_flavor_access), identity=NS(projects=projects))
+                         get_flavor_access=get_flavor_access, servers=servers), identity=NS(projects=projects))
 
 
 @pytest.mark.parametrize("supported", [True, False])
@@ -209,7 +218,9 @@ def test_backend_lists_every_flavour(monkeypatch, supported):
     calls = []
     inv = FlavorBackend(FakeClient(_conn(calls))).inventory()
     assert calls[0] == {"details": True, "is_public": "None", "get_extra_specs": not supported}
-    assert sorted(calls[1:]) == [("access", "2"), ("access", "3")]  # only the private flavours
+    assert sorted(c for c in calls[1:] if c[0] == "access") == [("access", "2"), ("access", "3")]  # only private
+    assert ("servers", {"details": True, "all_projects": True}) in calls
+    assert inv["instance_counts"] == {"by_id": {"2": 1}, "by_name": {"m1.tiny": 2}, "total": 4}
     assert inv["flavors"][0]["name"] == "m1.tiny" and inv["aggregates"][0]["name"] == "a"
     assert "access_project_ids" not in inv["flavors"][0] and inv["flavors"][1]["access_project_ids"] == ["pa", "pb"]
     assert inv["projects"] == {"pa": "alpha"}
@@ -267,3 +278,38 @@ def test_private_flavours_are_yellow_with_their_projects(client):
     assert "No project has access" in nobody and "openstack flavor set --project &lt;project&gt; c2.8xlarge" in nobody
     public = client.get(f"/flavors/flavor/panel?id={_fid(4)}").get_data(as_text=True)
     assert "Project access" not in public
+
+
+# -- instance counts --------------------------------------------------------------
+
+
+def test_backend_without_servers(monkeypatch):
+    pytest.importorskip("openstack")
+    from openstack import utils
+
+    monkeypatch.setattr(utils, "supports_microversion", lambda adapter, version: True)
+    inv = FlavorBackend(FakeClient(_conn([], servers_fail=True))).inventory()
+    assert inv["instance_counts"] is None and any("servers forbidden" in w for w in inv["warnings"])
+    assert viewmodel.build(inv)["groups"][0]["flavors"][0]["instances"] is None
+
+
+def test_instance_counts(view):
+    by_name = {f["name"]: f for g in view["groups"] for f in g["flavors"]}
+    assert by_name["m1.medium"]["instances"] == 23 and by_name["gpu.h100"]["instances"] == 0
+    assert by_name["m1.legacy"]["instances"] == 2  # counted by ID
+    assert _group(view, "m1")["instances"] == 4 + 12 + 23 + 17 + 5 + 2
+    assert view["unmatched"] == 3 and view["instances"] == sum(g["instances"] for g in view["groups"]) + 3
+    counts = {"by_id": {"x": 1}, "by_name": {"a.b": 2}}
+    assert viewmodel.instance_count({"id": "x", "name": "a.b"}, counts) == 3
+    assert viewmodel.instance_count({"id": "x"}, None) is None
+
+
+def test_instance_counts_on_the_page_and_popup(client):
+    html = client.get("/flavors/").get_data(as_text=True)
+    assert "<strong>3</strong> on unlisted flavours" in html and 'title="Instances using m1.medium"' in html
+    assert "· 63 instances" in html
+    d = client.get(f"/flavors/flavor/panel?id={_fid(3)}").get_data(as_text=True)
+    assert "<th>instances</th><td>23</td>" in d and f"openstack server list --all-projects --flavor {_fid(3)}" in d
+    inv = inventory() | {"instance_counts": None}
+    assert viewmodel.build(inv)["instances"] is None and all(
+        r["key"] != "instances" for r in viewmodel.detail(inv, _fid(3))["rows"])
