@@ -14,7 +14,8 @@ credentials) with a portal at `/` and one tool per sub-path:
   "Special cases"), sizes compared by vCPUs/RAM/disk, and a popup of the hypervisors each flavour's
   `aggregate_instance_extra_specs` allow.
 - `/usage/` (`usage_viz`): instances and vCPUs per hypervisor by aggregate, oversubscription against
-  Placement, instances by flavor, and instances not on any hypervisor.
+  Placement, every hypervisor with its aggregates and kernel version (filterable, with the history when
+  it changed), instances by flavor, and instances not on any hypervisor.
 - `/resources/` (`resource_viz`, "Resource Inventory"): the Placement inventory and usage of every
   hypervisor (root resource provider, with nested providers inside) as a grid sorted by name, with a
   name filter.
@@ -54,7 +55,8 @@ There is no linter or build step configured.
 
 Configuration is all environment variables, documented in the module docstrings of
 `osviz/__init__.py` (suite-wide: `OSVIZ_CLOUD` overrides `OS_CLOUD`, `OSVIZ_REGION`, `OSVIZ_MOCK`,
-`OSVIZ_DEBUG`, `OSVIZ_TOOLS`, `OSVIZ_MOCK_DELAY`, `OSVIZ_HORIZON_URL`, `OSVIZ_SNMP_CONFIG`) and `usage_viz/__init__.py`
+`OSVIZ_DEBUG`, `OSVIZ_TOOLS`, `OSVIZ_MOCK_DELAY`, `OSVIZ_HORIZON_URL`, `OSVIZ_SNMP_CONFIG`,
+`OSVIZ_STATE_DIR`) and `usage_viz/__init__.py`
 (`OSVIZ_USAGE_CACHE_MINUTES`, `OSVIZ_CACHE_DIR`) and `logs_viz/__init__.py` (`OSVIZ_OPENSEARCH_CONFIG`)
 and `address_viz/__init__.py` (`OSVIZ_SEARCH_CACHE_MINUTES`).
 Document new variables there and in the README.
@@ -161,7 +163,15 @@ sub-path.
   cache (`cache_seconds`, failures `ERROR_CACHE_SECONDS`). `AggregateBackend(client, probe=)` puts the
   results in `inventory["kernels"]` (hypervisor id → `{address, sys_descr, kernel, error}`, None when
   off); `viewmodel` sets `kernel`/`snmp` rows, `kernels_known` and `columns` (the table's colspan).
-  `tests/conftest.py` points `OSVIZ_SNMP_CONFIG` at a missing file.
+  `tests/conftest.py` points `OSVIZ_SNMP_CONFIG` at a missing file and `OSVIZ_STATE_DIR` at a temp dir.
+- Kernel history: `osviz/kernel_history.py` `KernelHistory` is the permanent record,
+  `<state dir>/kernel-history.json` (`OSVIZ_STATE_DIR`, `$STATE_DIRECTORY` = systemd `StateDirectory`,
+  `/var/lib/osviz`), `{hypervisor_hostname: [{kernel, sys_descr, first_seen, last_seen}]}` oldest first,
+  never pruned; `record()` (flock + atomic replace, 0600) extends `last_seen` or appends on a change;
+  unusable directory → per-worker memory and `problem()`. `KernelProbe` records only answers it just
+  queried (not its cache hits) and adds each hypervisor's `history` to its result; `view()` formats it
+  newest first. Changed = more than one entry. The aggregates mock's `KERNEL_HISTORY` is the demo data
+  for both tools.
 - `static/aggregates.js`: single-selection cards, expandable rows, filter, and hash sync. Under
   `html.js`, CSS hides unselected `.agg-detail` and closed `.hv-details`.
 
@@ -215,7 +225,14 @@ or after `since` exists, `error` if `<cache>.error.json` (shared by all workers)
 otherwise `running` or `idle`. `POST /refresh` uses `since = asked = now`, so old data doesn't count.
 URL timestamps are rounded **down** (`_stamp()`).
 
-Hypervisor details: `Snapshot.hypervisor_slug()` and `hypervisor_by_slug()` (cached per snapshot, never
+Hypervisor details: Kernels: `collect(conn, warn, probe)` calls `load_kernels()` (the `KernelProbe`) during the
+background collection and sets `Hypervisor.host_ip`/`kernel_address`/`kernel`/`sys_descr`/`kernel_error`/
+`kernel_history` (a copy taken at collection time); `Snapshot.kernels_known` and `kernel_versions()`
+(numeric `version_key()` order). `/usage/hypervisors` ("All hypervisors" tab, `all_hypervisor_rows()`)
+lists every hypervisor with aggregates, instances, vCPUs and kernel, `?kernel=<version>` (or `-`, none
+reported; unknown values show all) filters, and `select[data-autosubmit]` submits on change.
+
+`Snapshot.hypervisor_slug()` and `hypervisor_by_slug()` (cached per snapshot, never
 written to the cache file) and `model.flavor_summary()` feed `templates/usage/_hypervisor.html` (via `hypervisor_context()`, which also
 gives `cli`, the `hypervisor show`/`server list --host` commands; `usage.js` calls `osvizCopy.refresh()`
 after inserting the fragment; `_layout.html` adds `html.js` so the copy buttons show). That

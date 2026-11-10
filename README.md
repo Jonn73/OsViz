@@ -411,6 +411,7 @@ local runs:
 | `OSVIZ_CACHE_DIR`       | Where the usage cache and instance search results live (default: systemd `CacheDirectory`, else `~/.cache/osviz`) |
 | `OSVIZ_OPENSEARCH_CONFIG` | The log search tool's settings file (default `/etc/osviz/opensearch.yaml`) |
 | `OSVIZ_SNMP_CONFIG`     | The SNMP settings for the hypervisors' [kernel versions](#kernel-versions-over-snmp) (default `/etc/osviz/snmp.yaml`) |
+| `OSVIZ_STATE_DIR`       | Where the permanent kernel version history lives (default: systemd `StateDirectory`, `/var/lib/osviz`, else `~/.local/state/osviz`) |
 | `OSVIZ_DEBUG`           | `1` logs every OpenStack API request and OpenSearch query; `http` also logs headers and bodies |
 | `OSVIZ_MOCK`            | `1` serves built-in demo data in every tool         |
 | `OSVIZ_MOCK_DELAY`      | Seconds the demo data takes to "query OpenStack" (default 0) |
@@ -526,7 +527,17 @@ column: the kernel release (e.g. `6.8.0-48-generic`) from each hypervisor's
 `SNMPv2-MIB::sysDescr.0` (`1.3.6.1.2.1.1.1.0`), read with SNMPv2c `GET`.
 Hover over it for the whole `sysDescr`. A hypervisor that doesn't answer
 shows *unavailable*, with the reason in its tooltip and details. Bare metal
-(Ironic) nodes are not queried.
+(Ironic) nodes are not queried. [Hypervisor usage](#hypervisor-usage) shows
+the same versions (read when it collects), with a filter by version.
+
+**Every version discovered is recorded permanently** in
+`/var/lib/osviz/kernel-history.json` (systemd's `StateDirectory`; elsewhere
+`OSVIZ_STATE_DIR`, else `~/.local/state/osviz`), by hypervisor name: when it
+was first and last seen. When a hypervisor reports a different version, a
+new entry is added, the hypervisor is marked **changed**, and its details
+list the history, newest first. The file is shared by every worker and both
+tools, and is never pruned; delete a hypervisor's entry by editing it (or
+the whole file to start again).
 
 The settings are in `/etc/osviz/snmp.yaml` (`OSVIZ_SNMP_CONFIG`; `root:osviz`,
 `0640`, because the community is a password), re-read when the file changes.
@@ -641,7 +652,7 @@ a deleted flavour count towards a listed flavour with the same name.
 
 ## Hypervisor usage
 
-Served at `/usage/`, with three views:
+Served at `/usage/`, with four views:
 
 * **By aggregate**: every aggregate's hypervisor, instance and vCPU totals,
   with a page per aggregate. That page lists its hypervisors; expand one to
@@ -649,13 +660,22 @@ Served at `/usage/`, with three views:
   name, instance count or vCPUs used. Hypervisors with more vCPUs allocated
   than their Placement limit, (physical vCPUs − reserved) ×
   `cpu_allocation_ratio`, are **shaded red**. Hypervisors in no aggregate are
-  grouped as a grey **unassigned** row.
+  grouped as a grey **unassigned** row. With SNMP configured, each
+  hypervisor's [kernel version](#kernel-versions-over-snmp) is shown under its name.
+* **All hypervisors**: every hypervisor once, sortable by any column, with its
+  state, the aggregates it's in, its instance count, vCPUs used (and limit)
+  and, with SNMP configured, its **kernel version**. A hypervisor whose
+  kernel has changed is marked **changed**, with the history of every version
+  recorded and when each was first and last seen. The **Kernel** list shows
+  only the hypervisors running one discovered version (or with none
+  reported). Each name opens the hypervisor frame described below.
 * **By flavor**: flavors grouped by type (names are `<type>.<size>`), with
   sizes in vCPU order and a page per type. Each size expands to its
   instances, with sorting on any column and a state filter. Each instance's
   **hypervisor is a link** that opens a floating frame with that
   hypervisor's details:
-  * its state, aggregates, vCPUs against its limit, and RAM and disk allocated
+  * its state, aggregates, kernel (with its history if it changed), vCPUs
+    against its limit, and RAM and disk allocated
   * the **OpenStack CLI** commands that show the same (`openstack hypervisor
     show`, `openstack server list --all-projects --host <host> --long`)
   * a flavour summary

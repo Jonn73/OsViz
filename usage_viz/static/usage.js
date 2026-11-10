@@ -175,6 +175,7 @@
   });
   document.addEventListener("change", function (ev) {
     if (ev.target.matches("select.state-filter")) filterState(ev.target.value);
+    else if (ev.target.matches("select[data-autosubmit]")) ev.target.form.requestSubmit();
   });
   window.addEventListener("hashchange", openLinked);
   openLinked();

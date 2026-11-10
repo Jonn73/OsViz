@@ -29,6 +29,10 @@ Configuration (environment variables, shared by all tools):
     SNMP settings file for the hypervisors' kernel versions (default
     ``/etc/osviz/snmp.yaml``; see :mod:`osviz.snmp` and
     ``deploy/snmp.yaml.example``). Without it, SNMP is off.
+``OSVIZ_STATE_DIR``
+    Where the permanent kernel version history is kept (default: systemd's
+    ``$STATE_DIRECTORY``, else ``~/.local/state/osviz``; see
+    :mod:`osviz.kernel_history`).
 """
 
 import logging

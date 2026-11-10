@@ -1,3 +1,16 @@
+{#- A hypervisor's recorded kernel versions, newest first (osviz.kernel_history.view). -#}
+{% macro history_table(history) -%}
+  <table class="compact kernel-history">
+    <thead><tr><th>Kernel</th><th>First seen</th><th>Last seen</th></tr></thead>
+    <tbody>
+      {% for h in history %}
+      <tr{% if h.current %} class="current"{% endif %}><td class="mono" title="{{ h.sys_descr or '' }}">{{ h.kernel }}</td>
+        <td>{{ h.first_seen }}</td><td>{{ h.last_seen }}</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+{%- endmacro %}
+
 {% macro stat(value, label) -%}
   <div class="stat"><b>{{ fmt.num(value) }}</b><span>{{ label }}</span></div>
 {%- endmacro %}

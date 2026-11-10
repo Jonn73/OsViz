@@ -1,0 +1,85 @@
+{% extends "usage/_layout.html" %}
+{% from "usage/_macros.html" import stat, history_table with context %}
+{% block title %}All hypervisors{% endblock %}
+{% macro th(label, num=false, initial="none") -%}
+  <th{% if num %} class="num"{% endif %} aria-sort="{{ initial }}"><button type="button" class="sort" data-sort-table>{{ label }}</button></th>
+{%- endmacro %}
+{% block content %}
+<h2>All hypervisors</h2>
+<div class="stats">
+  {{ stat(rows|length, "hypervisors" if not kernel_filter else "hypervisors shown") }}
+  {{ stat(instance_total, "instances") }}
+  {{ stat(vcpu_total, "vCPUs used") }}
+  {% if snap.kernels_known %}
+  {{ stat(versions|length, "kernel versions") }}
+  {% if changed %}<div class="stat stat-warn"><b>{{ fmt.num(changed) }}</b><span>kernel changed</span></div>{% endif %}
+  {% endif %}
+</div>
+
+{% if snap.kernels_known %}
+<form class="toolbar kernel-filter" method="get" action="{{ url_for('usage.hypervisors') }}">
+  <label>Kernel
+    <select name="kernel" data-autosubmit aria-label="Show only hypervisors running this kernel version">
+      <option value="">All versions ({{ snap.hypervisors|length }})</option>
+      {% for v, n in versions %}<option value="{{ v }}"{% if v == kernel_filter %} selected{% endif %}>{{ v }} ({{ n }})</option>{% endfor %}
+      {% if no_kernel_count %}<option value="{{ no_kernel }}"{% if kernel_filter == no_kernel %} selected{% endif %}>No version reported ({{ no_kernel_count }})</option>{% endif %}
+    </select>
+  </label>
+  <noscript><button type="submit">Show</button></noscript>
+  {% if kernel_filter %}<a href="{{ url_for('usage.hypervisors') }}">Show all</a>{% endif %}
+</form>
+<p class="meta">Kernel versions come from each hypervisor's SNMP sysDescr.0 and every version discovered is
+  recorded. A hypervisor marked <span class="tag tag-warn">changed</span> has run more than one; open its
+  history for when each was last seen.</p>
+{% else %}
+<p class="meta">Kernel versions are not shown: SNMP is not configured (see the README, "Kernel versions over SNMP").</p>
+{% endif %}
+
+{% if rows %}
+<div class="scroll"><table class="compact all-hvs">
+  <thead><tr>
+    {{ th("Hypervisor", initial="ascending") }}{{ th("State / status") }}{{ th("Aggregates") }}
+    {{ th("Instances", true) }}{{ th("vCPUs used", true) }}
+    {% if any_limits %}{{ th("vCPU limit", true) }}{% endif %}
+    {% if snap.kernels_known %}{{ th("Kernel") }}{% endif %}
+  </tr></thead>
+  <tbody>
+    {% for r in rows %}
+    {% set hv = r.hv %}
+    <tr{% if hv.over_vcpu_limit %} class="over" title="Oversubscribed: {{ hv.vcpus_used }} vCPUs allocated, limit {{ fmt.limit(hv.vcpu_limit) }}"{% endif %}>
+      <td data-sort="{{ hv.name|lower }}">{% if r.slug %}<a class="hv-link" href="{{ url_for('usage.hypervisor', slug=r.slug) }}"
+          data-panel="{{ url_for('usage.hypervisor_panel', slug=r.slug) }}" data-title="{{ hv.name }}"
+          title="Instances and flavours on {{ hv.name }}">{{ hv.name }}</a>{% else %}{{ hv.name }}{% endif %}
+        {% if hv.host and hv.host != hv.name %}<div class="id">host {{ hv.host }}</div>{% endif %}</td>
+      <td data-sort="{{ hv.state }} {{ hv.status }}"><span class="{{ 'up' if hv.state == 'up' else 'down' }}">{{ hv.state or "?" }}</span> / {{ hv.status or "?" }}</td>
+      <td data-sort="{{ r.aggregates|map(attribute='name')|join(' ')|lower or '~' }}" class="wrap">
+        {% for a in r.aggregates %}<a href="{{ url_for('usage.aggregate', slug=a.slug) }}">{{ a.name }}</a>{% if not loop.last %}, {% endif %}{% endfor %}
+        {% if r.unassigned %}<a class="muted" href="{{ url_for('usage.aggregate', slug=r.unassigned.slug) }}">{{ r.unassigned.name }}</a>{% endif %}
+      </td>
+      <td class="num" data-sort="{{ hv.instances|length }}">{{ fmt.num(hv.instances|length) }}</td>
+      <td class="num{{ ' bad' if hv.over_vcpu_limit }}" data-sort="{{ hv.vcpus_used }}">{{ fmt.num(hv.vcpus_used) }}</td>
+      {% if any_limits %}<td class="num" data-sort="{{ hv.vcpu_limit if hv.vcpu_limit is not none else '' }}">{{ fmt.limit(hv.vcpu_limit) if hv.vcpu_limit is not none else fmt.DASH }}</td>{% endif %}
+      {% if snap.kernels_known %}
+      <td class="kernel" data-sort="{{ hv.kernel or '' }}">
+        {% if hv.kernel %}<span class="mono" title="{{ hv.sys_descr }}">{{ hv.kernel }}</span>
+        {% elif hv.sys_descr %}<span class="muted" title="{{ hv.sys_descr }}">{{ hv.sys_descr|truncate(40) }}</span>
+        {% elif hv.kernel_address %}<span class="muted" title="{{ hv.kernel_address }}: {{ hv.kernel_error }}">unavailable</span>
+        {% else %}{{ fmt.DASH }}{% endif %}
+        {% if hv.kernel_changed or (not hv.kernel and r.history) %}
+        <details class="kernel-history">
+          <summary>{% if hv.kernel_changed %}<span class="tag tag-warn">changed</span>
+            from {{ r.history[1].kernel }}, last seen {{ r.history[1].last_seen }}
+            {%- else %}last reported {{ r.history[0].kernel }}, {{ r.history[0].last_seen }}{% endif %}</summary>
+          {{ history_table(r.history) }}
+        </details>
+        {% endif %}
+      </td>
+      {% endif %}
+    </tr>
+    {% endfor %}
+  </tbody>
+</table></div>
+{% else %}
+<p class="empty">{{ "No hypervisor runs this kernel version." if kernel_filter else "No hypervisors found." }}</p>
+{% endif %}
+{% endblock %}

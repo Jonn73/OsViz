@@ -15,6 +15,10 @@ file, or with no community in it, SNMP is off and nothing is queried.
 On Linux, ``sysDescr.0`` is ``uname -a`` without the node name repeated:
 ``Linux <node> <release> <version> <machine>``; :func:`kernel_version`
 takes the release from it.
+
+Every new answer is also added to the permanent kernel history
+(:class:`osviz.kernel_history.KernelHistory`, keyed by hypervisor name), and
+each result carries that hypervisor's ``history``.
 """
 
 import dataclasses
@@ -304,9 +308,12 @@ class ConfigFile:
 class KernelProbe:
     """Kernel versions of hypervisors over SNMP, cached per host."""
 
-    def __init__(self, config_file=None, query=get_many, clock=time.monotonic):
+    def __init__(self, config_file=None, query=get_many, clock=time.monotonic, history=None, wall=time.time):
+        from .kernel_history import KernelHistory
+
         self.config_file = config_file if config_file is not None else ConfigFile()
-        self.query, self.clock = query, clock
+        self.history = history if history is not None else KernelHistory()
+        self.query, self.clock, self.wall = query, clock, wall
         self._lock = threading.Lock()
         self._cache = {}       # address -> (expires, result)
         self._config = None
@@ -319,8 +326,16 @@ class KernelProbe:
             return (hv.get("service") or {}).get("host")
         return hv.get(config.address) or hv.get("hypervisor_hostname")
 
+    @staticmethod
+    def name(hv):
+        """The hypervisor's name in the kernel history."""
+        return hv.get("hypervisor_hostname") or str(hv.get("id"))
+
     def lookup(self, hypervisors):
-        """``{"results": {hv id: {address, sys_descr, kernel, error}}, "warnings": [...]}``.
+        """``{"results": {hv id: {address, sys_descr, kernel, error, history}}, "warnings": [...]}``.
+
+        ``history`` is the hypervisor's recorded versions, oldest first (see
+        :mod:`osviz.kernel_history`).
 
         None when SNMP is off. Never raises: a configuration problem gives ``results`` None and a warning.
         """
@@ -330,16 +345,23 @@ class KernelProbe:
             return {"results": None, "warnings": [f"SNMP kernel versions unavailable: {exc}"]}
         if config is None:
             return None
-        targets = {hv["id"]: self.address(hv, config) for hv in hypervisors if hv.get("id") is not None}
-        answers = self._answers(config, {a for a in targets.values() if a})
-        results = {hv_id: dict(answers[a], address=a) for hv_id, a in targets.items() if a}
-        warnings = []
+        hvs = [hv for hv in hypervisors if hv.get("id") is not None]
+        targets = {hv["id"]: self.address(hv, config) for hv in hvs}
+        answers, new = self._answers(config, {a for a in targets.values() if a})
+        discovered = {self.name(hv): (answers[a]["kernel"], answers[a]["sys_descr"])
+                      for hv in hvs if (a := targets[hv["id"]]) in new and not answers[a]["error"]}
+        self.history.record(discovered, self.wall())
+        recorded = self.history.all()
+        results = {hv["id"]: dict(answers[a], address=a, history=list(recorded.get(self.name(hv)) or []))
+                   for hv in hvs if (a := targets[hv["id"]])}
+        warnings = [p for p in [self.history.problem()] if p]
         if results and all(r["error"] for r in results.values()):
             warnings.append(f"No hypervisor answered SNMP on UDP port {config.port}: check the community "
                             f"in {self.config_file.path}, the agents and the firewall.")
         return {"results": results, "warnings": warnings}
 
     def _answers(self, config, addresses):
+        """``(results by address, the addresses just queried)``."""
         now = self.clock()
         with self._lock:
             if config != self._config:
@@ -365,4 +387,4 @@ class KernelProbe:
                     fresh[a] = result
             log.info("SNMP sysDescr from %d host(s) in %.2f s, %d failed",
                      len(missing), time.monotonic() - started, failed)
-        return fresh
+        return fresh, missing

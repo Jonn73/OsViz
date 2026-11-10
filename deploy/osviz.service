@@ -24,6 +24,10 @@ RuntimeDirectory=osviz
 CacheDirectory=osviz
 # Owned by User= (osviz); 0700 because the cache holds instance and project names.
 CacheDirectoryMode=0700
+# /var/lib/osviz: permanent records, i.e. the history of every hypervisor kernel
+# version discovered over SNMP (exported as $STATE_DIRECTORY).
+StateDirectory=osviz
+StateDirectoryMode=0700
 Environment=OS_CLIENT_CONFIG_FILE=/etc/osviz/clouds.yaml
 Environment=OS_CLOUD=osviz
 # Optional: Horizon links, and enabling only some tools.

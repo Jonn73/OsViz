@@ -3,12 +3,16 @@
 Covers an oversubscribed hypervisor (shaded red), one with no Placement data,
 a hypervisor in two aggregates, the ``unassigned`` group, a deleted flavor,
 a flavor with no type prefix, and instances that are not on any hypervisor.
+Kernel versions and their history are the aggregates tool's demo ones (by
+hypervisor name): two hypervisors changed kernel, and gpu-02 doesn't answer.
 """
 
+import copy
 import itertools
 import threading
 import time
 
+from aggregate_viz.mock import _INVENTORY as _AGGREGATES
 from osviz import mock_delay
 
 from .model import UNASSIGNED, Aggregate, Hypervisor, Instance, Snapshot, assign_slugs
@@ -41,10 +45,19 @@ def _instances(prefix, flavor, count, status="ACTIVE", project=0, launched=True)
     return out
 
 
+# The aggregates tool's demo hypervisors and their SNMP results, by hypervisor name.
+_SNMP = {hv["hypervisor_hostname"]: (hv["host_ip"], _AGGREGATES["kernels"][hv["id"]])
+         for hv in _AGGREGATES["hypervisors"]}
+
+
 def _hv(name, state="up", status="enabled", physical=32, ratio=4.0, instances=()):
-    return Hypervisor(name=f"{name}.example.com", host=name, hypervisor_type="QEMU", state=state,
+    full = f"{name}.example.com"
+    ip, k = _SNMP.get(full, (None, {}))
+    return Hypervisor(name=full, host=name, hypervisor_type="QEMU", state=state,
                       status=status, instances=sorted(instances, key=lambda i: (i.name.lower(), i.id)),
-                      vcpus_physical=physical, cpu_allocation_ratio=ratio)
+                      vcpus_physical=physical, cpu_allocation_ratio=ratio, host_ip=ip,
+                      kernel_address=k.get("address"), kernel=k.get("kernel"), sys_descr=k.get("sys_descr"),
+                      kernel_error=k.get("error"), kernel_history=copy.deepcopy(k.get("history") or []))
 
 
 def build_snapshot(collected_at=None):

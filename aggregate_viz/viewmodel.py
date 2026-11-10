@@ -8,9 +8,10 @@ can appear in several aggregates; those are also listed together in
 ``unassigned`` group, which is always last. The real aggregates are
 ordered by hypervisor count, largest first, then by name.
 
-Hypervisor rows carry ``kernel`` (``{version, sys_descr, error, address}``
-from the inventory's SNMP ``kernels``, or None), shown in a Kernel column
-only when SNMP is configured (``kernels_known``).
+Hypervisor rows carry ``kernel`` (``{version, sys_descr, error, address,
+history, changed}`` from the inventory's SNMP ``kernels``, or None), shown in
+a Kernel column only when SNMP is configured (``kernels_known``). ``history``
+is :func:`osviz.kernel_history.view` of the recorded versions, newest first.
 
 Aggregates and hypervisors carry ``cli``, the ``openstack`` commands that
 show the same details, and identifier rows carry ``copy_text`` (from
@@ -20,6 +21,7 @@ show the same details, and identifier rows carry ``copy_text`` (from
 from collections import defaultdict
 
 from osviz.display import cli, rows
+from osviz.kernel_history import view as history_view
 
 UNASSIGNED = "unassigned"
 # Keys shown as their own table columns or sections rather than in "All fields".
@@ -64,11 +66,13 @@ def _sum(hvs, key):
 
 
 def kernel(result):
-    """``{version, sys_descr, error, address}`` for one hypervisor's SNMP result, or None."""
+    """``{version, sys_descr, error, address, history, changed}`` for one hypervisor's SNMP result, or None."""
     if not result:
         return None
+    history = history_view(result.get("history"))
     return {"version": result.get("kernel"), "sys_descr": result.get("sys_descr"),
-            "error": result.get("error"), "address": result.get("address")}
+            "error": result.get("error"), "address": result.get("address"),
+            "history": history, "changed": len(history) > 1}
 
 
 def _hypervisor_row(hv, group_dom, service, memberships, current, kernels=None):

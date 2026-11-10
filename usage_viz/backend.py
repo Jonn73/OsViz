@@ -32,7 +32,7 @@ from .model import UNASSIGNED, Aggregate, Hypervisor, Instance, Snapshot, assign
 
 log = logging.getLogger(__name__)
 
-CACHE_VERSION = 1  # bump when the cached data's shape changes
+CACHE_VERSION = 2  # bump when the cached data's shape changes
 DEFAULT_TTL_MINUTES = 15
 
 
@@ -119,8 +119,26 @@ def load_vcpu_inventory(conn, hypervisors: list[tuple[str, Hypervisor]], warn) -
         hv.cpu_allocation_ratio = inventory.allocation_ratio
 
 
-def collect(conn, warn) -> tuple[list[Aggregate], list[Instance]]:
-    """Gather hypervisors, their instances and aggregates.
+def load_kernels(probe, hypervisors: list[tuple[dict, Hypervisor]], warn) -> None:
+    """Set each hypervisor's kernel version and history from SNMP (no-op when SNMP is off).
+
+    hypervisors is [(API-name dict for the probe, Hypervisor)].
+    """
+    kernels = probe.lookup([d for d, _ in hypervisors])
+    if not kernels:
+        return
+    for w in kernels.get("warnings") or []:
+        warn(w)
+    results = kernels.get("results") or {}
+    for d, hv in hypervisors:
+        r = results.get(d["id"])
+        if r:
+            hv.kernel_address, hv.kernel, hv.sys_descr = r.get("address"), r.get("kernel"), r.get("sys_descr")
+            hv.kernel_error, hv.kernel_history = r.get("error"), list(r.get("history") or [])
+
+
+def collect(conn, warn, probe=None) -> tuple[list[Aggregate], list[Instance]]:
+    """Gather hypervisors, their instances and aggregates (and kernel versions, with a ``probe``).
 
     Returns the aggregates sorted by name (hypervisors not in any aggregate are
     put in a trailing UNASSIGNED group) and the instances that could not be
@@ -131,6 +149,7 @@ def collect(conn, warn) -> tuple[list[Aggregate], list[Instance]]:
     hypervisors: dict[str, Hypervisor] = {}
     by_host: dict[str, list[Hypervisor]] = collections.defaultdict(list)
     with_ids: list[tuple[str, Hypervisor]] = []
+    for_probe: list[tuple[dict, Hypervisor]] = []
     for h in conn.compute.hypervisors(details=True):
         host = (h.service_details or {}).get("host")
         hv = Hypervisor(
@@ -139,12 +158,17 @@ def collect(conn, warn) -> tuple[list[Aggregate], list[Instance]]:
             hypervisor_type=h.hypervisor_type,
             state=h.state,
             status=h.status,
+            host_ip=_attr(h, "host_ip"),
         )
         hypervisors[hv.name] = hv
         with_ids.append((h.id, hv))
+        for_probe.append(({"id": h.id, "hypervisor_hostname": h.name, "host_ip": hv.host_ip,
+                           "hypervisor_type": hv.hypervisor_type, "service": {"host": host}}, hv))
         if host:
             by_host[host].append(hv)
     load_vcpu_inventory(conn, with_ids, warn)
+    if probe is not None:
+        load_kernels(probe, for_probe, warn)
 
     flavor_cache: dict = {}
     unplaced: list[Instance] = []
@@ -365,8 +389,13 @@ class UsageBackend(Backend):
     Failures are written next to the cache so every worker can report them.
     """
 
-    def __init__(self, client, cache_dir=None, ttl_minutes=DEFAULT_TTL_MINUTES):
+    def __init__(self, client, cache_dir=None, ttl_minutes=DEFAULT_TTL_MINUTES, probe=None):
         super().__init__(client)
+        if probe is None:
+            from osviz.snmp import KernelProbe
+
+            probe = KernelProbe()
+        self.probe = probe
         self.cache_dir = cache_dir or default_cache_dir()
         self.ttl_minutes = ttl_minutes
         self._memo = None  # (path, mtime, snapshot): skip re-parsing an unchanged file
@@ -444,7 +473,7 @@ class UsageBackend(Backend):
         result = {}
         with self.timed("usage", lambda: f"{len(result.get('aggregates', []))} aggregate group(s)"):
             collected_at = time.time()
-            result["aggregates"], unplaced = collect(self.conn, warn)
+            result["aggregates"], unplaced = collect(self.conn, warn, self.probe)
         aggregates = result["aggregates"]
         assign_slugs(aggregates)
         return Snapshot(aggregates, unplaced, collected_at, cloud, region,

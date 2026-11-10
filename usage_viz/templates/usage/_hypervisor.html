@@ -1,7 +1,7 @@
 {#- One hypervisor's instances and flavours. Rendered inside the floating panel
     (hypervisor_panel.html) and as a page (hypervisor.html). Needs: snap, hv,
     flavors, member_of, ram_total, disk_total, cli. -#}
-{% from "usage/_macros.html" import stat with context %}
+{% from "usage/_macros.html" import stat, history_table with context %}
 {% from "osviz/_copy.html" import copy_button, cli_lines %}
 {% from "osviz/_console.html" import console_link %}
 {% macro th(label, num=false, initial="none") -%}
@@ -12,6 +12,19 @@
     {{ hv.host or "unknown host" }}{% if hv.hypervisor_type %} · {{ hv.hypervisor_type }}{% endif %} ·
     <span class="{{ 'up' if hv.state == 'up' else 'down' }}">{{ hv.state or "?" }}</span> / {{ hv.status or "?" }}
   </p>
+  {% if hv.kernel_address %}
+  <p class="meta">
+    {% if hv.kernel %}Kernel <span class="mono" title="{{ hv.sys_descr }}">{{ hv.kernel }}</span>
+      {%- if kernel_history %}, seen since {{ kernel_history[0].first_seen }}{% endif %}
+      {%- if hv.kernel_changed %} <span class="tag tag-warn">changed</span>{% endif %}
+    {% elif hv.sys_descr %}SNMP sysDescr: {{ hv.sys_descr }}
+    {% else %}Kernel unknown: SNMP {{ hv.kernel_address }}: {{ hv.kernel_error }}{% endif %}
+  </p>
+  {% if hv.kernel_changed or (not hv.kernel and kernel_history) %}
+  <h3>Kernel history</h3>
+  {{ history_table(kernel_history) }}
+  {% endif %}
+  {% endif %}
   <p class="meta">
     {% if member_of|selectattr("synthetic", "false")|list %}Aggregates:{% endif %}
     {% for a in member_of %}
