@@ -8,6 +8,10 @@ can appear in several aggregates; those are also listed together in
 ``unassigned`` group, which is always last. The real aggregates are
 ordered by hypervisor count, largest first, then by name.
 
+Hypervisor rows carry ``kernel`` (``{version, sys_descr, error, address}``
+from the inventory's SNMP ``kernels``, or None), shown in a Kernel column
+only when SNMP is configured (``kernels_known``).
+
 Aggregates and hypervisors carry ``cli``, the ``openstack`` commands that
 show the same details, and identifier rows carry ``copy_text`` (from
 :func:`osviz.display.rows`); the detail panes give both copy buttons.
@@ -59,8 +63,17 @@ def _sum(hvs, key):
     return sum(values)
 
 
-def _hypervisor_row(hv, group_dom, service, memberships, current):
+def kernel(result):
+    """``{version, sys_descr, error, address}`` for one hypervisor's SNMP result, or None."""
+    if not result:
+        return None
+    return {"version": result.get("kernel"), "sys_descr": result.get("sys_descr"),
+            "error": result.get("error"), "address": result.get("address")}
+
+
+def _hypervisor_row(hv, group_dom, service, memberships, current, kernels=None):
     """Table row and detail panel content for one hypervisor within one group."""
+    k = kernel((kernels or {}).get(hv["id"]))
     dom_id = f"{group_dom}--hv-{hv['id']}"
     servers = hv.get("servers") or []
     others = [name for name in memberships if name != current]
@@ -84,8 +97,15 @@ def _hypervisor_row(hv, group_dom, service, memberships, current):
         "vms": hv.get("running_vms") if hv.get("running_vms") is not None else (
             len(servers) if "servers" in hv else None),
         "other_aggregates": others,
+        "kernel": k,
+        "snmp": [{"key": key, "value": value, "pre": False, "copy_text": copy}
+                 for key, value, copy in (("address", k["address"], k["address"]),
+                                          ("sysDescr.0", k["sys_descr"], None),
+                                          ("kernel", k["version"], k["version"]),
+                                          ("error", k["error"], None)) if value] if k else [],
         "search": " ".join(str(v) for v in (hv.get("hypervisor_hostname"), _host(hv), hv.get("host_ip"),
-                                            hv.get("state"), hv.get("status"), *others) if v).lower(),
+                                            hv.get("state"), hv.get("status"), *others,
+                                            (k or {}).get("version")) if v).lower(),
         "details": rows(hv, skip=_HV_SKIP, first=_HV_FIRST),
         "service": rows(service) if service else [],
         "cpu_info": rows({"cpu_info": hv.get("cpu_info")}) if hv.get("cpu_info") else [],
@@ -99,13 +119,13 @@ def _hypervisor_row(hv, group_dom, service, memberships, current):
     }
 
 
-def _group(dom_id, name, agg, hvs, missing_hosts, services, memberships, synthetic=False):
+def _group(dom_id, name, agg, hvs, missing_hosts, services, memberships, synthetic=False, kernels=None):
     by_status = defaultdict(int)
     for hv in hvs:
         by_status[hv_status(hv)] += 1
     metadata = (agg or {}).get("metadata") or {}
     hv_rows = [
-        _hypervisor_row(hv, dom_id, services.get(_host(hv)), memberships.get(_host(hv), []), name)
+        _hypervisor_row(hv, dom_id, services.get(_host(hv)), memberships.get(_host(hv), []), name, kernels)
         for hv in sorted(hvs, key=lambda h: (h.get("hypervisor_hostname") or "").lower())
     ]
     vms = [r["vms"] for r in hv_rows]
@@ -139,6 +159,7 @@ def _group(dom_id, name, agg, hvs, missing_hosts, services, memberships, synthet
 def build(inventory):
     """Return the template context: totals and one group per aggregate plus ``unassigned``."""
     services = {s.get("host"): s for s in inventory.get("services") or []}
+    kernels = inventory.get("kernels")
     hv_by_host = defaultdict(list)
     for hv in inventory.get("hypervisors") or []:
         hv_by_host[_host(hv)].append(hv)
@@ -157,11 +178,11 @@ def build(inventory):
         hvs = [hv for host in hosts for hv in hv_by_host.get(host, [])]
         missing = [host for host in hosts if host not in hv_by_host]
         groups.append(_group(f"agg-{agg['id']}", agg.get("name") or str(agg["id"]), agg, hvs,
-                             missing, services, memberships))
+                             missing, services, memberships, kernels=kernels))
 
     unassigned = [hv for host, hvs in hv_by_host.items() if host not in memberships for hv in hvs]
     groups.append(_group(f"agg-{UNASSIGNED}", UNASSIGNED, None, unassigned, [], services,
-                         memberships, synthetic=True))
+                         memberships, synthetic=True, kernels=kernels))
     groups.sort(key=lambda g: (g["synthetic"], -g["hypervisor_count"], g["name"].lower()))
 
     # Hypervisors whose host is in two or more aggregates: most memberships first.
@@ -183,6 +204,8 @@ def build(inventory):
     multi.sort(key=lambda m: (-len(m["aggregates"]), m["name"].lower()))
 
     hypervisors = inventory.get("hypervisors") or []
+    usage_known = any(hv.get("vcpus") is not None for hv in hypervisors)
+    kernels_known = kernels is not None
     return {
         "groups": groups,
         "multi": multi,
@@ -194,7 +217,10 @@ def build(inventory):
             "down": sum(1 for hv in hypervisors if hv.get("state") == "down"),
             "disabled": sum(1 for hv in hypervisors if hv.get("status") == "disabled"),
         },
-        "usage_known": any(hv.get("vcpus") is not None for hv in hypervisors),
+        "usage_known": usage_known,
+        "kernels_known": kernels_known,
+        # Columns in the hypervisor table: 9 always, 3 usage bars, 1 kernel.
+        "columns": 9 + 3 * usage_known + kernels_known,
         "microversion": inventory.get("microversion"),
         "warnings": inventory.get("warnings") or [],
     }

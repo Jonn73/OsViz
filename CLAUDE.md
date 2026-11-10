@@ -9,7 +9,7 @@ credentials) with a portal at `/` and one tool per sub-path:
 
 - `/octavia/` (`octavia_viz`): look up an Octavia load balancer by IP/DNS and draw its topology.
 - `/aggregates/` (`aggregate_viz`): Nova host aggregates and their hypervisors, plus an `unassigned`
-  group.
+  group, with each hypervisor's kernel version over SNMP when a community is configured.
 - `/flavors/` (`flavor_viz`, "Flavours"): flavours grouped by type (`<type>.<size>` names; others under
   "Special cases"), sizes compared by vCPUs/RAM/disk, and a popup of the hypervisors each flavour's
   `aggregate_instance_extra_specs` allow.
@@ -54,7 +54,7 @@ There is no linter or build step configured.
 
 Configuration is all environment variables, documented in the module docstrings of
 `osviz/__init__.py` (suite-wide: `OSVIZ_CLOUD` overrides `OS_CLOUD`, `OSVIZ_REGION`, `OSVIZ_MOCK`,
-`OSVIZ_DEBUG`, `OSVIZ_TOOLS`, `OSVIZ_MOCK_DELAY`, `OSVIZ_HORIZON_URL`) and `usage_viz/__init__.py`
+`OSVIZ_DEBUG`, `OSVIZ_TOOLS`, `OSVIZ_MOCK_DELAY`, `OSVIZ_HORIZON_URL`, `OSVIZ_SNMP_CONFIG`) and `usage_viz/__init__.py`
 (`OSVIZ_USAGE_CACHE_MINUTES`, `OSVIZ_CACHE_DIR`) and `logs_viz/__init__.py` (`OSVIZ_OPENSEARCH_CONFIG`)
 and `address_viz/__init__.py` (`OSVIZ_SEARCH_CACHE_MINUTES`).
 Document new variables there and in the README.
@@ -152,6 +152,16 @@ sub-path.
   expand that row.
 - Groups and hypervisor rows carry `cli` (`aggregate show`; `hypervisor show`, `compute service list
   --host`, `server list --all-projects --host`), rendered by `cli_lines` in the detail panes.
+- Kernel versions: `osviz/snmp.py` is a dependency-free SNMPv2c `GET` client (BER by hand;
+  `get_many()` asks every host at once from one UDP socket per address family, matching replies by
+  request ID and source, retransmitting `retries` times). Settings: `/etc/osviz/snmp.yaml`
+  (`OSVIZ_SNMP_CONFIG`, `deploy/snmp.yaml.example`, `install.sh --snmp-config`); a missing file or no
+  community (`REPLACE_ME`) = off, an invalid one = a page warning. `KernelProbe.lookup(hypervisors)`
+  queries `sysDescr.0` at `Config.address` (`host_ip` by default; Ironic skipped) with a per-worker
+  cache (`cache_seconds`, failures `ERROR_CACHE_SECONDS`). `AggregateBackend(client, probe=)` puts the
+  results in `inventory["kernels"]` (hypervisor id → `{address, sys_descr, kernel, error}`, None when
+  off); `viewmodel` sets `kernel`/`snmp` rows, `kernels_known` and `columns` (the table's colspan).
+  `tests/conftest.py` points `OSVIZ_SNMP_CONFIG` at a missing file.
 - `static/aggregates.js`: single-selection cards, expandable rows, filter, and hash sync. Under
   `html.js`, CSS hides unselected `.agg-detail` and closed `.hv-details`.
 
@@ -457,7 +467,7 @@ strings it matches**: `/opt/osviz`, `Group=www-data`, `Environment=OS_CLOUD=osvi
 `TLS_DIR`/`ACME_ROOT` in `install.sh`. Its TLS step links `TLS_DIR` to `--tls-cert`/`--tls-key`, else
 `/etc/letsencrypt/live/<server name>/`, else keeps what is there, else makes a 30-day self-signed pair
 so nginx can start and serve the challenge. `--opensearch-config FILE` installs `/etc/osviz/opensearch.yaml`
-(root:osviz 0640, kept like `clouds.yaml`). It reads the tool packages from `TOOL_MODULES` with `ast`, so
+and `--snmp-config FILE` `/etc/osviz/snmp.yaml` (root:osviz 0640, kept like `clouds.yaml`). It reads the tool packages from `TOOL_MODULES` with `ast`, so
 there's no list to maintain. Test it without root using
 `deploy/install.sh --destdir /tmp/stage --skip-venv` (it writes files only), or with `--dry-run`. It
 passes `shellcheck`.

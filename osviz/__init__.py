@@ -25,6 +25,10 @@ Configuration (environment variables, shared by all tools):
 ``OSVIZ_HORIZON_URL``
     Horizon base URL (e.g. ``https://horizon.example.com/dashboard``); tools
     link resources to their Horizon pages.
+``OSVIZ_SNMP_CONFIG``
+    SNMP settings file for the hypervisors' kernel versions (default
+    ``/etc/osviz/snmp.yaml``; see :mod:`osviz.snmp` and
+    ``deploy/snmp.yaml.example``). Without it, SNMP is off.
 """
 
 import logging

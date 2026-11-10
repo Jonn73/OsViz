@@ -232,6 +232,9 @@ resource inventory tools), but it needs the `osc-placement` plugin.
   [OpenStack credentials](#openstack-credentials))
 * for the log search tool, network access to the OpenSearch REST API (and
   [OpenSearch credentials](#opensearch-credentials), if it needs any)
+* optionally, for the hypervisors' [kernel versions](#kernel-versions-over-snmp),
+  an SNMP agent on each hypervisor reachable on UDP port 161, and its
+  SNMPv2c read community
 
 ### With deploy/install.sh
 
@@ -239,7 +242,7 @@ Run the installer as root from a checkout of this repository:
 
 ```bash
 sudo deploy/install.sh --server-name osviz.example.com --clouds-yaml ./clouds.yaml \
-    --opensearch-config ./opensearch.yaml
+    --opensearch-config ./opensearch.yaml --snmp-config ./snmp.yaml
 ```
 
 Re-run it to deploy a new version. It's safe to repeat, and it:
@@ -254,7 +257,8 @@ Re-run it to deploy a new version. It's safe to repeat, and it:
    a placeholder and warns you to fill it in.
 5. installs `/etc/osviz/opensearch.yaml` (`root:osviz`, `0640`) from
    `--opensearch-config` in the same way, warning about a placeholder only
-   when the log search tool is enabled
+   when the log search tool is enabled, and `/etc/osviz/snmp.yaml` from
+   `--snmp-config` (the example leaves SNMP off, so there's no warning)
 6. checks the credentials **as the service will read them**, as user `osviz`
    with the service's groups, and reports any configuration problem
 7. installs `/etc/systemd/system/osviz.service` with your options filled in,
@@ -276,6 +280,7 @@ Re-run it to deploy a new version. It's safe to repeat, and it:
 | `--clouds-yaml FILE` | install FILE as `/etc/osviz/clouds.yaml` |
 | `--cloud NAME` | `clouds.yaml` entry to use (default `osviz`) |
 | `--opensearch-config FILE` | install FILE as `/etc/osviz/opensearch.yaml` (the log search tool's settings) |
+| `--snmp-config FILE` | install FILE as `/etc/osviz/snmp.yaml` (the SNMP community for [kernel versions](#kernel-versions-over-snmp)) |
 | `--tls-cert FILE`, `--tls-key FILE` | the HTTPS certificate (full chain) and key, if not from Let's Encrypt |
 | `--horizon-url URL` | link resources to Horizon (`OSVIZ_HORIZON_URL`) |
 | `--tools LIST` | enable only these tools, e.g. `octavia,usage` (`OSVIZ_TOOLS`) |
@@ -405,6 +410,7 @@ local runs:
 | `OSVIZ_SEARCH_CACHE_MINUTES` | How long an instance search result is kept for its CSV export (default 10; `0` = off) |
 | `OSVIZ_CACHE_DIR`       | Where the usage cache and instance search results live (default: systemd `CacheDirectory`, else `~/.cache/osviz`) |
 | `OSVIZ_OPENSEARCH_CONFIG` | The log search tool's settings file (default `/etc/osviz/opensearch.yaml`) |
+| `OSVIZ_SNMP_CONFIG`     | The SNMP settings for the hypervisors' [kernel versions](#kernel-versions-over-snmp) (default `/etc/osviz/snmp.yaml`) |
 | `OSVIZ_DEBUG`           | `1` logs every OpenStack API request and OpenSearch query; `http` also logs headers and bodies |
 | `OSVIZ_MOCK`            | `1` serves built-in demo data in every tool         |
 | `OSVIZ_MOCK_DELAY`      | Seconds the demo data takes to "query OpenStack" (default 0) |
@@ -490,10 +496,11 @@ host is in **no** aggregate are collected in a grey **unassigned** card,
 which is always last.
 
 * Clicking an aggregate lists its hypervisors below the cards: state, status
-  (with the disabled reason), host IP, zone, type, vCPU/RAM/disk usage,
-  instance count and any other aggregates the host is in. Clicking a row
-  shows the full hypervisor record, the compute service, CPU info and the
-  instances on it, with the **OpenStack CLI** commands that show the same
+  (with the disabled reason), host IP, zone, type, the
+  [kernel version](#kernel-versions-over-snmp) if SNMP is configured,
+  vCPU/RAM/disk usage, instance count and any other aggregates the host is
+  in. Clicking a row shows the full hypervisor record, the compute service,
+  CPU info, the SNMP answer and the instances on it, with the **OpenStack CLI** commands that show the same
   (`openstack hypervisor show`, `openstack compute service list --host`,
   `openstack server list --all-projects --host`). An aggregate's details start
   with `openstack aggregate show <id>`. Commands, IDs and instance UUIDs have
@@ -511,6 +518,41 @@ If the cloud can't provide them, the usage bars are hidden and a notice
 explains why.
 
 `GET /aggregates/api/inventory` returns the raw data as JSON.
+
+### Kernel versions over SNMP
+
+With an SNMP community configured, the hypervisor table has a **Kernel**
+column: the kernel release (e.g. `6.8.0-48-generic`) from each hypervisor's
+`SNMPv2-MIB::sysDescr.0` (`1.3.6.1.2.1.1.1.0`), read with SNMPv2c `GET`.
+Hover over it for the whole `sysDescr`. A hypervisor that doesn't answer
+shows *unavailable*, with the reason in its tooltip and details. Bare metal
+(Ironic) nodes are not queried.
+
+The settings are in `/etc/osviz/snmp.yaml` (`OSVIZ_SNMP_CONFIG`; `root:osviz`,
+`0640`, because the community is a password), re-read when the file changes.
+Copy `deploy/snmp.yaml.example`, which explains each setting:
+
+```yaml
+community: "s3cret-read-only"   # the agents' read community; REPLACE_ME or none = SNMP off
+port: 161
+timeout: 1          # seconds per attempt
+retries: 1          # resends to hosts that haven't answered
+address: host_ip    # or hypervisor_hostname, service_host
+cache_seconds: 600  # how long an answer is reused (failures: at most 60)
+```
+
+Every hypervisor is asked at once from one socket, so a page load waits at
+most `timeout × (retries + 1)` seconds for SNMP, and answers are reused for
+`cache_seconds` (per gunicorn worker). Each agent must allow the community
+to read `sysDescr` (with net-snmp, `rocommunity <community> <osviz host>`), and
+UDP port 161 must be open from the osviz host. Check one with:
+
+```bash
+snmpget -v2c -c '<community>' <host ip> SNMPv2-MIB::sysDescr.0
+```
+
+If no hypervisor answers, the page says so once; check the community, the
+agents and the firewall.
 
 ## Flavours
 

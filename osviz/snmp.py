@@ -1,0 +1,368 @@
+"""Hypervisor kernel versions over SNMP (``SNMPv2-MIB::sysDescr.0``).
+
+A minimal SNMPv2c ``GET`` client with no dependencies: :func:`get_many` sends
+one request per host from a single UDP socket per address family and collects
+the answers until all have replied or the timeout passes (then it retransmits
+to the rest, ``retries`` times), so a hundred hosts take about as long as one.
+
+The settings (the community above all, which is a password) are in a YAML
+file, ``OSVIZ_SNMP_CONFIG`` (default ``/etc/osviz/snmp.yaml``, root:osviz
+0640, re-read when it changes; see ``deploy/snmp.yaml.example``). Without the
+file, or with no community in it, SNMP is off and nothing is queried.
+
+:class:`KernelProbe` caches each host's answer in memory (per worker) for
+``cache_seconds``, and a failure for at most :data:`ERROR_CACHE_SECONDS`.
+On Linux, ``sysDescr.0`` is ``uname -a`` without the node name repeated:
+``Linux <node> <release> <version> <machine>``; :func:`kernel_version`
+takes the release from it.
+"""
+
+import dataclasses
+import logging
+import os
+import random
+import selectors
+import socket
+import threading
+import time
+
+log = logging.getLogger(__name__)
+
+DEFAULT_PATH = "/etc/osviz/snmp.yaml"
+SYS_DESCR = "1.3.6.1.2.1.1.1.0"
+ERROR_CACHE_SECONDS = 60
+# Which hypervisor field is the SNMP agent's address.
+ADDRESSES = ("host_ip", "hypervisor_hostname", "service_host")
+
+_INTEGER, _OCTETS, _NULL, _OID, _SEQUENCE = 0x02, 0x04, 0x05, 0x06, 0x30
+_GET, _RESPONSE = 0xA0, 0xA2
+_EXCEPTIONS = {0x80: "no such object", 0x81: "no such instance", 0x82: "end of MIB view"}
+_ERRORS = {1: "tooBig", 2: "noSuchName", 3: "badValue", 4: "readOnly", 5: "genErr", 6: "noAccess"}
+
+
+class SnmpError(Exception):
+    """One host's query failed (no answer, an SNMP error, or a malformed reply)."""
+
+
+class ConfigError(RuntimeError):
+    """The SNMP settings file is unreadable or invalid."""
+
+
+# --- BER encoding ----------------------------------------------------------------------------
+
+def _length(n):
+    if n < 0x80:
+        return bytes([n])
+    body = n.to_bytes((n.bit_length() + 7) // 8, "big")
+    return bytes([0x80 | len(body)]) + body
+
+
+def _tlv(tag, value):
+    return bytes([tag]) + _length(len(value)) + value
+
+
+def _int(n):
+    return _tlv(_INTEGER, n.to_bytes(max(1, (n.bit_length() + 8) // 8), "big", signed=True))
+
+
+def _oid(dotted):
+    arcs = [int(a) for a in dotted.split(".")]
+    out = bytearray([40 * arcs[0] + arcs[1]])
+    for arc in arcs[2:]:
+        chunk = [arc & 0x7F]
+        arc >>= 7
+        while arc:
+            chunk.append(0x80 | (arc & 0x7F))
+            arc >>= 7
+        out += bytes(reversed(chunk))
+    return _tlv(_OID, bytes(out))
+
+
+def encode_get(community, request_id, oid):
+    """An SNMPv2c GetRequest message for one OID."""
+    varbind = _tlv(_SEQUENCE, _oid(oid) + _tlv(_NULL, b""))
+    pdu = _tlv(_GET, _int(request_id) + _int(0) + _int(0) + _tlv(_SEQUENCE, varbind))
+    return _tlv(_SEQUENCE, _int(1) + _tlv(_OCTETS, community.encode()) + pdu)
+
+
+def _read(data, pos=0):
+    """``(tag, value, next position)`` of the TLV at ``pos``."""
+    if pos + 2 > len(data):
+        raise SnmpError("truncated reply")
+    tag, n = data[pos], data[pos + 1]
+    pos += 2
+    if n & 0x80:
+        size = n & 0x7F
+        if not 1 <= size <= 4 or pos + size > len(data):
+            raise SnmpError("malformed reply")
+        n = int.from_bytes(data[pos:pos + size], "big")
+        pos += size
+    if pos + n > len(data):
+        raise SnmpError("truncated reply")
+    return tag, data[pos:pos + n], pos + n
+
+
+def _items(data):
+    pos, out = 0, []
+    while pos < len(data):
+        tag, value, pos = _read(data, pos)
+        out.append((tag, value))
+    return out
+
+
+def decode_response(data):
+    """``(request_id, value)`` from a GetResponse; ``value`` is text, or an :class:`SnmpError`."""
+    tag, body, _ = _read(data)
+    if tag != _SEQUENCE:
+        raise SnmpError("not an SNMP message")
+    parts = _items(body)
+    if len(parts) != 3 or parts[2][0] != _RESPONSE:
+        raise SnmpError("not an SNMP response")
+    pdu = _items(parts[2][1])
+    if len(pdu) != 4 or any(t != _INTEGER for t, _ in pdu[:3]) or pdu[3][0] != _SEQUENCE:
+        raise SnmpError("malformed response PDU")
+    request_id, status, index = (int.from_bytes(v, "big", signed=True) for _, v in pdu[:3])
+    if status:
+        return request_id, SnmpError(f"agent returned {_ERRORS.get(status, status)} (index {index})")
+    varbinds = _items(pdu[3][1])
+    if not varbinds or varbinds[0][0] != _SEQUENCE:
+        return request_id, SnmpError("empty response")
+    pair = _items(varbinds[0][1])
+    if len(pair) != 2:
+        return request_id, SnmpError("malformed variable binding")
+    vtag, value = pair[1]
+    if vtag in _EXCEPTIONS:
+        return request_id, SnmpError(f"agent has {_EXCEPTIONS[vtag]} for this OID")
+    if vtag != _OCTETS:
+        return request_id, SnmpError(f"unexpected value type 0x{vtag:02x}")
+    return request_id, value.decode("utf-8", "replace")
+
+
+# --- Querying ------------------------------------------------------------------------------------
+
+def get_many(hosts, oid, community, port=161, timeout=1.0, retries=1):
+    """GET ``oid`` from every host at once: ``{host: text or SnmpError}``."""
+    results, pending = {}, {}   # pending: request id -> (host, sockaddr, socket)
+    socks = {}
+    base = random.randrange(1, 2**30)
+    try:
+        for i, host in enumerate(dict.fromkeys(hosts)):
+            try:
+                family, _, _, _, addr = socket.getaddrinfo(host, port, type=socket.SOCK_DGRAM)[0]
+            except (OSError, UnicodeError) as exc:
+                results[host] = SnmpError(f"cannot resolve {host}: {exc}")
+                continue
+            if family not in socks:
+                socks[family] = socket.socket(family, socket.SOCK_DGRAM)
+                socks[family].setblocking(False)
+            pending[base + i] = (host, addr, socks[family])
+        if pending:
+            _exchange(pending, results, socks, oid, community, timeout, retries)
+    finally:
+        for s in socks.values():
+            s.close()
+    return results
+
+
+def _exchange(pending, results, socks, oid, community, timeout, retries):
+    with selectors.DefaultSelector() as sel:
+        for s in socks.values():
+            sel.register(s, selectors.EVENT_READ)
+        for _ in range(retries + 1):
+            for rid, (host, addr, s) in list(pending.items()):
+                try:
+                    s.sendto(encode_get(community, rid, oid), addr)
+                except OSError as exc:
+                    results[host] = SnmpError(f"cannot send: {exc.strerror or exc}")
+                    del pending[rid]
+            deadline = time.monotonic() + timeout
+            while pending and (left := deadline - time.monotonic()) > 0:
+                for key, _ in sel.select(left):
+                    _receive(key.fileobj, pending, results)
+            if not pending:
+                return
+    for host, _, _ in pending.values():
+        results[host] = SnmpError(f"no answer within {timeout:g} s × {retries + 1} "
+                                  f"(agent down, UDP blocked or wrong community)")
+
+
+def _receive(sock, pending, results):
+    while True:
+        try:
+            data, source = sock.recvfrom(65535)
+        except (BlockingIOError, InterruptedError):
+            return
+        except OSError:  # e.g. ICMP port unreachable reported on the socket
+            return
+        try:
+            rid, value = decode_response(data)
+        except SnmpError:
+            continue
+        entry = pending.get(rid)
+        if entry and source[:2] == entry[1][:2]:
+            del pending[rid]
+            results[entry[0]] = value
+
+
+def kernel_version(sys_descr):
+    """The kernel release from a Linux ``sysDescr``, else None."""
+    words = (sys_descr or "").split()
+    return words[2] if len(words) >= 3 and words[0] == "Linux" else None
+
+
+# --- Settings ------------------------------------------------------------------------------------
+
+@dataclasses.dataclass(frozen=True)
+class Config:
+    community: str = dataclasses.field(repr=False)
+    port: int = 161
+    timeout: float = 1.0          # seconds per attempt
+    retries: int = 1              # extra attempts for hosts that haven't answered
+    address: str = "host_ip"      # which hypervisor field to query (ADDRESSES)
+    cache_seconds: float = 600.0  # how long an answer is reused
+
+
+def config_path():
+    return os.environ.get("OSVIZ_SNMP_CONFIG") or DEFAULT_PATH
+
+
+def parse(data, path="the configuration"):
+    """A :class:`Config` from parsed YAML, None when no community is set, or raise :class:`ConfigError`."""
+    if data is None:
+        return None
+    if not isinstance(data, dict):
+        raise ConfigError(f"{path} must be a YAML mapping (community:, port:, ...)")
+    community = "" if data.get("community") is None else str(data.get("community"))
+    if community.strip() in ("", "REPLACE_ME"):
+        return None
+    problems = []
+    try:
+        port = int(data.get("port", Config.port))
+        timeout = float(data.get("timeout", Config.timeout))
+        retries = int(data.get("retries", Config.retries))
+        cache_seconds = float(data.get("cache_seconds", Config.cache_seconds))
+        if not 0 < port < 65536 or not 0 < timeout <= 30 or not 0 <= retries <= 5 or cache_seconds < 0:
+            raise ValueError
+    except (TypeError, ValueError):
+        problems.append("port: must be 1-65535, timeout: 0-30 seconds, retries: 0-5 and cache_seconds: >= 0")
+        port = timeout = retries = cache_seconds = None
+    address = str(data.get("address") or Config.address)
+    if address not in ADDRESSES:
+        problems.append(f"address: must be one of {', '.join(ADDRESSES)}")
+    if problems:
+        raise ConfigError(f"{path}: " + "; ".join(problems))
+    return Config(community=community, port=port, timeout=timeout, retries=retries,
+                  address=address, cache_seconds=cache_seconds)
+
+
+class ConfigFile:
+    """The settings file, re-parsed when its modification time changes. Missing = SNMP off."""
+
+    def __init__(self, path=None):
+        self.path = path or config_path()
+        self._lock = threading.Lock()
+        self._stamp = self._config = self._error = None
+
+    def load(self):
+        """The current :class:`Config`, None when SNMP is off, or raise :class:`ConfigError`."""
+        try:
+            stamp = os.stat(self.path).st_mtime_ns
+        except FileNotFoundError:
+            return None
+        except OSError as exc:
+            raise ConfigError(f"{self.path}: {exc.strerror}") from None
+        with self._lock:
+            if stamp != self._stamp:
+                self._config = self._error = None
+                try:
+                    self._config = parse(self._read(), self.path)
+                except ConfigError as exc:
+                    self._error = exc
+                self._stamp = stamp
+            if self._error:
+                raise self._error
+            return self._config
+
+    def _read(self):
+        import yaml
+
+        try:
+            with open(self.path, encoding="utf-8") as f:
+                return yaml.safe_load(f)
+        except PermissionError:
+            import pwd
+
+            user = pwd.getpwuid(os.geteuid()).pw_name
+            raise ConfigError(f"{self.path} is not readable by user {user!r} "
+                              f"(it should be root:osviz 0640)") from None
+        except OSError as exc:
+            raise ConfigError(f"{self.path}: {exc.strerror}") from None
+        except yaml.YAMLError as exc:
+            raise ConfigError(f"{self.path} is not valid YAML: {exc}") from None
+
+
+class KernelProbe:
+    """Kernel versions of hypervisors over SNMP, cached per host."""
+
+    def __init__(self, config_file=None, query=get_many, clock=time.monotonic):
+        self.config_file = config_file if config_file is not None else ConfigFile()
+        self.query, self.clock = query, clock
+        self._lock = threading.Lock()
+        self._cache = {}       # address -> (expires, result)
+        self._config = None
+
+    def address(self, hv, config):
+        """The address to query for one hypervisor (API-name dict), or None to skip it."""
+        if str(hv.get("hypervisor_type") or "").lower() == "ironic":
+            return None   # a bare metal node: host_ip is its conductor's
+        if config.address == "service_host":
+            return (hv.get("service") or {}).get("host")
+        return hv.get(config.address) or hv.get("hypervisor_hostname")
+
+    def lookup(self, hypervisors):
+        """``{"results": {hv id: {address, sys_descr, kernel, error}}, "warnings": [...]}``.
+
+        None when SNMP is off. Never raises: a configuration problem gives ``results`` None and a warning.
+        """
+        try:
+            config = self.config_file.load()
+        except ConfigError as exc:
+            return {"results": None, "warnings": [f"SNMP kernel versions unavailable: {exc}"]}
+        if config is None:
+            return None
+        targets = {hv["id"]: self.address(hv, config) for hv in hypervisors if hv.get("id") is not None}
+        answers = self._answers(config, {a for a in targets.values() if a})
+        results = {hv_id: dict(answers[a], address=a) for hv_id, a in targets.items() if a}
+        warnings = []
+        if results and all(r["error"] for r in results.values()):
+            warnings.append(f"No hypervisor answered SNMP on UDP port {config.port}: check the community "
+                            f"in {self.config_file.path}, the agents and the firewall.")
+        return {"results": results, "warnings": warnings}
+
+    def _answers(self, config, addresses):
+        now = self.clock()
+        with self._lock:
+            if config != self._config:
+                self._cache, self._config = {}, config
+            fresh = {a: r for a, (expires, r) in self._cache.items() if a in addresses and expires > now}
+        missing = addresses - fresh.keys()
+        if missing:
+            started = time.monotonic()
+            replies = self.query(sorted(missing), SYS_DESCR, config.community, port=config.port,
+                                 timeout=config.timeout, retries=config.retries)
+            failed = 0
+            with self._lock:
+                for a in missing:
+                    value = replies.get(a, SnmpError("no result"))
+                    if isinstance(value, Exception):
+                        failed += 1
+                        result = {"sys_descr": None, "kernel": None, "error": str(value)}
+                        ttl = min(config.cache_seconds, ERROR_CACHE_SECONDS)
+                    else:
+                        result = {"sys_descr": value, "kernel": kernel_version(value), "error": None}
+                        ttl = config.cache_seconds
+                    self._cache[a] = (now + ttl, result)
+                    fresh[a] = result
+            log.info("SNMP sysDescr from %d host(s) in %.2f s, %d failed",
+                     len(missing), time.monotonic() - started, failed)
+        return fresh

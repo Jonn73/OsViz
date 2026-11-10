@@ -32,6 +32,9 @@ Environment=OS_CLOUD=osviz
 # The log search tool's OpenSearch URL and API key (root:osviz 0640, like
 # clouds.yaml; this is the default path).
 #Environment=OSVIZ_OPENSEARCH_CONFIG=/etc/osviz/opensearch.yaml
+# The SNMP community for the hypervisors' kernel versions (root:osviz 0640;
+# this is the default path).
+#Environment=OSVIZ_SNMP_CONFIG=/etc/osviz/snmp.yaml
 # How long the usage tool reuses collected data (minutes; 0 = until refreshed).
 #Environment=OSVIZ_USAGE_CACHE_MINUTES=15
 # How long an instance search result is kept for its CSV export (minutes; 0 = off).

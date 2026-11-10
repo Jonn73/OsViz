@@ -119,6 +119,7 @@
             <thead>
               <tr>
                 <th>Hypervisor</th><th>State</th><th>Status</th><th>Host IP</th><th>Zone</th><th>Type</th>
+                {% if view.kernels_known %}<th title="SNMPv2-MIB::sysDescr.0">Kernel</th>{% endif %}
                 {% if view.usage_known %}<th>vCPU</th><th>RAM</th><th>Disk</th>{% endif %}
                 <th>VMs</th><th>Also in</th><th></th>
               </tr>
@@ -135,6 +136,14 @@
                 <td class="mono">{{ r.host_ip or "—" }}</td>
                 <td>{{ r.zone or "—" }}</td>
                 <td>{{ r.type or "—" }}</td>
+                {% if view.kernels_known %}
+                <td class="kernel">
+                  {%- if r.kernel and r.kernel.version %}<span class="mono" title="{{ r.kernel.sys_descr }}">{{ r.kernel.version }}</span>
+                  {%- elif r.kernel and r.kernel.sys_descr %}<span class="muted small" title="{{ r.kernel.sys_descr }}">{{ r.kernel.sys_descr | truncate(40) }}</span>
+                  {%- elif r.kernel and r.kernel.error %}<span class="badge b-info" title="{{ r.kernel.address }}: {{ r.kernel.error }}">unavailable</span>
+                  {%- else %}—{% endif -%}
+                </td>
+                {% endif %}
                 {% if view.usage_known %}
                 <td class="u">{{ bar(r.vcpu, "vCPU") }}</td>
                 <td class="u">{{ bar(r.ram, "RAM") }}</td>
@@ -145,13 +154,14 @@
                 <td><a class="hv-toggle" href="#{{ r.dom_id }}" aria-controls="{{ r.dom_id }}" aria-expanded="false">Details</a></td>
               </tr>
               <tr class="hv-details" id="{{ r.dom_id }}">
-                <td colspan="{{ 12 if view.usage_known else 9 }}">
+                <td colspan="{{ view.columns }}">
                   {{ cli_lines(r.cli) }}
                   <div class="hv-details-grid">
                     <div><div class="section-title">Hypervisor</div>{{ kv(r.details) }}</div>
                     <div>
                       {% if r.service %}<div class="section-title">Compute service</div>{{ kv(r.service) }}{% endif %}
                       {% if r.cpu_info %}<div class="section-title">CPU</div>{{ kv(r.cpu_info) }}{% endif %}
+                      {% if r.snmp %}<div class="section-title">SNMP</div>{{ kv(r.snmp) }}{% endif %}
                     </div>
                     <div>
                       <div class="section-title">Instances ({{ r.servers|length if r.servers_known else "unknown" }})</div>
@@ -169,7 +179,7 @@
               {% for m in g.missing_hosts %}
               <tr class="hv-row st-info missing">
                 <td><div class="hv-name">{{ m.host }}</div></td>
-                <td colspan="{{ 11 if view.usage_known else 8 }}" class="muted">
+                <td colspan="{{ view.columns - 1 }}" class="muted">
                   Host is in this aggregate but has no hypervisor record
                   {%- if m.service %} (compute service {{ m.service.state }}, {{ m.service.status }}){% else %} and no nova-compute service{% endif %}.
                   It may have been decommissioned without being removed from the aggregate.

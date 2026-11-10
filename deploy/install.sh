@@ -4,6 +4,7 @@
 #   code + virtualenv   /opt/osviz           (every package in TOOL_MODULES is copied)
 #   credentials         /etc/osviz/clouds.yaml (root:osviz 0640; never overwritten)
 #   log search          /etc/osviz/opensearch.yaml (root:osviz 0640; never overwritten)
+#   SNMP                /etc/osviz/snmp.yaml (root:osviz 0640; never overwritten)
 #   service             /etc/systemd/system/osviz.service (gunicorn, user osviz)
 #   nginx site          sites-available/osviz or conf.d/osviz.conf (HTTPS; port 80
 #                       redirects, except ACME challenges from /var/www/letsencrypt)
@@ -26,6 +27,7 @@ CLOUD=osviz
 SERVER_NAME=""
 CLOUDS_YAML=""
 OPENSEARCH_CONFIG=""
+SNMP_CONFIG=""
 NGINX_GROUP=""
 TLS_CERT=""
 TLS_KEY=""
@@ -56,6 +58,8 @@ gunicorn under systemd behind nginx. Re-run it to deploy a new version.
   --opensearch-config FILE
                          install FILE as $ETC/opensearch.yaml for the log search tool
                          (made by deploy/opensearch-token.py; kept like clouds.yaml)
+  --snmp-config FILE     install FILE as $ETC/snmp.yaml (the SNMP community for the
+                         hypervisors' kernel versions; kept like clouds.yaml)
   --tls-cert FILE        certificate (full chain) for HTTPS, linked as $TLS_DIR/fullchain.pem
   --tls-key FILE         its private key, linked as $TLS_DIR/privkey.pem. Without these,
                          /etc/letsencrypt/live/<server name>/ is used if it exists, else
@@ -84,6 +88,7 @@ while [[ $# -gt 0 ]]; do
     --clouds-yaml) CLOUDS_YAML=${2:?}; shift 2 ;;
     --cloud) CLOUD=${2:?}; shift 2 ;;
     --opensearch-config) OPENSEARCH_CONFIG=${2:?}; shift 2 ;;
+    --snmp-config) SNMP_CONFIG=${2:?}; shift 2 ;;
     --tls-cert) TLS_CERT=${2:?}; shift 2 ;;
     --tls-key) TLS_KEY=${2:?}; shift 2 ;;
     --horizon-url) HORIZON_URL=${2:?}; shift 2 ;;
@@ -174,6 +179,9 @@ if [[ -n $CLOUDS_YAML && ! -r $CLOUDS_YAML ]]; then
 fi
 if [[ -n $OPENSEARCH_CONFIG && ! -r $OPENSEARCH_CONFIG ]]; then
   die "can't read $OPENSEARCH_CONFIG"
+fi
+if [[ -n $SNMP_CONFIG && ! -r $SNMP_CONFIG ]]; then
+  die "can't read $SNMP_CONFIG"
 fi
 if [[ -n $TLS_CERT || -n $TLS_KEY ]]; then
   [[ -n $TLS_CERT && -n $TLS_KEY ]] || die "--tls-cert and --tls-key go together"
@@ -297,6 +305,20 @@ fi
 if (( LOGS_ENABLED )) && [[ -f $DESTDIR$ETC/opensearch.yaml ]] &&
    grep -Eq '^[^#]*(REPLACE_ME|opensearch\.example\.com)' "$DESTDIR$ETC/opensearch.yaml"; then
   warn "$ETC/opensearch.yaml still contains the example URL or REPLACE_ME placeholders (the log search tool won't work)"
+fi
+
+# ---------------------------------------------------------------------------
+step "SNMP settings $ETC/snmp.yaml"
+# ---------------------------------------------------------------------------
+# Optional: the example (community REPLACE_ME) leaves SNMP off, so no warning.
+if [[ -n $SNMP_CONFIG ]]; then
+  put_file "$SNMP_CONFIG" "$ETC/snmp.yaml" 0640 root "$SERVICE" || true
+elif [[ -f $DESTDIR$ETC/snmp.yaml ]]; then
+  info "keeping existing $ETC/snmp.yaml"
+  if live; then run chown root:"$SERVICE" "$ETC/snmp.yaml"; run chmod 0640 "$ETC/snmp.yaml"; fi
+else
+  put_file "$SRC/deploy/snmp.yaml.example" "$ETC/snmp.yaml" 0640 root "$SERVICE" || true
+  info "SNMP kernel versions are off until a community is set in $ETC/snmp.yaml"
 fi
 
 # ---------------------------------------------------------------------------

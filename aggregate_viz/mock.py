@@ -77,8 +77,25 @@ _INVENTORY = {
         _svc(21, "compute-07"), _svc(22, "compute-08"),
     ],
     "microversion": "2.87",
+    "kernels": None,  # filled in below from _KERNELS
     "warnings": [],
 }
+
+# SNMP sysDescr.0 kernel releases by hypervisor number; gpu-02 (12) is down, so it doesn't answer.
+_KERNELS = {1: "6.8.0-48-generic", 2: "6.8.0-48-generic", 3: "6.8.0-45-generic", 11: "5.15.0-125-generic",
+            12: None, 21: "6.8.0-48-generic", 22: "6.8.0-48-generic"}
+
+
+def _kernel(hv, release):
+    address, node = hv["host_ip"], hv["service"]["host"]
+    if release is None:
+        return {"address": address, "sys_descr": None, "kernel": None,
+                "error": "no answer within 1 s × 2 (agent down, UDP blocked or wrong community)"}
+    return {"address": address, "kernel": release, "error": None,
+            "sys_descr": f"Linux {node} {release} #1-Ubuntu SMP PREEMPT_DYNAMIC x86_64"}
+
+
+_INVENTORY["kernels"] = {hv["id"]: _kernel(hv, _KERNELS[int(hv["id"][-12:])]) for hv in _INVENTORY["hypervisors"]}
 
 
 class MockBackend:

@@ -9,13 +9,18 @@ names::
                          "vcpus", "vcpus_used", "memory_mb", ..., "servers": [{"name", "uuid"}]}],
         "services": [{"host", "zone", "state", "status", "disabled_reason", ...}],
         "microversion": "2.87",
+        "kernels": {hypervisor id: {"address", "sys_descr", "kernel", "error"}} or None,
         "warnings": ["...", ...],
     }
+
+``kernels`` comes from SNMP (:class:`osviz.snmp.KernelProbe`, ``sysDescr.0``
+of each hypervisor), and is None when no SNMP community is configured.
 """
 
 import logging
 
 from osviz.client import Backend, to_plain
+from osviz.snmp import KernelProbe
 
 log = logging.getLogger(__name__)
 
@@ -32,6 +37,10 @@ def _version_tuple(value):
 
 class AggregateBackend(Backend):
     """Read-only view of the cloud's host aggregates. Needs Nova admin rights."""
+
+    def __init__(self, client, probe=None):
+        super().__init__(client)
+        self.probe = probe if probe is not None else KernelProbe()
 
     def hypervisor_microversion(self):
         """The highest microversion up to 2.87 that the cloud supports, or None."""
@@ -63,5 +72,8 @@ class AggregateBackend(Backend):
                 log.info("Compute services unavailable: %s", exc)
                 warnings.append(f"Compute services unavailable: {exc}")
                 result["services"] = []
+        kernels = self.probe.lookup(result["hypervisors"])
+        result["kernels"] = kernels["results"] if kernels else None
+        warnings.extend((kernels or {}).get("warnings") or [])
         result["warnings"] = warnings
         return result

@@ -7,6 +7,8 @@ import pytest
 def _private_cache_dir(tmp_path, monkeypatch):
     """Keep every test's cache files (e.g. instance search results) out of ~/.cache and apart."""
     monkeypatch.setenv("OSVIZ_CACHE_DIR", str(tmp_path / "cache"))
+    # SNMP stays off unless a test configures it (never read /etc/osviz/snmp.yaml).
+    monkeypatch.setenv("OSVIZ_SNMP_CONFIG", str(tmp_path / "snmp.yaml"))
 
 
 class FakeClient:
