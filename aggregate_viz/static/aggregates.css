@@ -183,7 +183,7 @@ td.u .usage-text { grid-column: 1; }
 .map-legend li { display: flex; align-items: center; gap: 6px; line-height: 16px; }
 .map-dot { flex: none; display: block; width: 10px; height: 10px; border-radius: 50%; background: var(--c); }
 .map-dot.st-ok { --c: var(--ok); } .map-dot.st-warn { --c: var(--warn); } .map-dot.st-bad { --c: var(--bad); }
-.map-dot.multi { background: transparent; box-shadow: inset 0 0 0 2px var(--text); }
+.map-dot.ringed { background: transparent; box-shadow: inset 0 0 0 2px var(--text); }
 .map-line { flex: none; display: block; width: 18px; height: 0; border-top: 2px dotted var(--muted); }
 .map-hint { margin: 0; padding: 0 16px 8px; font-size: 12px; color: var(--muted); }
 .map-body { flex: 1; min-height: 0; display: flex; border-top: 1px solid var(--border); }
@@ -214,7 +214,7 @@ td.u .usage-text { grid-column: 1; }
 .map-canvas .hv .mark { fill: var(--c); stroke: var(--surface); stroke-width: var(--ring); }
 .map-canvas .hv.st-ok { --c: var(--ok); } .map-canvas .hv.st-warn { --c: var(--warn); }
 .map-canvas .hv.st-bad { --c: var(--bad); } .map-canvas .hv.st-info { --c: var(--muted); }
-.map-canvas .hv.multi .mark { stroke: var(--text); stroke-width: var(--multi-ring); }
+.map-canvas .hv.ringed .mark { stroke: var(--text); stroke-width: var(--multi-ring); }
 .map-canvas .hv:hover .mark, .map-canvas .hv:focus-visible .mark { stroke: var(--accent); stroke-width: var(--multi-ring); }
 .map-canvas svg.focusing .hv:not(.lit) { opacity: .25; }
 .map-tip {

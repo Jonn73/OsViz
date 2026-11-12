@@ -295,7 +295,7 @@
 
     layout.nodes.forEach(function (m) {
       var multi = m.groups.filter(function (g) { return !g.synthetic; }).length > 1;
-      var dot = el("g", { "class": "hv st-" + m.h.status_class + (multi ? " multi" : ""), tabindex: "0",
+      var dot = el("g", { "class": "hv st-" + m.h.status_class + (multi ? " ringed" : ""), tabindex: "0",
                           role: "button", "aria-label": describe(m) }, dotLayer);
       dot.__node = m;
       el("circle", { cx: m.x, cy: m.y, r: layout.r + 4, "class": "hit" }, dot);
