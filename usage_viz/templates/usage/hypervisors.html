@@ -1,5 +1,5 @@
 {% extends "usage/_layout.html" %}
-{% from "usage/_macros.html" import stat, history_table with context %}
+{% from "usage/_macros.html" import stat, history_table, status with context %}
 {% block title %}All hypervisors{% endblock %}
 {% macro th(label, num=false, initial="none") -%}
   <th{% if num %} class="num"{% endif %} aria-sort="{{ initial }}"><button type="button" class="sort" data-sort-table>{{ label }}</button></th>
@@ -51,7 +51,7 @@
           data-panel="{{ url_for('usage.hypervisor_panel', slug=r.slug) }}" data-title="{{ hv.name }}"
           title="Instances and flavours on {{ hv.name }}">{{ hv.name }}</a>{% else %}{{ hv.name }}{% endif %}
         {% if hv.host and hv.host != hv.name %}<div class="id">host {{ hv.host }}</div>{% endif %}</td>
-      <td data-sort="{{ hv.state }} {{ hv.status }}"><span class="{{ 'up' if hv.state == 'up' else 'down' }}">{{ hv.state or "?" }}</span> / {{ hv.status or "?" }}</td>
+      <td data-sort="{{ hv.state }} {{ hv.status }}"><span class="{{ 'up' if hv.state == 'up' else 'down' }}">{{ hv.state or "?" }}</span> / {{ status(hv.status, hv.disabled_reason) }}</td>
       <td data-sort="{{ r.aggregates|map(attribute='name')|join(' ')|lower or '~' }}" class="wrap">
         {% for a in r.aggregates %}<a href="{{ url_for('usage.aggregate', slug=a.slug) }}">{{ a.name }}</a>{% if not loop.last %}, {% endif %}{% endfor %}
         {% if r.unassigned %}<a class="muted" href="{{ url_for('usage.aggregate', slug=r.unassigned.slug) }}">{{ r.unassigned.name }}</a>{% endif %}

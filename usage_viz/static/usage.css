@@ -186,3 +186,6 @@ table.kernel-history { width: auto; margin: 6px 0 4px; }
 table.kernel-history th, table.kernel-history td { padding: 3px 8px; }
 table.kernel-history tr.current td { font-weight: 600; }
 .muted { color: var(--muted); }
+
+/* A disabled compute service whose reason is the tooltip. */
+.reason[title] { text-decoration: underline dotted; cursor: help; }

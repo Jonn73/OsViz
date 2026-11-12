@@ -43,9 +43,9 @@ def _stamp(t):
     return f"{math.floor(t * 1000) / 1000:.3f}"
 
 
-def _row(name, sub, instances, state=None, status=None, warning=None):
+def _row(name, sub, instances, state=None, status=None, warning=None, reason=None):
     """One expandable row of a hypervisor-style list (see usage/_macros.html)."""
-    return {"name": name, "sub": sub, "state": state, "status": status, "instances": instances,
+    return {"name": name, "sub": sub, "state": state, "status": status, "reason": reason, "instances": instances,
             "vcpus": sum(i.vcpus or 0 for i in instances), "warning": warning}
 
 
@@ -61,7 +61,8 @@ def hypervisor_rows(agg):
         warning = None
         if hv.over_vcpu_limit:
             warning = f"Oversubscribed: {hv.vcpus_used:,} vCPUs allocated, limit {fmt.limit(hv.vcpu_limit)}"
-        rows.append(_row(hv.name, sub, hv.instances, hv.state or "?", hv.status or "?", warning))
+        rows.append(_row(hv.name, sub, hv.instances, hv.state or "?", hv.status or "?", warning,
+                         hv.disabled_reason))
     return rows
 
 

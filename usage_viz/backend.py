@@ -32,7 +32,7 @@ from .model import UNASSIGNED, Aggregate, Hypervisor, Instance, Snapshot, assign
 
 log = logging.getLogger(__name__)
 
-CACHE_VERSION = 2  # bump when the cached data's shape changes
+CACHE_VERSION = 3  # bump when the cached data's shape changes
 DEFAULT_TTL_MINUTES = 15
 
 
@@ -158,6 +158,7 @@ def collect(conn, warn, probe=None) -> tuple[list[Aggregate], list[Instance]]:
             hypervisor_type=h.hypervisor_type,
             state=h.state,
             status=h.status,
+            disabled_reason=(h.service_details or {}).get("disabled_reason"),
             host_ip=_attr(h, "host_ip"),
         )
         hypervisors[hv.name] = hv

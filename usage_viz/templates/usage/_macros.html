@@ -43,8 +43,13 @@
   {% endif %}
 {%- endmacro %}
 
+{#- A compute service status; a disabled one's reason is its tooltip. -#}
+{% macro status(value, reason) -%}
+  {% if reason %}<span class="reason" title="Disabled: {{ reason }}">{{ value or "?" }}</span>{% else %}{{ value or "?" }}{% endif %}
+{%- endmacro %}
+
 {#- An expandable list, sortable by name, instance count and vCPUs.
-    rows: [{name, sub, state, status, instances, vcpus, warning}]. A row with a
+    rows: [{name, sub, state, status, reason, instances, vcpus, warning}]. A row with a
     warning is shaded red with the warning as its tooltip. -#}
 {% macro expandable_list(rows, first_label) -%}
   {% set with_state = rows | selectattr("state") | list | length > 0 %}
@@ -66,7 +71,7 @@
       <summary class="{{ grid }}">
         <div class="name">{{ r.name }}{% if r.sub %}<div class="sub">{{ r.sub }}</div>{% endif %}</div>
         {% if with_state %}
-        <div class="state"><span class="{{ 'up' if r.state == 'up' else 'down' }}">{{ r.state }}</span> / {{ r.status }}</div>
+        <div class="state"><span class="{{ 'up' if r.state == 'up' else 'down' }}">{{ r.state }}</span> / {{ status(r.status, r.reason) }}</div>
         {% endif %}
         <div class="num">{{ fmt.num(r.instances|length) }}</div>
         <div class="num">{{ fmt.num(r.vcpus) }}</div>

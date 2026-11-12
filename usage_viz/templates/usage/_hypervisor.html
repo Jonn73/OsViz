@@ -1,7 +1,7 @@
 {#- One hypervisor's instances and flavours. Rendered inside the floating panel
     (hypervisor_panel.html) and as a page (hypervisor.html). Needs: snap, hv,
     flavors, member_of, ram_total, disk_total, cli. -#}
-{% from "usage/_macros.html" import stat, history_table with context %}
+{% from "usage/_macros.html" import stat, history_table, status with context %}
 {% from "osviz/_copy.html" import copy_button, cli_lines %}
 {% from "osviz/_console.html" import console_link %}
 {% macro th(label, num=false, initial="none") -%}
@@ -10,7 +10,7 @@
 <div class="hv-detail">
   <p class="meta">
     {{ hv.host or "unknown host" }}{% if hv.hypervisor_type %} · {{ hv.hypervisor_type }}{% endif %} ·
-    <span class="{{ 'up' if hv.state == 'up' else 'down' }}">{{ hv.state or "?" }}</span> / {{ hv.status or "?" }}
+    <span class="{{ 'up' if hv.state == 'up' else 'down' }}">{{ hv.state or "?" }}</span> / {{ status(hv.status, hv.disabled_reason) }}
   </p>
   {% if hv.kernel_address %}
   <p class="meta">

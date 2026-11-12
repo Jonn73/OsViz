@@ -50,11 +50,11 @@ _SNMP = {hv["hypervisor_hostname"]: (hv["host_ip"], _AGGREGATES["kernels"][hv["i
          for hv in _AGGREGATES["hypervisors"]}
 
 
-def _hv(name, state="up", status="enabled", physical=32, ratio=4.0, instances=()):
+def _hv(name, state="up", status="enabled", physical=32, ratio=4.0, instances=(), reason=None):
     full = f"{name}.example.com"
     ip, k = _SNMP.get(full, (None, {}))
     return Hypervisor(name=full, host=name, hypervisor_type="QEMU", state=state,
-                      status=status, instances=sorted(instances, key=lambda i: (i.name.lower(), i.id)),
+                      status=status, disabled_reason=reason, instances=sorted(instances, key=lambda i: (i.name.lower(), i.id)),
                       vcpus_physical=physical, cpu_allocation_ratio=ratio, host_ip=ip,
                       kernel_address=k.get("address"), kernel=k.get("kernel"), sys_descr=k.get("sys_descr"),
                       kernel_error=k.get("error"), kernel_history=copy.deepcopy(k.get("history") or []))
@@ -66,7 +66,7 @@ def build_snapshot(collected_at=None):
     c01 = _hv("compute-01", physical=16, ratio=1.0,   # 20 vCPUs allocated > limit 16: shaded red
               instances=_instances("web", "m1.large", 3) + _instances("web", "m1.xlarge", 1))
     c02 = _hv("compute-02", instances=_instances("api", "m1.medium", 6) + _instances("db", "c2.xlarge", 2, project=2))
-    c03 = _hv("compute-03", status="disabled")
+    c03 = _hv("compute-03", status="disabled", reason="Memory DIMM replacement, ticket OPS-4412")
     g01 = _hv("gpu-01", physical=64, ratio=1.0, instances=_instances("train", "g1.a100-1", 3, project=1))
     g02 = _hv("gpu-02", state="down", physical=64, ratio=1.0,
               instances=_instances("train", "g1.a100-1", 1, status="SHUTOFF", project=1))

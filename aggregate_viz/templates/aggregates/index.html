@@ -130,7 +130,7 @@
                 <td><div class="hv-name">{{ r.name }}</div>{% if r.host != r.name %}<div class="muted small">host {{ r.host }}</div>{% endif %}</td>
                 <td><span class="badge b-{{ 'bad' if r.state == 'down' else 'ok' if r.state == 'up' else 'info' }}">{{ r.state or "?" }}</span></td>
                 <td>
-                  <span class="badge b-{{ 'warn' if r.status == 'disabled' else 'ok' if r.status == 'enabled' else 'info' }}">{{ r.status or "?" }}</span>
+                  <span class="badge b-{{ 'warn' if r.status == 'disabled' else 'ok' if r.status == 'enabled' else 'info' }}"{% if r.disabled_reason %} title="Disabled: {{ r.disabled_reason }}"{% endif %}>{{ r.status or "?" }}</span>
                   {% if r.disabled_reason %}<div class="muted small reason" title="{{ r.disabled_reason }}">{{ r.disabled_reason }}</div>{% endif %}
                 </td>
                 <td class="mono">{{ r.host_ip or "—" }}</td>

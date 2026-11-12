@@ -37,6 +37,7 @@ class Hypervisor:
     hypervisor_type: str | None
     state: str | None
     status: str | None
+    disabled_reason: str | None = None  # the compute service's, when it is disabled
     instances: list[Instance] = dataclasses.field(default_factory=list)
     # From the Placement VCPU inventory; None if unavailable (e.g. Ironic).
     vcpus_physical: int | None = None  # total - reserved
