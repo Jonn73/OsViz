@@ -88,6 +88,10 @@ class MockBackend:
     def reset(self):
         pass
 
-    def inventory(self):
+    fetched_at = None
+
+    def inventory(self, refresh=False):
         time.sleep(mock_delay())
-        return copy.deepcopy(inventory())
+        if refresh or self.fetched_at is None:
+            self.fetched_at = time.time()
+        return dict(copy.deepcopy(inventory()), fetched_at=self.fetched_at)

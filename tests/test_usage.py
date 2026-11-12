@@ -1,3 +1,4 @@
+import json
 import os
 import re
 import time
@@ -20,42 +21,71 @@ exceptions = pytest.importorskip("openstack.exceptions")
 # ---------------------------------------------------------------------------
 
 
+class _Res(NS):
+    """An SDK-like resource: ``to_dict()`` gives the API's key names (see osviz.client.to_plain)."""
+
+    API = {}
+
+    def to_dict(self, **_):
+        return {self.API.get(k, k): v for k, v in vars(self).items()}
+
+
+class _Hv(_Res):
+    API = {"name": "hypervisor_hostname", "service_details": "service"}
+
+
+class _Server(_Res):
+    API = {"hypervisor_hostname": "OS-EXT-SRV-ATTR:hypervisor_hostname", "compute_host": "OS-EXT-SRV-ATTR:host",
+           "project_id": "tenant_id", "launched_at": "OS-SRV-USG:launched_at"}
+
+
+class _Response:
+    def __init__(self, status, body):
+        self.status_code, self._body = status, body
+        self.headers, self.reason, self.url = {}, "", ""
+        self.text = json.dumps(body)
+
+    def json(self):
+        return self._body
+
+
 def _hv(hid, name, host, state="up", status="enabled"):
-    return NS(id=hid, name=name, service_details={"host": host}, hypervisor_type="QEMU",
-              state=state, status=status)
+    return _Hv(id=hid, name=name, service_details={"host": host}, hypervisor_type="QEMU",
+               state=state, status=status)
 
 
 def _server(sid, name, flavor, hv=None, host=None, status="ACTIVE", project="p1"):
-    return NS(id=sid, name=name, status=status, flavor=flavor, hypervisor_hostname=hv, compute_host=host,
-              project_id=project, launched_at="2026-09-01T10:00:00.000000")
+    return _Server(id=sid, name=name, status=status, flavor=flavor, hypervisor_hostname=hv, compute_host=host,
+                   project_id=project, launched_at="2026-09-01T10:00:00.000000")
 
 
 def fake_conn(projects_fail=False, placement_fail=False):
-    calls = {"servers": 0, "get_flavor": []}
+    calls = {"servers": 0, "flavors": 0, "placement": 0}
     hypervisors = [
         _hv("rp-1", "c1.example.com", "c1"),              # Placement match by UUID
         _hv("not-a-uuid", "c2.example.com", "c2"),        # matched by name instead
         _hv("rp-3", "ironic-node-1", "ironic", state="down"),  # no VCPU inventory
         _hv("rp-4", "c4.example.com", "c4"),              # no resource provider at all
     ]
-    providers = [NS(id="rp-1", name="c1.example.com"), NS(id="rp-2", name="c2.example.com"),
-                 NS(id="rp-3", name="ironic-node-1")]
-    inventories = {"rp-1": NS(total=8, reserved=2, allocation_ratio=1.0),
-                   "rp-2": NS(total=32, reserved=0, allocation_ratio=4.0)}
+    providers = [{"uuid": "rp-1", "name": "c1.example.com"}, {"uuid": "rp-2", "name": "c2.example.com"},
+                 {"uuid": "rp-3", "name": "ironic-node-1"}]
+    inventories = {"rp-1": {"VCPU": {"total": 8, "reserved": 2, "allocation_ratio": 1.0}},
+                   "rp-2": {"VCPU": {"total": 32, "reserved": 0, "allocation_ratio": 4.0}}}
 
-    def get_inventory(name, resource_provider):
-        assert name == "VCPU"
-        if resource_provider not in inventories:
-            raise exceptions.ResourceNotFound("no VCPU")
-        return inventories[resource_provider]
+    def placement_get(path, microversion=None):
+        calls["placement"] += 1
+        if placement_fail:
+            return _Response(503, {"errors": [{"detail": "placement down"}]})
+        if path == "/resource_providers":
+            return _Response(200, {"resource_providers": providers})
+        uuid = path.split("/")[2]
+        if path.endswith("/inventories"):
+            return _Response(200, {"inventories": inventories.get(uuid, {})})
+        return _Response(200, {"usages": {}})
 
-    flavors = {"f-old": NS(name="m1.small", vcpus=1, ram=2048, disk=20)}
-
-    def get_flavor(fid):
-        calls["get_flavor"].append(fid)
-        if fid not in flavors:
-            raise exceptions.ResourceNotFound("gone")
-        return flavors[fid]
+    def flavors(**query):
+        calls["flavors"] += 1
+        return [_Res(id="f-old", name="m1.small", vcpus=1, ram=2048, disk=20)]
 
     embedded = {"original_name": "m1.large", "vcpus": 4, "ram": 8192, "disk": 80}
 
@@ -66,7 +96,7 @@ def fake_conn(projects_fail=False, placement_fail=False):
             _server("s1", "web-1", embedded, hv="c1.example.com"),
             _server("s2", "web-2", embedded, hv="c1.example.com"),     # 8 vCPUs > limit 6
             _server("s3", "db-1", {"id": "f-old"}, hv=None, host="c2"),  # matched via the single hv on c2
-            _server("s4", "db-2", {"id": "f-old"}, hv="c2.example.com"),  # cached flavor lookup
+            _server("s4", "db-2", {"id": "f-old"}, hv="c2.example.com"),
             _server("s5", "gone", {"id": "f-deleted"}, hv="c4.example.com"),
             _server("s6", "never", embedded, status="ERROR"),            # unplaced
         ]
@@ -76,19 +106,22 @@ def fake_conn(projects_fail=False, placement_fail=False):
             raise exceptions.SDKException("403")
         return [NS(id="p1", name="web-team")]
 
-    def resource_providers():
-        if placement_fail:
-            raise exceptions.SDKException("placement down")
-        return providers
-
     conn = NS(
         identity=NS(projects=projects),
-        compute=NS(hypervisors=lambda details: hypervisors, servers=servers, get_flavor=get_flavor,
-                   aggregates=lambda: [NS(name="b-agg", availability_zone="nova", hosts=["c2", "c1", "ghost"]),
-                                       NS(name="a-agg", availability_zone=None, hosts=["c1"])]),
-        placement=NS(resource_providers=resource_providers, get_resource_provider_inventory=get_inventory),
+        compute=NS(hypervisors=lambda **query: hypervisors, servers=servers, flavors=flavors,
+                   get_flavor_access=lambda flavor_id: [],
+                   aggregates=lambda: [_Res(name="b-agg", availability_zone="nova", hosts=["c2", "c1", "ghost"]),
+                                       _Res(name="a-agg", availability_zone=None, hosts=["c1"])]),
+        placement=NS(get=placement_get),
     )
     return conn, calls
+
+
+def shared(conn):
+    """The shared datasets for a fake connection (the usage collection reads them)."""
+    from osviz.shared import SharedData
+
+    return SharedData(FakeClient(conn))
 
 
 def test_collect_matches_the_original_report():
@@ -96,7 +129,8 @@ def test_collect_matches_the_original_report():
 
     conn, calls = fake_conn()
     warnings = []
-    aggregates, unplaced = collect(conn, warnings.append)
+    aggregates, unplaced, fetched_at = collect(shared(conn), warnings.append)
+    assert fetched_at <= time.time()
 
     assert [a.name for a in aggregates] == ["a-agg", "b-agg", UNASSIGNED]
     assert aggregates[-1].synthetic and [h.name for h in aggregates[-1].hypervisors] == [
@@ -108,7 +142,7 @@ def test_collect_matches_the_original_report():
     assert (c2.vcpu_limit, c2.vcpus_used, c2.over_vcpu_limit) == (128.0, 2, False)
     assert [i.name for i in c2.instances] == ["db-1", "db-2"]
     assert c2.instances[0].flavor_name == "m1.small" and c2.instances[0].project_name == "web-team"
-    assert calls["get_flavor"] == ["f-old", "f-deleted"]  # f-old looked up once
+    assert calls["flavors"] == 1  # old clouds' flavour IDs: one flavour listing
     ironic = next(h for h in aggregates[-1].hypervisors if h.name == "ironic-node-1")
     assert ironic.vcpu_limit is None and not ironic.over_vcpu_limit
     c4 = aggregates[-1].hypervisors[0]
@@ -123,7 +157,7 @@ def test_collect_degrades_without_projects_or_placement():
 
     conn, _ = fake_conn(projects_fail=True, placement_fail=True)
     warnings = []
-    aggregates, _ = collect(conn, warnings.append)
+    aggregates, _, _ = collect(shared(conn), warnings.append)
     hvs = {h.name: h for a in aggregates for h in a.hypervisors}
     assert all(h.vcpu_limit is None for h in hvs.values())
     assert hvs["c1.example.com"].instances[0].project_name == ""
@@ -176,6 +210,12 @@ def test_cache_expiry_and_cloud_mismatch(backend):
     data["collected_at"] -= 16 * 60
     json.dump(data, open(path, "w"))
     b.snapshot()
+    assert calls["servers"] == 1  # rebuilt from the shared datasets, which are still fresh
+    _age_shared(16 * 60)
+    data = json.load(open(path))
+    data["collected_at"] -= 16 * 60
+    json.dump(data, open(path, "w"))
+    b.snapshot()
     assert calls["servers"] == 2  # expired
 
     b.ttl_minutes = 0  # never expires
@@ -186,8 +226,23 @@ def test_cache_expiry_and_cloud_mismatch(backend):
 
     data["cloud"] = "other"
     json.dump(data, open(path, "w"))
+    _age_shared(16 * 60)
+    b.ttl_minutes = 15
     b.snapshot()
     assert calls["servers"] == 3  # cache for another cloud is ignored
+
+
+def _age_shared(seconds):
+    """Make every shared dataset look ``seconds`` older."""
+    from osviz.shared import default_cache_dir
+
+    directory = default_cache_dir()
+    for name in os.listdir(directory):
+        if name.startswith("shared-") and name.endswith(".json"):
+            path = os.path.join(directory, name)
+            data = json.load(open(path))
+            data["fetched_at"] -= seconds
+            json.dump(data, open(path, "w"))
 
 
 def test_unreadable_cache_is_ignored(backend):

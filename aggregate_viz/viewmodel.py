@@ -211,6 +211,7 @@ def build(inventory):
     usage_known = any(hv.get("vcpus") is not None for hv in hypervisors)
     kernels_known = kernels is not None
     return {
+        "fetched_at": inventory.get("fetched_at"),
         "groups": groups,
         "multi": multi,
         "totals": {

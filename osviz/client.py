@@ -168,6 +168,13 @@ class Backend:
     def conn(self):
         return self.client.conn
 
+    @property
+    def shared(self):
+        """The cached datasets every tool shares (:class:`osviz.shared.SharedData`)."""
+        from .shared import for_client
+
+        return for_client(self.client)
+
     def reset(self):
         self.client.reset()
 

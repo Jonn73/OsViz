@@ -3,6 +3,7 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
+  <link rel="icon" type="image/svg+xml" href="{{ url_for('static', filename='logo.svg') }}">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{% if instance_id %}{{ (view and view.instance_name) or instance_id }} · Migration history{% else %}Migration Status{% endif %} · OpenStack Visualiser</title>
   <link rel="stylesheet" href="{{ url_for('static', filename='osviz.css') }}">

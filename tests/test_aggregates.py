@@ -108,7 +108,7 @@ def test_api_and_error(client):
     assert client.get("/aggregates/api/inventory").get_json()["microversion"] == "2.87"
 
     class Broken(MockBackend):
-        def inventory(self):
+        def inventory(self, **_):
             raise PermissionError("Policy doesn't allow os_compute_api:os-aggregates:index")
 
     r = create_app(backends={"aggregates": Broken()}, tools=["aggregates"]).test_client().get("/aggregates/")
@@ -124,7 +124,7 @@ class _Res:
         return self.kw
 
 
-def _backend(microversion, services_exc=None):
+def _backend(monkeypatch, microversion, services_exc=None):
     pytest.importorskip("openstack")
     from aggregate_viz.backend import AggregateBackend
 
@@ -142,26 +142,26 @@ def _backend(microversion, services_exc=None):
 
     b = AggregateBackend(FakeClient(NS(compute=NS(aggregates=lambda: [_Res(id=1, name="a", hosts=["c1"])],
                                                   hypervisors=hypervisors, services=services))))
-    b.hypervisor_microversion = lambda: microversion
+    monkeypatch.setattr("osviz.shared.hypervisor_microversion", lambda conn: microversion)
     return b, calls
 
 
-def test_backend_requests_usage_microversion():
-    b, calls = _backend("2.87")
+def test_backend_requests_usage_microversion(monkeypatch):
+    b, calls = _backend(monkeypatch, "2.87")
     inv = b.inventory()
     assert calls["hypervisors"] == {"details": True, "microversion": "2.87", "with_servers": True}
     assert calls["services"] == {"binary": "nova-compute"}
     assert inv["aggregates"][0]["name"] == "a" and inv["warnings"] == []
 
 
-def test_backend_old_nova_skips_with_servers():
-    b, calls = _backend("2.40")
+def test_backend_old_nova_skips_with_servers(monkeypatch):
+    b, calls = _backend(monkeypatch, "2.40")
     b.inventory()
     assert calls["hypervisors"] == {"details": True, "microversion": "2.40"}
 
 
-def test_backend_services_failure_is_a_warning():
-    b, _ = _backend("2.87", services_exc=PermissionError("403"))
+def test_backend_services_failure_is_a_warning(monkeypatch):
+    b, _ = _backend(monkeypatch, "2.87", services_exc=PermissionError("403"))
     inv = b.inventory()
     assert inv["services"] == [] and "Compute services unavailable" in inv["warnings"][0]
 

@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" role="img" aria-labelledby="osviz-logo-title">
+  <title id="osviz-logo-title">OpenStack Visualiser</title>
+  <style>
+    .stack { stroke: #da1a32; }
+    .glass { stroke: #1f2933; }
+    .halo { stroke: #fff; fill: #fff; }
+    .lens { fill: #fff; fill-opacity: .55; }
+    @media (prefers-color-scheme: dark) {
+      .glass { stroke: #e6edf3; }
+      .halo { stroke: #0d1117; fill: #0d1117; }
+      .lens { fill: #0d1117; }
+    }
+  </style>
+  <!-- The OpenStack mark: a rounded square in three bands -->
+  <g class="stack" fill="none" stroke-width="8">
+    <path d="M6 18V14a8 8 0 0 1 8-8h24a8 8 0 0 1 8 8v4"/>
+    <path d="M6 22v8M46 22v8"/>
+    <path d="M6 34v4a8 8 0 0 0 8 8h24a8 8 0 0 0 8-8v-4"/>
+  </g>
+  <!-- Magnifying glass over the bottom-right corner -->
+  <circle class="halo" cx="42" cy="42" r="14.5" stroke-width="4"/>
+  <path class="halo" d="M51.5 51.5 60 60" stroke-width="12" stroke-linecap="round"/>
+  <circle class="lens" cx="42" cy="42" r="12"/>
+  <g class="glass" fill="none" stroke-linecap="round">
+    <circle cx="42" cy="42" r="12" stroke-width="4.5"/>
+    <path d="M51.5 51.5 59.5 59.5" stroke-width="7"/>
+    <path d="M35.5 38a7.5 7.5 0 0 1 5-5" stroke-width="2.5" stroke-opacity=".5"/>
+  </g>
+</svg>

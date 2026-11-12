@@ -406,9 +406,9 @@ local runs:
 | `OSVIZ_REGION`          | Region name                                         |
 | `OSVIZ_TOOLS`           | Comma-separated tools to enable, e.g. `octavia` (default: all) |
 | `OSVIZ_HORIZON_URL`     | Horizon base URL, e.g. `https://horizon.example.com/dashboard`; links resources to Horizon |
-| `OSVIZ_USAGE_CACHE_MINUTES` | How long the usage tool reuses collected data (default 15; `0` = until refreshed) |
+| `OSVIZ_CACHE_MINUTES`   | How long the [shared OpenStack data](#shared-openstack-data) and the usage snapshot are reused (default 15; `0` = until refreshed). `OSVIZ_USAGE_CACHE_MINUTES` is read when it is unset |
 | `OSVIZ_SEARCH_CACHE_MINUTES` | How long an instance search result is kept for its CSV export (default 10; `0` = off) |
-| `OSVIZ_CACHE_DIR`       | Where the usage cache and instance search results live (default: systemd `CacheDirectory`, else `~/.cache/osviz`) |
+| `OSVIZ_CACHE_DIR`       | Where the shared OpenStack data, the usage snapshot, SNMP answers and instance search results live (default: systemd `CacheDirectory`, else `~/.cache/osviz`) |
 | `OSVIZ_OPENSEARCH_CONFIG` | The log search tool's settings file (default `/etc/osviz/opensearch.yaml`) |
 | `OSVIZ_SNMP_CONFIG`     | The SNMP settings for the hypervisors' [kernel versions](#kernel-versions-over-snmp) (default `/etc/osviz/snmp.yaml`) |
 | `OSVIZ_STATE_DIR`       | Where the permanent kernel version history lives (default: systemd `StateDirectory`, `/var/lib/osviz`, else `~/.local/state/osviz`) |
@@ -418,6 +418,28 @@ local runs:
 
 `GET /healthz` returns `{"status": "ok", "tools": [...]}` with the enabled
 tools.
+
+### Shared OpenStack data
+
+The big listings are fetched once and shared by every tool and every gunicorn
+worker: hypervisors, host aggregates, compute services, every server in every
+project, Keystone projects, flavours (with their extra specs and the projects
+that may use private ones) and the Placement inventories. Each is kept in
+`/var/cache/osviz` for 15 minutes (`OSVIZ_CACHE_MINUTES`). The
+[Hypervisor usage](#hypervisor-usage) tool's background collection fetches all
+of them, and the Aggregate Capacity, Flavours and Resource Inventory tools
+(including a hypervisor's instance list) read them, so whichever tool asks
+first pays for the query and the others reuse its answer. While one worker
+fetches a listing, the others wait for its result instead of asking again.
+
+These pages show how old their data is: **OpenStack data from 4 min ago ·
+Refresh**. **Refresh** fetches the listings that page uses afresh, and every
+other tool then sees the new copy. A failed query is not cached: the page shows
+the error and the next load tries again.
+
+The SNMP answers behind the [kernel versions](#kernel-versions-over-snmp) are
+shared the same way, and the other tools (Octavia, Instance, Instance Search,
+Migrations, Log search) look up what they need live.
 
 ## Octavia Visualisation
 
@@ -554,7 +576,7 @@ cache_seconds: 600  # how long an answer is reused (failures: at most 60)
 
 Every hypervisor is asked at once from one socket, so a page load waits at
 most `timeout × (retries + 1)` seconds for SNMP, and answers are reused for
-`cache_seconds` (per gunicorn worker). Each agent must allow the community
+`cache_seconds` by every tool and gunicorn worker (in `/var/cache/osviz`). Each agent must allow the community
 to read `sysDescr` (with net-snmp, `rocommunity <community> <osviz host>`), and
 UDP port 161 must be open from the osviz host. Check one with:
 
@@ -691,8 +713,9 @@ Served at `/usage/`, with four views:
   scheduled or shelved-offloaded, grouped by state.
 
 Collecting the data lists every server in the cloud, which can take minutes.
-It runs **in the background**, and the result is cached for 15 minutes
-(`OSVIZ_USAGE_CACHE_MINUTES`):
+It runs **in the background**, fills the [shared OpenStack data](#shared-openstack-data)
+the other tools use (and reuses what they fetched), and the result is cached
+for 15 minutes (`OSVIZ_CACHE_MINUTES`):
 
 * With fresh data, pages load immediately.
 * Otherwise, any usage page, or **Refresh now**, starts a collection and shows

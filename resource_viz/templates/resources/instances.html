@@ -1,3 +1,4 @@
+{% from "osviz/_freshness.html" import freshness %}
 {% from "osviz/_copy.html" import copy_button, cli_lines %}
 {% from "osviz/_console.html" import console_link %}
 {% set instance_tool = osviz_tools | selectattr("slug", "equalto", "instance") | list %}
@@ -5,6 +6,7 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
+  <link rel="icon" type="image/svg+xml" href="{{ url_for('static', filename='logo.svg') }}">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{{ host }} instances · Resource Inventory · OpenStack Visualiser</title>
   <link rel="stylesheet" href="{{ url_for('static', filename='osviz.css') }}">
@@ -26,6 +28,7 @@
     {% if error %}<div class="alert">{{ error }}</div>{% endif %}
     {% if view %}
       {% for w in view.warnings %}<div class="alert alert-soft">{{ w }}</div>{% endfor %}
+      {{ freshness(view.fetched_at) }}
       <div class="cli-box">{{ cli_lines(view.cli) }}</div>
       <p class="totals">
         <span><strong>{{ view.rows|length }}</strong> instance{{ "" if view.rows|length == 1 else "s" }}</span>

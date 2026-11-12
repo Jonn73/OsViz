@@ -154,7 +154,7 @@ def test_errors_reset_the_connection():
     class Broken(MockBackend):
         resets = 0
 
-        def inventory(self):
+        def inventory(self, **_):
             raise RuntimeError("nova is down")
 
         def reset(self):
@@ -194,15 +194,15 @@ def _conn(calls, aggregates_fail=False, access_fail=(), projects_fail=False, ser
             raise RuntimeError("servers forbidden")
         # An SDK-like embedded flavour (2.47+: original_name, with the name copied into id), a plain
         # dict with only an ID (older clouds), and a server without a flavour.
-        return [NS(flavor=NS(original_name="m1.tiny", id="m1.tiny")), NS(flavor=NS(original_name="m1.tiny", id="m1.tiny")),
-                NS(flavor={"id": "2"}), NS(flavor=None)]
+        return [{"flavor": {"original_name": "m1.tiny", "id": "m1.tiny"}},
+                {"flavor": {"original_name": "m1.tiny", "id": "m1.tiny"}}, {"flavor": {"id": "2"}}, {"flavor": None}]
 
     def aggregates():
         if aggregates_fail:
             raise RuntimeError("forbidden")
         return [{"id": 1, "name": "a", "hosts": ["h1"], "metadata": {}}]
 
-    def hypervisors(details):
+    def hypervisors(**query):
         return [{"id": "x", "hypervisor_hostname": "h1.example.com", "service": {"host": "h1"}}]
 
     return NS(compute=NS(flavors=flavors, aggregates=aggregates, hypervisors=hypervisors,

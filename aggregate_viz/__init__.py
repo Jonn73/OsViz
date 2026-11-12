@@ -7,7 +7,9 @@ suite's shared OpenStack connection (see :mod:`osviz` for configuration).
 
 import logging
 
-from flask import Blueprint, jsonify, render_template
+from flask import Blueprint, jsonify, redirect, render_template, request
+
+from osviz import without_refresh
 
 from osviz.tools import Tool
 
@@ -16,10 +18,10 @@ from . import viewmodel
 log = logging.getLogger(__name__)
 
 
-def load(backend):
+def load(backend, refresh=False):
     """Return ``(inventory, error)``; failures reset the connection for the next try."""
     try:
-        return backend.inventory(), None
+        return backend.inventory(refresh=refresh), None
     except Exception as exc:  # noqa: BLE001 - surface any SDK/auth/policy failure to the user
         log.exception("Aggregate inventory failed")
         backend.reset()
@@ -32,7 +34,10 @@ def blueprint(backend):
 
     @bp.get("/")
     def index():
-        inventory, error = load(backend)
+        refresh = bool(request.args.get("refresh"))
+        inventory, error = load(backend, refresh)
+        if refresh and not error:
+            return redirect(without_refresh())
         view = viewmodel.build(inventory) if inventory else None
         return render_template("aggregates/index.html", view=view, error=error), 502 if error else 200
 

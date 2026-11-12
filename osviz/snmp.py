@@ -10,8 +10,12 @@ file, ``OSVIZ_SNMP_CONFIG`` (default ``/etc/osviz/snmp.yaml``, root:osviz
 0640, re-read when it changes; see ``deploy/snmp.yaml.example``). Without the
 file, or with no community in it, SNMP is off and nothing is queried.
 
-:class:`KernelProbe` caches each host's answer in memory (per worker) for
-``cache_seconds``, and a failure for at most :data:`ERROR_CACHE_SECONDS`.
+:class:`KernelProbe` caches each host's answer for ``cache_seconds``, and a
+failure for at most :data:`ERROR_CACHE_SECONDS`, in ``snmp-kernels.json`` in
+the cache directory (``OSVIZ_CACHE_DIR``; see :mod:`osviz.shared`), shared by
+every worker and tool: :meth:`KernelProbe.shared` is the one probe every
+tool uses, and a file lock lets one worker query while the others wait for
+its answers. An unusable directory falls back to memory per worker.
 On Linux, ``sysDescr.0`` is ``uname -a`` without the node name repeated:
 ``Linux <node> <release> <version> <machine>``; :func:`kernel_version`
 takes the release from it.
@@ -21,7 +25,9 @@ Every new answer is also added to the permanent kernel history
 each result carries that hypervisor's ``history``.
 """
 
+import contextlib
 import dataclasses
+import json
 import logging
 import os
 import random
@@ -35,6 +41,7 @@ log = logging.getLogger(__name__)
 DEFAULT_PATH = "/etc/osviz/snmp.yaml"
 SYS_DESCR = "1.3.6.1.2.1.1.1.0"
 ERROR_CACHE_SECONDS = 60
+CACHE_FILE = "snmp-kernels.json"
 # Which hypervisor field is the SNMP agent's address.
 ADDRESSES = ("host_ip", "hypervisor_hostname", "service_host")
 
@@ -306,17 +313,35 @@ class ConfigFile:
 
 
 class KernelProbe:
-    """Kernel versions of hypervisors over SNMP, cached per host."""
+    """Kernel versions of hypervisors over SNMP, cached per host in a file every worker and tool shares."""
 
-    def __init__(self, config_file=None, query=get_many, clock=time.monotonic, history=None, wall=time.time):
+    _shared = {}
+    _shared_lock = threading.Lock()
+
+    def __init__(self, config_file=None, query=get_many, clock=time.time, history=None, wall=time.time,
+                 cache_dir=None):
         from .kernel_history import KernelHistory
+        from .shared import default_cache_dir
 
         self.config_file = config_file if config_file is not None else ConfigFile()
         self.history = history if history is not None else KernelHistory()
         self.query, self.clock, self.wall = query, clock, wall
+        self.cache_path = os.path.join(cache_dir or default_cache_dir(), CACHE_FILE)
         self._lock = threading.Lock()
-        self._cache = {}       # address -> (expires, result)
-        self._config = None
+        self._memory = None    # {"key", "hosts": {address: [expires, result]}} when the file can't be used
+        self._memo = None      # (mtime_ns, data) of the last file read
+
+    @classmethod
+    def shared(cls):
+        """The probe every tool in this process uses (one per settings file, state and cache directory)."""
+        from .kernel_history import default_state_dir
+        from .shared import default_cache_dir
+
+        key = (os.environ.get("OSVIZ_SNMP_CONFIG") or DEFAULT_PATH, default_state_dir(), default_cache_dir())
+        with cls._shared_lock:
+            if key not in cls._shared:
+                cls._shared[key] = cls()
+            return cls._shared[key]
 
     def address(self, hv, config):
         """The address to query for one hypervisor (API-name dict), or None to skip it."""
@@ -360,20 +385,89 @@ class KernelProbe:
                             f"in {self.config_file.path}, the agents and the firewall.")
         return {"results": results, "warnings": warnings}
 
+    @staticmethod
+    def _key(config):
+        """Identifies the settings answers were obtained with, without storing the community."""
+        import hashlib
+
+        return hashlib.sha256(f"{config.community}\0{config.port}".encode()).hexdigest()
+
+    def _load(self, key):
+        """``{address: [expires, result]}`` cached for these settings."""
+        if self._memory is not None:
+            return dict(self._memory["hosts"]) if self._memory["key"] == key else {}
+        try:
+            mtime = os.stat(self.cache_path).st_mtime_ns
+            if self._memo and self._memo[0] == mtime:
+                data = self._memo[1]
+            else:
+                with open(self.cache_path, encoding="utf-8") as f:
+                    data = json.load(f)
+                self._memo = (mtime, data)
+            return dict(data.get("hosts") or {}) if data.get("key") == key else {}
+        except FileNotFoundError:
+            return {}
+        except (OSError, ValueError, AttributeError) as exc:
+            log.warning("Ignoring unreadable SNMP cache %s: %s", self.cache_path, exc)
+            return {}
+
+    def _store(self, key, hosts):
+        from .shared import write_json
+
+        if self._memory is None:
+            try:
+                write_json(self.cache_path, {"key": key, "hosts": hosts}, prefix=".snmp-")
+                return
+            except OSError as exc:
+                log.error("SNMP cache %s can't be written (%s); caching in memory", self.cache_path, exc)
+        self._memory = {"key": key, "hosts": hosts}
+
+    @contextlib.contextmanager
+    def _exclusive(self):
+        """This process's lock, plus the file lock shared with the other workers when it can be used."""
+        import fcntl
+
+        with self._lock:
+            lock = None
+            if self._memory is None:
+                try:
+                    os.makedirs(os.path.dirname(self.cache_path), exist_ok=True)
+                    lock = open(self.cache_path + ".lock", "a")
+                    fcntl.flock(lock, fcntl.LOCK_EX)
+                except OSError as exc:
+                    log.error("SNMP cache lock %s unusable (%s); caching in memory", self.cache_path, exc)
+                    if lock:
+                        lock.close()
+                    lock, self._memory = None, {"key": None, "hosts": {}}
+            try:
+                yield
+            finally:
+                if lock:
+                    lock.close()   # releases the flock
+
     def _answers(self, config, addresses):
         """``(results by address, the addresses just queried)``."""
-        now = self.clock()
-        with self._lock:
-            if config != self._config:
-                self._cache, self._config = {}, config
-            fresh = {a: r for a, (expires, r) in self._cache.items() if a in addresses and expires > now}
+        key = self._key(config)
+
+        def fresh_in(hosts):
+            now = self.clock()
+            return {a: r for a, (expires, r) in hosts.items() if a in addresses and expires > now}
+
+        fresh = fresh_in(self._load(key))
         missing = addresses - fresh.keys()
-        if missing:
-            started = time.monotonic()
-            replies = self.query(sorted(missing), SYS_DESCR, config.community, port=config.port,
-                                 timeout=config.timeout, retries=config.retries)
-            failed = 0
-            with self._lock:
+        if not missing:
+            return fresh, set()
+        with self._exclusive():
+            # Another worker may have asked while this one waited for the lock.
+            hosts = self._load(key)
+            fresh = fresh_in(hosts)
+            missing = addresses - fresh.keys()
+            if missing:
+                now = self.clock()
+                started = time.monotonic()
+                replies = self.query(sorted(missing), SYS_DESCR, config.community, port=config.port,
+                                     timeout=config.timeout, retries=config.retries)
+                failed = 0
                 for a in missing:
                     value = replies.get(a, SnmpError("no result"))
                     if isinstance(value, Exception):
@@ -383,8 +477,10 @@ class KernelProbe:
                     else:
                         result = {"sys_descr": value, "kernel": kernel_version(value), "error": None}
                         ttl = config.cache_seconds
-                    self._cache[a] = (now + ttl, result)
+                    hosts[a] = [now + ttl, result]
                     fresh[a] = result
-            log.info("SNMP sysDescr from %d host(s) in %.2f s, %d failed",
-                     len(missing), time.monotonic() - started, failed)
+                now = self.clock()
+                self._store(key, {a: v for a, v in hosts.items() if v[0] > now})
+                log.info("SNMP sysDescr from %d host(s) in %.2f s, %d failed",
+                         len(missing), time.monotonic() - started, failed)
         return fresh, missing

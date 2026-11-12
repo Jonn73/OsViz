@@ -1,3 +1,4 @@
+{% from "osviz/_freshness.html" import freshness %}
 {% from "osviz/_copy.html" import copy_button, cli_lines %}
 {% from "osviz/_console.html" import console_link %}
 {% macro bar(u, label) -%}
@@ -18,6 +19,7 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
+  <link rel="icon" type="image/svg+xml" href="{{ url_for('static', filename='logo.svg') }}">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Aggregate Capacity · OpenStack Visualiser</title>
   <link rel="stylesheet" href="{{ url_for('static', filename='osviz.css') }}">
@@ -45,6 +47,7 @@
     {% if error %}<div class="alert">{{ error }}</div>{% endif %}
     {% if view %}
       {% for w in view.warnings %}<div class="alert alert-soft">{{ w }}</div>{% endfor %}
+      {{ freshness(view.fetched_at) }}
       {% if not view.usage_known and view.totals.hypervisors %}
       <div class="alert alert-soft">Nova did not return vCPU, RAM or disk usage
         (hypervisor API microversion {{ view.microversion or "unknown" }}), so usage bars are not shown.</div>

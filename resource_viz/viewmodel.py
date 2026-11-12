@@ -162,6 +162,7 @@ def build(inventory, filter_text=""):
                for rc, t in sorted(totals.items(), key=lambda kv: (order.get(kv[0], len(order)), kv[0]))]
 
     return {
+        "fetched_at": inventory.get("fetched_at"),
         "cells": cells,
         "filter": filter_text or "",
         "shown": sum(1 for c in cells if c["shown"]),
@@ -206,5 +207,6 @@ def instances(listing):
     for r in rows:
         counts[r["status"]] = counts.get(r["status"], 0) + 1
     return {"host": listing.get("host"), "rows": rows, "warnings": list(listing.get("warnings") or []),
+            "fetched_at": listing.get("fetched_at"),
             "statuses": sorted(counts.items()),
             "cli": [cli("server", "list", "--all-projects", "--host", listing.get("host"))]}

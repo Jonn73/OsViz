@@ -13,8 +13,10 @@ and results are cached in a file shared by all workers (see
 starts a collection and returns a "collecting" page (HTTP 202) that polls
 ``/usage/collect-status`` and loads the real page when the data is ready.
 
-``OSVIZ_USAGE_CACHE_MINUTES``
-    How long collected data is reused (default 15; 0 = until refreshed).
+``OSVIZ_CACHE_MINUTES`` (or the older ``OSVIZ_USAGE_CACHE_MINUTES``)
+    How long collected data is reused (default 15; 0 = until refreshed). The
+    collection reads the OpenStack data every tool shares
+    (:mod:`osviz.shared`), so it also fills the other tools' cache.
 ``OSVIZ_CACHE_DIR``
     Where the cache file lives (default: systemd ``CacheDirectory``, else
     ``~/.cache/osviz``).
@@ -23,7 +25,6 @@ starts a collection and returns a "collecting" page (HTTP 202) that polls
 import collections
 import logging
 import math
-import os
 import time
 
 from flask import Blueprint, abort, jsonify, redirect, render_template, request, url_for
@@ -277,10 +278,11 @@ def blueprint(backend):
 
 
 def _make_backend(client):
-    from .backend import DEFAULT_TTL_MINUTES, UsageBackend
+    from osviz.shared import ttl_minutes
 
-    ttl = float(os.environ.get("OSVIZ_USAGE_CACHE_MINUTES") or DEFAULT_TTL_MINUTES)
-    return UsageBackend(client, ttl_minutes=ttl)
+    from .backend import UsageBackend
+
+    return UsageBackend(client, ttl_minutes=ttl_minutes())
 
 
 def _make_mock():

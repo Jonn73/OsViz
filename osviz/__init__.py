@@ -33,6 +33,14 @@ Configuration (environment variables, shared by all tools):
     Where the permanent kernel version history is kept (default: systemd's
     ``$STATE_DIRECTORY``, else ``~/.local/state/osviz``; see
     :mod:`osviz.kernel_history`).
+``OSVIZ_CACHE_MINUTES``
+    How long the OpenStack data every tool shares (hypervisors, aggregates,
+    servers, flavours, Placement; see :mod:`osviz.shared`) and the usage
+    snapshot are reused (default 15; 0 = until refreshed). The older
+    ``OSVIZ_USAGE_CACHE_MINUTES`` is read when it is unset.
+``OSVIZ_CACHE_DIR``
+    Where those caches and the SNMP answers are kept (default: systemd's
+    ``$CACHE_DIRECTORY``, else ``~/.cache/osviz``).
 """
 
 import logging
@@ -45,6 +53,46 @@ from . import apilog, console as console_mod, tools as tool_registry
 from .client import OpenStackClient
 
 log = logging.getLogger(__name__)
+
+
+def data_age(ts, now=None):
+    """``(UTC time text, "N min ago")`` of an epoch timestamp, for "data from ..." lines."""
+    import datetime
+    import time
+
+    if not ts:
+        return None, None
+    seconds = max((now or time.time()) - ts, 0)
+    if seconds < 60:
+        ago = "just now"
+    elif seconds < 3600:
+        ago = f"{int(seconds // 60)} min ago"
+    else:
+        ago = f"{int(seconds // 3600)} h {int(seconds % 3600 // 60)} min ago"
+    when = datetime.datetime.fromtimestamp(ts, datetime.timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
+    return when, ago
+
+
+def refresh_url():
+    """The current URL with ``refresh=1``: fetch the shared OpenStack data afresh."""
+    from urllib.parse import urlencode
+
+    from flask import request
+
+    args = request.args.to_dict(flat=False)
+    args["refresh"] = ["1"]
+    return f"{request.script_root}{request.path}?{urlencode(args, doseq=True)}"
+
+
+def without_refresh():
+    """The current URL without ``refresh``: where a refresh redirects once done."""
+    from urllib.parse import urlencode
+
+    from flask import request
+
+    args = {k: v for k, v in request.args.to_dict(flat=False).items() if k != "refresh"}
+    query = urlencode(args, doseq=True)
+    return f"{request.script_root}{request.path}" + (f"?{query}" if query else "")
 
 
 def mock_delay():
@@ -122,6 +170,8 @@ def create_app(backends=None, mock=None, tools=None, console=None):
         app.register_blueprint(console_mod.blueprint(console), url_prefix="/console")
     # A Jinja global, not only a context variable, so macros imported without context see it.
     app.jinja_env.globals["osviz_console"] = console is not None
+    app.jinja_env.globals["osviz_data_age"] = data_age
+    app.jinja_env.globals["osviz_refresh_url"] = refresh_url
 
     @app.context_processor
     def suite_context():

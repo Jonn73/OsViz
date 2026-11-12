@@ -2,7 +2,7 @@
    It also loads the suite-wide loading overlay (static/loading.js) and the console icons'
    popup handler (static/console.js). #}
 <nav class="suite-nav" aria-label="OpenStack Visualiser tools">
-  <a class="suite-home" href="{{ url_for('portal') }}"{% if request.endpoint == 'portal' %} aria-current="page"{% endif %}>OpenStack Visualiser</a>
+  <a class="suite-home" href="{{ url_for('portal') }}"{% if request.endpoint == 'portal' %} aria-current="page"{% endif %}><img class="suite-logo" src="{{ url_for('static', filename='logo.svg') }}" alt="" width="22" height="22">OpenStack Visualiser</a>
   {% for t in osviz_tools %}
   <a href="{{ url_for(t.slug ~ '.index') }}" data-loading="{{ t.loading }}"{% if request.blueprint == t.slug %} aria-current="page"{% endif %}>{{ t.nav }}</a>
   {% endfor %}

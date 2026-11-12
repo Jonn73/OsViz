@@ -1,8 +1,11 @@
 """Collect hypervisor usage from Nova, Placement and Keystone, with a shared file cache.
 
 Collecting means listing every server in every project, every hypervisor and
-its Placement VCPU inventory, so a large cloud takes a while. Results are
-cached in a JSON file (shared by all gunicorn workers, kept across restarts)
+its Placement VCPU inventory, so a large cloud takes a while. The raw
+listings are the datasets every tool shares (:mod:`osviz.shared`), so a
+collection also fills the cache the aggregates, flavours and resource tools
+read, and reuses what they fetched. The snapshot built from them is cached
+in a JSON file (shared by all gunicorn workers, kept across restarts)
 for ``ttl_minutes``, and a file lock makes sure only one worker queries
 OpenStack at a time while the others wait for its result. If the cache
 directory isn't writable, each worker caches in memory instead and the pages
@@ -24,9 +27,8 @@ import tempfile
 import threading
 import time
 
-from openstack import exceptions
-
 from osviz.client import Backend
+from osviz.shared import cache_problem, default_cache_dir  # noqa: F401 - re-exported
 
 from .model import UNASSIGNED, Aggregate, Hypervisor, Instance, Snapshot, assign_slugs, slugify
 
@@ -50,19 +52,12 @@ def _attr(obj, key):
 # ---------------------------------------------------------------------------
 
 
-def load_project_names(conn, warn) -> dict[str, str]:
-    try:
-        return {p.id: p.name for p in conn.identity.projects()}
-    except exceptions.SDKException as e:
-        warn(f"Could not list projects, so project names are blank: {e}")
-        return {}
-
-
-def flavor_details(conn, server_flavor, cache: dict):
+def flavor_details(server_flavor, flavors: dict):
     """Return (name, vcpus, ram_mb, disk_gb) for a server's flavor.
 
     Compute API >= 2.47 embeds the flavor in the server record. Older clouds
-    only return a flavor ID, which is looked up (and may have been deleted).
+    only return a flavor ID, which is looked up in ``flavors`` (id -> flavour
+    dict; it may have been deleted).
     """
     # Only embedded flavors carry original_name. Don't test id (the SDK copies
     # original_name into it) or vcpus (it defaults missing numbers to 0).
@@ -78,45 +73,35 @@ def flavor_details(conn, server_flavor, cache: dict):
     flavor_id = _attr(server_flavor, "id")
     if not flavor_id:
         return ("unknown", None, None, None)
-    if flavor_id not in cache:
-        try:
-            cache[flavor_id] = conn.compute.get_flavor(flavor_id)
-        except exceptions.ResourceNotFound:
-            cache[flavor_id] = None
-    flavor = cache[flavor_id]
+    flavor = flavors.get(str(flavor_id))
     if flavor is None:
         return (f"{flavor_id} (deleted)", None, None, None)
-    return (flavor.name, flavor.vcpus, flavor.ram, flavor.disk)
+    return (flavor.get("name"), flavor.get("vcpus"), flavor.get("ram"), flavor.get("disk"))
 
 
-def load_vcpu_inventory(conn, hypervisors: list[tuple[str, Hypervisor]], warn) -> None:
+def load_vcpu_inventory(providers, hypervisors: list[tuple[str, Hypervisor]], warn) -> None:
     """Set each hypervisor's physical vCPUs and allocation ratio from Placement.
 
-    hypervisors is [(hypervisor id, Hypervisor)]. Nova names each compute
-    node's resource provider after the hypervisor and gives it the same UUID.
-    Failures only lose the oversubscription highlighting.
+    providers is the shared ``placement`` dataset; hypervisors is
+    [(hypervisor id, Hypervisor)]. Nova names each compute node's resource
+    provider after the hypervisor and gives it the same UUID. Failures only
+    lose the oversubscription highlighting.
     """
-    try:
-        providers = list(conn.placement.resource_providers())
-    except exceptions.SDKException as e:
-        warn(f"Could not list Placement resource providers, so vCPU limits aren't shown: {e}")
-        return
-    by_id = {rp.id: rp for rp in providers}
-    by_name = {rp.name: rp for rp in providers}
+    by_id = {rp["uuid"]: rp for rp in providers}
+    by_name = {rp["name"]: rp for rp in providers}
     for hv_id, hv in hypervisors:
-        rp = by_id.get(hv_id) or by_name.get(hv.name)
+        rp = by_id.get(str(hv_id)) or by_name.get(hv.name)
         if rp is None:
             warn(f"No Placement resource provider for hypervisor {hv.name!r}")
             continue
-        try:
-            inventory = conn.placement.get_resource_provider_inventory("VCPU", resource_provider=rp.id)
-        except exceptions.ResourceNotFound:
-            continue  # no VCPU inventory, e.g. an Ironic node
-        except exceptions.SDKException as e:
-            warn(f"Could not read the VCPU inventory of {hv.name!r}: {e}")
+        if rp.get("error"):
+            warn(f"Could not read the VCPU inventory of {hv.name!r}: {rp['error']}")
             continue
-        hv.vcpus_physical = (inventory.total or 0) - (inventory.reserved or 0)
-        hv.cpu_allocation_ratio = inventory.allocation_ratio
+        inventory = (rp.get("inventories") or {}).get("VCPU")
+        if not inventory:
+            continue  # no VCPU inventory, e.g. an Ironic node
+        hv.vcpus_physical = (inventory.get("total") or 0) - (inventory.get("reserved") or 0)
+        hv.cpu_allocation_ratio = inventory.get("allocation_ratio")
 
 
 def load_kernels(probe, hypervisors: list[tuple[dict, Hypervisor]], warn) -> None:
@@ -137,59 +122,87 @@ def load_kernels(probe, hypervisors: list[tuple[dict, Hypervisor]], warn) -> Non
             hv.kernel_error, hv.kernel_history = r.get("error"), list(r.get("history") or [])
 
 
-def collect(conn, warn, probe=None) -> tuple[list[Aggregate], list[Instance]]:
+def collect(shared, warn, probe=None, since=0.0) -> tuple[list[Aggregate], list[Instance], float]:
     """Gather hypervisors, their instances and aggregates (and kernel versions, with a ``probe``).
 
-    Returns the aggregates sorted by name (hypervisors not in any aggregate are
-    put in a trailing UNASSIGNED group) and the instances that could not be
-    matched to a hypervisor (e.g. never scheduled or shelved-offloaded).
+    ``shared`` is the :class:`osviz.shared.SharedData` every tool uses: each
+    dataset is fetched if the cached copy is stale or older than ``since``.
+    Returns the aggregates sorted by name (hypervisors not in any aggregate
+    are put in a trailing UNASSIGNED group), the instances that could not be
+    matched to a hypervisor (e.g. never scheduled or shelved-offloaded), and
+    when the oldest dataset used was fetched.
     """
-    projects = load_project_names(conn, warn)
+    used = []
+
+    def get(name, optional=None):
+        try:
+            dataset = shared.get(name, since)
+        except Exception as e:  # noqa: BLE001 - optional datasets only lose some detail
+            if optional is None:
+                raise
+            warn(f"{optional}: {e}")
+            return None
+        used.append(dataset)
+        for w in dataset.warnings:
+            warn(w)
+        return dataset.value
+
+    projects = get("projects", "Could not list projects, so project names are blank") or {}
 
     hypervisors: dict[str, Hypervisor] = {}
     by_host: dict[str, list[Hypervisor]] = collections.defaultdict(list)
     with_ids: list[tuple[str, Hypervisor]] = []
     for_probe: list[tuple[dict, Hypervisor]] = []
-    for h in conn.compute.hypervisors(details=True):
-        host = (h.service_details or {}).get("host")
+    for h in get("hypervisors")["hypervisors"]:
+        service = h.get("service") or {}
+        host = service.get("host")
         hv = Hypervisor(
-            name=h.name,
+            name=h.get("hypervisor_hostname"),
             host=host,
-            hypervisor_type=h.hypervisor_type,
-            state=h.state,
-            status=h.status,
-            disabled_reason=(h.service_details or {}).get("disabled_reason"),
-            host_ip=_attr(h, "host_ip"),
+            hypervisor_type=h.get("hypervisor_type"),
+            state=h.get("state"),
+            status=h.get("status"),
+            disabled_reason=service.get("disabled_reason"),
+            host_ip=h.get("host_ip"),
         )
         hypervisors[hv.name] = hv
-        with_ids.append((h.id, hv))
-        for_probe.append(({"id": h.id, "hypervisor_hostname": h.name, "host_ip": hv.host_ip,
+        with_ids.append((h.get("id"), hv))
+        for_probe.append(({"id": h.get("id"), "hypervisor_hostname": hv.name, "host_ip": hv.host_ip,
                            "hypervisor_type": hv.hypervisor_type, "service": {"host": host}}, hv))
         if host:
             by_host[host].append(hv)
-    load_vcpu_inventory(conn, with_ids, warn)
+    providers = get("placement", "Could not list Placement resource providers, so vCPU limits aren't shown")
+    if providers is not None:
+        load_vcpu_inventory(providers, with_ids, warn)
     if probe is not None:
         load_kernels(probe, for_probe, warn)
 
-    flavor_cache: dict = {}
+    servers = get("servers")
+    flavors = {}
+    if any(not _attr(s.get("flavor"), "original_name") and _attr(s.get("flavor"), "id") for s in servers):
+        # Clouds before compute 2.47 only give the flavour's ID.
+        listed = get("flavors", "Could not list flavours, so some instances' sizes are unknown") or []
+        flavors = {str(f.get("id")): f for f in listed}
     unplaced: list[Instance] = []
-    for s in conn.compute.servers(details=True, all_projects=True):
-        flavor_name, vcpus, ram, disk = flavor_details(conn, s.flavor, flavor_cache)
+    for s in servers:
+        flavor_name, vcpus, ram, disk = flavor_details(s.get("flavor"), flavors)
+        project_id = s.get("tenant_id") or s.get("project_id") or ""
         instance = Instance(
-            id=s.id,
-            name=s.name or "",
-            status=s.status or "UNKNOWN",
+            id=s.get("id"),
+            name=s.get("name") or "",
+            status=s.get("status") or "UNKNOWN",
             flavor_name=flavor_name,
             vcpus=vcpus,
             ram_mb=ram,
             disk_gb=disk,
-            project_id=s.project_id or "",
-            project_name=projects.get(s.project_id, ""),
-            launched_at=s.launched_at,
+            project_id=project_id,
+            project_name=projects.get(project_id, ""),
+            launched_at=s.get("OS-SRV-USG:launched_at"),
         )
-        hv = hypervisors.get(s.hypervisor_hostname)
-        if hv is None and len(by_host.get(s.compute_host, [])) == 1:
-            hv = by_host[s.compute_host][0]
+        hv = hypervisors.get(s.get("OS-EXT-SRV-ATTR:hypervisor_hostname"))
+        compute_host = s.get("OS-EXT-SRV-ATTR:host")
+        if hv is None and len(by_host.get(compute_host, [])) == 1:
+            hv = by_host[compute_host][0]
         if hv is None:
             unplaced.append(instance)
         else:
@@ -204,15 +217,15 @@ def collect(conn, warn, probe=None) -> tuple[list[Aggregate], list[Instance]]:
 
     aggregates = []
     in_aggregate = set()
-    for agg in conn.compute.aggregates():
+    for agg in get("aggregates"):
         members = []
-        for host in agg.hosts or []:
+        for host in agg.get("hosts") or []:
             if host not in by_host:
-                warn(f"Aggregate {agg.name!r} lists host {host!r}, which has no hypervisor")
+                warn(f"Aggregate {agg.get('name')!r} lists host {host!r}, which has no hypervisor")
             members.extend(by_host.get(host, []))
         in_aggregate.update(hv.name for hv in members)
         members.sort(key=lambda hv: hv.name.lower())
-        aggregates.append(Aggregate(agg.name, agg.availability_zone, members))
+        aggregates.append(Aggregate(agg.get("name"), agg.get("availability_zone"), members))
     aggregates.sort(key=lambda a: a.name.lower())
 
     leftover = sorted(
@@ -222,52 +235,12 @@ def collect(conn, warn, probe=None) -> tuple[list[Aggregate], list[Instance]]:
     if leftover:
         aggregates.append(Aggregate(UNASSIGNED, None, leftover, synthetic=True))
 
-    return aggregates, unplaced
+    return aggregates, unplaced, min(d.fetched_at for d in used)
 
 
 # ---------------------------------------------------------------------------
 # Cache file
 # ---------------------------------------------------------------------------
-
-
-def default_cache_dir() -> str:
-    """OSVIZ_CACHE_DIR, systemd's CacheDirectory= ($CACHE_DIRECTORY), or ~/.cache/osviz."""
-    if os.environ.get("OSVIZ_CACHE_DIR"):
-        return os.environ["OSVIZ_CACHE_DIR"]
-    if os.environ.get("CACHE_DIRECTORY"):
-        return os.environ["CACHE_DIRECTORY"].split(":")[0]
-    base = os.environ.get("XDG_CACHE_HOME") or os.path.expanduser("~/.cache")
-    return os.path.join(base, "osviz")
-
-
-def cache_problem(directory) -> str | None:
-    """Why the cache directory can't be used by this process, or None.
-
-    The usual cause is running without the systemd unit's CacheDirectory=:
-    the cache then defaults to ~/.cache/osviz, and the osviz user's home
-    (/opt/osviz) is owned by root and read-only under ProtectSystem=strict.
-    """
-    import grp
-    import pwd
-
-    try:
-        os.makedirs(directory, exist_ok=True)
-        error = None if os.access(directory, os.W_OK | os.X_OK) else "not writable"
-    except OSError as e:
-        error = e.strerror or str(e)
-    if error is None:
-        return None
-    user = pwd.getpwuid(os.geteuid()).pw_name
-    groups = []
-    for gid in dict.fromkeys([os.getegid(), *os.getgroups()]):
-        try:
-            groups.append(grp.getgrgid(gid).gr_name)
-        except KeyError:
-            groups.append(str(gid))
-    return (f"Usage cache directory {directory} can't be used by user {user!r} "
-            f"(groups: {', '.join(groups)}): {error}. Each worker is caching in memory instead. "
-            f"Run under the osviz systemd unit (CacheDirectory=osviz creates /var/cache/osviz owned "
-            f"by the service user), or set OSVIZ_CACHE_DIR to a directory owned by {user!r}.")
 
 
 def save_cache(path, snapshot: Snapshot) -> None:
@@ -395,7 +368,7 @@ class UsageBackend(Backend):
         if probe is None:
             from osviz.snmp import KernelProbe
 
-            probe = KernelProbe()
+            probe = KernelProbe.shared()
         self.probe = probe
         self.cache_dir = cache_dir or default_cache_dir()
         self.ttl_minutes = ttl_minutes
@@ -464,21 +437,20 @@ class UsageBackend(Backend):
 
     # -- collection ----------------------------------------------------------
 
-    def _collect(self, cloud, region, extra_warnings=()) -> Snapshot:
-        warnings = []
+    def _collect(self, cloud, region, since=0.0, extra_warnings=()) -> Snapshot:
+        warnings = list(extra_warnings)
 
         def warn(msg):
-            log.warning("%s", msg)
-            warnings.append(msg)
+            if msg not in warnings:
+                log.warning("%s", msg)
+                warnings.append(msg)
 
         result = {}
         with self.timed("usage", lambda: f"{len(result.get('aggregates', []))} aggregate group(s)"):
-            collected_at = time.time()
-            result["aggregates"], unplaced = collect(self.conn, warn, self.probe)
+            result["aggregates"], unplaced, collected_at = collect(self.shared, warn, self.probe, since)
         aggregates = result["aggregates"]
         assign_slugs(aggregates)
-        return Snapshot(aggregates, unplaced, collected_at, cloud, region,
-                        warnings=[*extra_warnings, *warnings])
+        return Snapshot(aggregates, unplaced, collected_at, cloud, region, warnings=warnings)
 
     def _refresh(self, since) -> Snapshot:
         """Collect now (blocking) unless fresh data collected at or after ``since`` exists."""
@@ -489,7 +461,7 @@ class UsageBackend(Backend):
                 if (snap and (snap.cloud, snap.region) == (cloud, region) and self._fresh(snap)
                         and snap.collected_at >= since):
                     return snap
-                self._memory = self._collect(cloud, region, extra_warnings=[problem])
+                self._memory = self._collect(cloud, region, since, extra_warnings=[problem])
                 self._memory_error = None
                 return self._memory
         with _locked(path + ".lock"):
@@ -497,7 +469,7 @@ class UsageBackend(Backend):
             snap = self._read(path, cloud, region)
             if snap and self._fresh(snap) and snap.collected_at >= since:
                 return snap
-            snap = self._collect(cloud, region)
+            snap = self._collect(cloud, region, since)
             save_cache(path, snap)
             self._memo = None
             with contextlib.suppress(OSError):

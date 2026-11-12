@@ -221,7 +221,6 @@ def test_backend_adds_kernels():
                          hypervisors=lambda **q: [Res(id="h1", hypervisor_hostname="c1", host_ip="10.0.0.1")]))
     probe = KernelProbe(FakeConfig(parse({"community": "x"})), query=lambda hosts, *a, **kw: {"10.0.0.1": DESCR})
     b = AggregateBackend(FakeClient(conn), probe=probe)
-    b.hypervisor_microversion = lambda: "2.87"
     assert b.inventory()["kernels"]["h1"]["kernel"] == "6.8.0-48-generic"
     b.probe = KernelProbe(FakeConfig(None))
     assert b.inventory()["kernels"] is None
@@ -237,8 +236,8 @@ def test_page_shows_kernel_column():
 
 def test_page_without_snmp_has_no_kernel_column():
     class NoSnmp(MockBackend):
-        def inventory(self):
-            inv = super().inventory()
+        def inventory(self, **kw):
+            inv = super().inventory(**kw)
             inv["kernels"] = None
             return inv
 
