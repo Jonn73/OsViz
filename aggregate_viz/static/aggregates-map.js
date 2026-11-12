@@ -1,5 +1,6 @@
 // "Visualise": every hypervisor as a dot coloured by state, inside one large circle per
-// aggregate (plus the grey dashed "unassigned" group). A hypervisor in several aggregates is
+// aggregate (plus the grey dashed "unassigned" group). Circles aren't labelled: the legend beside
+// the map names them (each with its own colour and line style), and hovering either highlights both. A hypervisor in several aggregates is
 // pulled between them, so their circles overlap where they share hypervisors.
 //
 // The layout is a small position-based simulation, run once when the dialog first opens:
@@ -9,7 +10,12 @@
 (function () {
   "use strict";
   var SVG = "http://www.w3.org/2000/svg";
-  var HUES = 4;          // --agg-1..4 in aggregates.css; later aggregates are neutral, named by label
+  // Aggregates are told apart by the legend, so each gets its own stroke: 4 hues (--agg-1..4 in
+  // aggregates.css) x 3 line styles, in the page's order (largest first). Any beyond that are
+  // neutral; the legend and hovering still identify them.
+  var HUES = 4;
+  var DASHES = [null, [8, 5], [2, 4]];
+  var SYNTHETIC_DASH = [6, 4];
 
   function el(name, attrs, parent) {
     var node = document.createElementNS(SVG, name);
@@ -25,9 +31,18 @@
   }
 
   function compute(data) {
-    var groups = data.aggregates.map(function (a, i) {
-      var hue = a.synthetic ? null : (i < HUES ? "var(--agg-" + (i + 1) + ")" : null);
-      return { id: a.id, name: a.name, synthetic: a.synthetic, count: a.count, hue: hue, members: [], regions: [] };
+    var real = 0;
+    var groups = data.aggregates.map(function (a) {
+      var hue = null, dash = a.synthetic ? SYNTHETIC_DASH : null;
+      if (!a.synthetic) {
+        if (real < HUES * DASHES.length) {
+          hue = "var(--agg-" + (real % HUES + 1) + ")";
+          dash = DASHES[Math.floor(real / HUES)];
+        }
+        real++;
+      }
+      return { id: a.id, name: a.name, synthetic: a.synthetic, count: a.count, hue: hue, dash: dash,
+               members: [], regions: [] };
     });
     var byId = {};
     groups.forEach(function (g) { byId[g.id] = g; });
@@ -165,7 +180,8 @@
   var data = JSON.parse(source.textContent);
   var canvas = dialog.querySelector(".map-canvas");
   var tip = dialog.querySelector(".map-tip");
-  var layout = null;
+  var legend = dialog.querySelector(".map-aggs ul");
+  var layout = null, svg = null;
 
   function bounds(l) {
     var b = { x0: Infinity, y0: Infinity, x1: -Infinity, y1: -Infinity };
@@ -198,12 +214,52 @@
 
   function hideTip() { tip.hidden = true; }
 
-  function highlight(svg, group) {
-    svg.classList.toggle("focusing", !!group);
-    svg.querySelectorAll(".hv").forEach(function (dot) {
-      dot.classList.toggle("lit", !!group && dot.__node.groups.indexOf(group) !== -1);
+  // One aggregate (circle, its hypervisors and its legend entry) stands out; null clears it.
+  function highlight(group) {
+    if (svg) {
+      svg.classList.toggle("focusing", !!group);
+      svg.querySelectorAll(".hv").forEach(function (dot) {
+        dot.classList.toggle("lit", !!group && dot.__node.groups.indexOf(group) !== -1);
+      });
+      svg.querySelectorAll(".agg").forEach(function (c) { c.classList.toggle("lit", c.__group === group); });
+    }
+    legend.querySelectorAll("li").forEach(function (li) { li.classList.toggle("lit", li.__group === group); });
+  }
+
+  function summary(g) {
+    return g.name + (g.synthetic ? " (not in any aggregate)" : "") + " — " + g.members.length +
+      " hypervisor" + (g.members.length === 1 ? "" : "s");
+  }
+
+  function paint(circle, g, scale) {
+    circle.setAttribute("class", "agg" + (g.synthetic ? " synthetic" : "") + (g.hue ? "" : " neutral"));
+    if (g.hue) circle.style.setProperty("--hue", g.hue);
+    if (g.dash) circle.setAttribute("stroke-dasharray", g.dash.map(function (v) { return v * scale; }).join(" "));
+  }
+
+  function buildLegend() {
+    legend.textContent = "";
+    layout.groups.forEach(function (g) {
+      var li = document.createElement("li");
+      li.__group = g;
+      li.tabIndex = 0;
+      li.title = summary(g);
+      var swatch = el("svg", { viewBox: "0 0 20 20", width: "20", height: "20", "aria-hidden": "true" }, li);
+      paint(el("circle", { cx: 10, cy: 10, r: 8 }, swatch), g, 0.5);
+      swatch.setAttribute("style", "--ring: 2px");
+      var name = document.createElement("span");
+      name.className = "name";
+      name.textContent = g.name;
+      var count = document.createElement("span");
+      count.className = "count";
+      count.textContent = g.members.length;
+      li.append(name, count);
+      li.addEventListener("pointerenter", function () { highlight(g); });
+      li.addEventListener("pointerleave", function () { highlight(null); });
+      li.addEventListener("focus", function () { highlight(g); });
+      li.addEventListener("blur", function () { highlight(null); });
+      legend.appendChild(li);
     });
-    svg.querySelectorAll(".agg").forEach(function (c) { c.classList.toggle("lit", c.__group === group); });
   }
 
   function open(m) {
@@ -213,50 +269,27 @@
   }
 
   function render() {
-    if (!layout) layout = compute(data);
+    if (!layout) {
+      layout = compute(data);
+      buildLegend();
+    }
     canvas.textContent = "";
     var b = bounds(layout);
     var margin = layout.r * 2 + 24;
     var w = b.x1 - b.x0 + margin * 2, h = b.y1 - b.y0 + margin * 2;
-    var svg = el("svg", { viewBox: [b.x0 - margin, b.y0 - margin, w, h].join(" "), role: "img",
-                          "aria-label": "Hypervisors grouped by aggregate" }, canvas);
+    svg = el("svg", { viewBox: [b.x0 - margin, b.y0 - margin, w, h].join(" "), role: "img",
+                      "aria-label": "Hypervisors grouped by aggregate; see the legend" }, canvas);
     var px = canvas.clientWidth && canvas.clientHeight
       ? Math.max(w / canvas.clientWidth, h / canvas.clientHeight) : 1;   // viewBox units per pixel
-    var font = 12 * px;
 
     var circleLayer = el("g", {}, svg);
     var dotLayer = el("g", {}, svg);
-    var labelLayer = el("g", {}, svg);
     layout.groups.slice().sort(function (a, c) { return c.r - a.r; }).forEach(function (g) {
-      var c = el("circle", { cx: g.cx, cy: g.cy, r: g.r, "class": "agg" + (g.synthetic ? " synthetic" : "") +
-                             (g.hue ? "" : " neutral") }, circleLayer);
-      if (g.hue) c.style.setProperty("--hue", g.hue);
+      var c = el("circle", { cx: g.cx, cy: g.cy, r: g.r }, circleLayer);
+      paint(c, g, px);
       c.__group = g;
-      c.addEventListener("pointermove", function (ev) {
-        showTip(g.name + (g.synthetic ? " (not in any aggregate)" : "") + " — " + g.members.length +
-                " hypervisor" + (g.members.length === 1 ? "" : "s"), ev);
-        highlight(svg, g);
-      });
-      c.addEventListener("pointerleave", function () { hideTip(); highlight(svg, null); });
-    });
-
-    // Labels above each circle, nudged up when they would collide.
-    var placed = [];
-    layout.groups.slice().sort(function (a, c) { return (a.cy - a.r) - (c.cy - c.r); }).forEach(function (g) {
-      var text = g.name + " (" + g.members.length + ")";
-      var width = text.length * font * 0.6, height = font * 1.3;
-      var x = g.cx, y = g.cy - g.r - font * 0.5;
-      for (var tries = 0; tries < 20; tries++) {
-        var clash = placed.some(function (p) {
-          return Math.abs(p.x - x) < (p.w + width) / 2 && Math.abs(p.y - y) < height;
-        });
-        if (!clash) break;
-        y -= height;
-      }
-      placed.push({ x: x, y: y, w: width });
-      var label = el("text", { x: x, y: y, "class": "agg-label" + (g.synthetic ? " synthetic" : ""),
-                               "font-size": font, "text-anchor": "middle" }, labelLayer);
-      label.textContent = text;
+      c.addEventListener("pointermove", function (ev) { showTip(summary(g), ev); highlight(g); });
+      c.addEventListener("pointerleave", function () { hideTip(); highlight(null); });
     });
 
     layout.nodes.forEach(function (m) {

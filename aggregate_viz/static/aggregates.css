@@ -176,15 +176,26 @@ td.u .usage-text { grid-column: 1; }
 .map-dot.st-ok { --c: var(--ok); } .map-dot.st-warn { --c: var(--warn); } .map-dot.st-bad { --c: var(--bad); }
 .map-dot.multi { background: transparent; box-shadow: inset 0 0 0 2px var(--text); }
 .map-hint { margin: 0; padding: 0 16px 8px; font-size: 12px; color: var(--muted); }
-.map-canvas { flex: 1; min-height: 0; border-top: 1px solid var(--border); background: var(--bg); }
+.map-body { flex: 1; min-height: 0; display: flex; border-top: 1px solid var(--border); }
+.map-canvas { flex: 1; min-width: 0; min-height: 0; background: var(--bg); }
+.map-aggs { width: 230px; flex: none; overflow: auto; padding: 10px 12px; border-left: 1px solid var(--border); }
+.map-aggs h3 { margin: 0 0 6px; font-size: 13px; }
+.map-aggs ul { margin: 0; padding: 0; list-style: none; }
+.map-aggs li { display: flex; align-items: center; gap: 8px; padding: 3px 4px; border-radius: 4px;
+  font-size: 13px; cursor: default; outline: none; }
+.map-aggs li svg { flex: none; overflow: visible; }
+.map-aggs li .name { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.map-aggs li .count { color: var(--muted); font-variant-numeric: tabular-nums; }
+.map-aggs li.lit, .map-aggs li:focus-visible { background: var(--surface-2); }
+@media (max-width: 700px) {
+  .map-body { flex-direction: column; }
+  .map-aggs { width: auto; max-height: 30%; border-left: 0; border-top: 1px solid var(--border); }
+}
 .map-canvas svg { display: block; width: 100%; height: 100%; }
-.map-canvas .agg { fill: var(--hue); fill-opacity: .1; stroke: var(--hue); stroke-width: var(--ring); }
-.map-canvas .agg.neutral { --hue: var(--muted); }
-.map-canvas .agg.synthetic { fill: var(--special); fill-opacity: .5; stroke-dasharray: 6 4; }
-.map-canvas .agg.lit { fill-opacity: .22; stroke-width: calc(var(--ring) * 2); }
-.map-canvas .agg-label { fill: var(--text); font-weight: 600; paint-order: stroke;
-  stroke: var(--bg); stroke-width: 3px; stroke-linejoin: round; pointer-events: none; }
-.map-canvas .agg-label.synthetic { fill: var(--muted); font-style: italic; }
+.map-dialog .agg { fill: var(--hue); fill-opacity: .1; stroke: var(--hue); stroke-width: var(--ring); }
+.map-dialog .agg.neutral { --hue: var(--muted); }
+.map-dialog .agg.synthetic { fill: var(--special); fill-opacity: .5; }
+.map-dialog .agg.lit { fill-opacity: .22; stroke-width: calc(var(--ring) * 2); }
 .map-canvas .hv { cursor: pointer; outline: none; }
 .map-canvas .hv .hit { fill: transparent; }
 .map-canvas .hv .mark { fill: var(--c); stroke: var(--surface); stroke-width: var(--ring); }
@@ -204,3 +215,4 @@ td.u .usage-text { grid-column: 1; }
   .agg-detail { padding: 12px; }
   .filter { min-width: 0; flex: 1 1 100%; }
 }
+.map-aggs .agg { fill-opacity: .22; }

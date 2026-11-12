@@ -203,8 +203,10 @@ sub-path.
   rigid sunflower "regions", then simulates regions: pulled to each group's circle (approximate minimal
   enclosing circle), pushed (capped) out of circles of groups they aren't in, collisions; the pull never
   fades, so impossible overlaps settle instead of inflating. Dots coloured by status (`--ok/--warn/--bad`),
-  multi-aggregate dots ringed, the first 4 aggregates hued `--agg-1..4` (non-status slots of the
-  reference categorical palette), the rest neutral; every circle is labelled. Clicking a dot calls
+  multi-aggregate dots ringed. Circles are unlabelled; the `.map-aggs` legend (built once, in page
+  order) names them: aggregates get `--agg-1..4` (non-status slots of the reference categorical
+  palette) x `DASHES` (solid, dashed, dotted), 12 styles, the rest neutral; unassigned grey dashed.
+  Hovering/focusing a legend entry or circle calls `highlight(group)` (circle, its dots, its entry). Clicking a dot calls
   `openAt()`. `test_map_layout_puts_each_dot_in_exactly_its_circles` runs the layout with the optional
   `py_mini_racer` (skipped without it).
 

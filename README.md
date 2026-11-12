@@ -532,10 +532,13 @@ which is always last.
   to several aggregates. Each aggregate name opens that aggregate at that
   hypervisor. The **N in several aggregates** button at the top jumps to it.
 * **Visualise** draws every hypervisor as a dot coloured by state, inside one
-  large circle per aggregate (the unassigned group is grey and dashed).
+  large circle per aggregate (the unassigned group is grey and dashed). The
+  circles aren't labelled: the **Aggregates** legend beside the map names each
+  one by its colour and line style, with its hypervisor count, and pointing at
+  a legend entry highlights that aggregate and its hypervisors.
   Hypervisors in several aggregates have a dark ring and sit where their
   aggregates' circles overlap, so shared hosts show up as overlaps. Point at a dot
-  or circle for details (a circle highlights its hypervisors); select a dot to
+  or circle for details (a circle highlights its hypervisors and legend entry); select a dot to
   open that hypervisor's row. If many aggregates all share hosts with each other,
   no set of circles can show it exactly, and some circles overlap without sharing
   a host.
