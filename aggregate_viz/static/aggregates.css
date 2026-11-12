@@ -150,8 +150,54 @@ td.u .usage-text { grid-column: 1; }
 .agg-links li { padding: 0; }
 .agg-links a { display: block; padding: 1px 6px; text-decoration: none; }
 .agg-links a:hover { text-decoration: underline; }
-.totals a { color: inherit; text-decoration: none; }
-.totals a:hover { text-decoration: underline; }
+.topbar-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.multi-button strong { color: inherit; }
+.multi { scroll-margin-top: 12px; }
+
+/* "Visualise": hypervisors grouped by aggregate (aggregates-map.js) */
+.map-dialog {
+  --agg-1: #2a78d6; --agg-2: #1baf7a; --agg-3: #e87ba4; --agg-4: #6250d6;
+  width: min(1200px, 96vw); height: min(900px, 92vh); max-width: none; max-height: none;
+  padding: 0; border: 1px solid var(--border); border-radius: 10px;
+  background: var(--surface); color: var(--text); box-shadow: var(--shadow);
+}
+@media (prefers-color-scheme: dark) {
+  .map-dialog { --agg-1: #3987e5; --agg-2: #199e70; --agg-3: #d55181; --agg-4: #9085e9; }
+}
+.map-dialog[open] { display: flex; flex-direction: column; }
+.map-dialog::backdrop { background: rgba(10, 15, 25, .45); }
+.map-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 20px; padding: 12px 16px 4px; }
+.map-head h2 { margin: 0; font-size: 16px; }
+.map-head .spacer { flex: 1; }
+.map-legend { display: flex; flex-wrap: wrap; gap: 4px 14px; margin: 0; padding: 0; list-style: none;
+  font-size: 12px; color: var(--muted); }
+.map-legend li { display: flex; align-items: center; gap: 6px; }
+.map-dot { width: 10px; height: 10px; border-radius: 50%; background: var(--c); display: inline-block; }
+.map-dot.st-ok { --c: var(--ok); } .map-dot.st-warn { --c: var(--warn); } .map-dot.st-bad { --c: var(--bad); }
+.map-dot.multi { background: transparent; box-shadow: inset 0 0 0 2px var(--text); }
+.map-hint { margin: 0; padding: 0 16px 8px; font-size: 12px; color: var(--muted); }
+.map-canvas { flex: 1; min-height: 0; border-top: 1px solid var(--border); background: var(--bg); }
+.map-canvas svg { display: block; width: 100%; height: 100%; }
+.map-canvas .agg { fill: var(--hue); fill-opacity: .1; stroke: var(--hue); stroke-width: var(--ring); }
+.map-canvas .agg.neutral { --hue: var(--muted); }
+.map-canvas .agg.synthetic { fill: var(--special); fill-opacity: .5; stroke-dasharray: 6 4; }
+.map-canvas .agg.lit { fill-opacity: .22; stroke-width: calc(var(--ring) * 2); }
+.map-canvas .agg-label { fill: var(--text); font-weight: 600; paint-order: stroke;
+  stroke: var(--bg); stroke-width: 3px; stroke-linejoin: round; pointer-events: none; }
+.map-canvas .agg-label.synthetic { fill: var(--muted); font-style: italic; }
+.map-canvas .hv { cursor: pointer; outline: none; }
+.map-canvas .hv .hit { fill: transparent; }
+.map-canvas .hv .mark { fill: var(--c); stroke: var(--surface); stroke-width: var(--ring); }
+.map-canvas .hv.st-ok { --c: var(--ok); } .map-canvas .hv.st-warn { --c: var(--warn); }
+.map-canvas .hv.st-bad { --c: var(--bad); } .map-canvas .hv.st-info { --c: var(--muted); }
+.map-canvas .hv.multi .mark { stroke: var(--text); stroke-width: var(--multi-ring); }
+.map-canvas .hv:hover .mark, .map-canvas .hv:focus-visible .mark { stroke: var(--accent); stroke-width: var(--multi-ring); }
+.map-canvas svg.focusing .hv:not(.lit) { opacity: .25; }
+.map-tip {
+  position: absolute; max-width: 360px; padding: 6px 10px; pointer-events: none;
+  background: var(--surface); border: 1px solid var(--border); border-radius: 6px; box-shadow: var(--shadow);
+  font-size: 12px; color: var(--text);
+}
 
 @media (max-width: 640px) {
   .topbar, main { padding-left: 16px; padding-right: 16px; }

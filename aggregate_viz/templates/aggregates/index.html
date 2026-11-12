@@ -35,12 +35,21 @@
       <span><strong>{{ view.totals.aggregates }}</strong> aggregates</span>
       <span><strong>{{ view.totals.hypervisors }}</strong> hypervisors</span>
       <span><strong>{{ view.totals.unassigned }}</strong> unassigned</span>
-      <span><a href="#multi"><strong>{{ view.totals.multi }}</strong> in several aggregates</a></span>
       <span class="{{ 't-bad' if view.totals.down else '' }}"><strong>{{ view.totals.down }}</strong> down</span>
       <span class="{{ 't-warn' if view.totals.disabled else '' }}"><strong>{{ view.totals.disabled }}</strong> disabled</span>
     </p>
     {% endif %}
-    <a class="button ghost" href="{{ url_for('aggregates.index') }}" data-loading="Querying Nova for aggregates, hypervisors and compute services…">Refresh</a>
+    <div class="topbar-actions">
+      {% if view %}
+      <a class="button ghost multi-button" href="#multi" title="List the hypervisors whose host is in more than one aggregate">
+        <strong>{{ view.totals.multi }}</strong> in several aggregates</a>
+      {% if view.map.hypervisors %}
+      <button type="button" class="map-button" data-open-map aria-haspopup="dialog" hidden
+              title="Every hypervisor as a circle inside its aggregates' circles">Visualise</button>
+      {% endif %}
+      {% endif %}
+      <a class="button ghost" href="{{ url_for('aggregates.index', refresh=1) }}" data-loading="Querying Nova for aggregates, hypervisors and compute services…">Refresh</a>
+    </div>
   </header>
 
   <main>
@@ -234,9 +243,31 @@
         <p class="empty">No hypervisor is in more than one aggregate.</p>
         {% endif %}
       </section>
+
+      {% if view.map.hypervisors %}
+      <dialog class="map-dialog" id="agg-map" aria-labelledby="agg-map-title">
+        <header class="map-head">
+          <h2 id="agg-map-title">Hypervisors by aggregate</h2>
+          <ul class="map-legend" aria-label="Legend">
+            <li><span class="map-dot st-ok"></span>Up &amp; enabled</li>
+            <li><span class="map-dot st-warn"></span>Disabled</li>
+            <li><span class="map-dot st-bad"></span>Down</li>
+            <li><span class="map-dot multi"></span>In several aggregates</li>
+          </ul>
+          <span class="spacer"></span>
+          <button type="button" class="ghost" data-close-map aria-label="Close">Close</button>
+        </header>
+        <p class="map-hint">Each dot is a hypervisor and each large circle an aggregate; where circles overlap,
+          hypervisors are in both. Point at a dot or circle for details; select a dot to open that hypervisor.</p>
+        <div class="map-canvas" aria-label="Hypervisors grouped by aggregate"></div>
+        <div class="map-tip" role="status" hidden></div>
+      </dialog>
+      <script type="application/json" id="agg-map-data">{{ view.map | tojson }}</script>
+      {% endif %}
     {% endif %}
   </main>
   <script src="{{ url_for('static', filename='copy.js') }}"></script>
   <script src="{{ url_for('aggregates.static', filename='aggregates.js') }}"></script>
+  <script src="{{ url_for('aggregates.static', filename='aggregates-map.js') }}"></script>
 </body>
 </html>

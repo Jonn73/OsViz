@@ -85,6 +85,7 @@ def _hypervisor_row(hv, group_dom, service, memberships, current, kernels=None):
     reason = (hv.get("service") or {}).get("disabled_reason") or service.get("disabled_reason")
     return {
         "dom_id": dom_id,
+        "hv_id": str(hv["id"]),
         "name": hv.get("hypervisor_hostname") or hv["id"],
         "host": _host(hv),
         "state": hv.get("state"),
@@ -209,11 +210,30 @@ def build(inventory):
 
     hypervisors = inventory.get("hypervisors") or []
     usage_known = any(hv.get("vcpus") is not None for hv in hypervisors)
+
+    # The map (aggregates-map.js): every hypervisor once, with the groups it belongs to.
+    rows_by_hv = defaultdict(dict)   # hypervisor id -> {group dom id: row dom id}
+    vms_by_hv = {}
+    for g in groups:
+        for r in g["hypervisors"]:
+            rows_by_hv[r["hv_id"]][g["dom_id"]] = r["dom_id"]
+            vms_by_hv[r["hv_id"]] = r["vms"]
+    hv_map = []
+    for hv in sorted(hypervisors, key=lambda h: (h.get("hypervisor_hostname") or "").lower()):
+        member_of = rows_by_hv.get(str(hv["id"]), {})
+        hv_map.append({
+            "id": str(hv["id"]), "name": hv.get("hypervisor_hostname") or str(hv["id"]),
+            "state": hv.get("state"), "status": hv.get("status"), "status_class": hv_status(hv),
+            "vms": vms_by_hv.get(str(hv["id"])), "groups": list(member_of), "rows": member_of,
+        })
+    agg_map = [{"id": g["dom_id"], "name": g["name"], "synthetic": g["synthetic"], "count": g["hypervisor_count"]}
+               for g in groups if g["hypervisor_count"]]
     kernels_known = kernels is not None
     return {
         "fetched_at": inventory.get("fetched_at"),
         "groups": groups,
         "multi": multi,
+        "map": {"aggregates": agg_map, "hypervisors": hv_map},
         "totals": {
             "aggregates": len(inventory.get("aggregates") or []),
             "hypervisors": len(hypervisors),

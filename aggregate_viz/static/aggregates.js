@@ -71,6 +71,8 @@
     row.scrollIntoView({ block: "center", behavior: "smooth" });
   }
 
+  window.osvizAggregates = { openAt: openAt };   // used by aggregates-map.js
+
   document.addEventListener("click", function (ev) {
     var aggLink = ev.target.closest(".agg-link");
     if (aggLink) {

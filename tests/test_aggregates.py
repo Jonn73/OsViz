@@ -220,3 +220,46 @@ def test_detail_panes_have_cli_commands_and_copy_buttons(view, client):
         assert 'class="copy"' not in block
     for row in re.findall(r'<tr class="hv-row.*?</tr>', html, re.S):
         assert 'class="copy"' not in row
+
+
+def test_multi_link_is_a_button_and_the_map_has_its_data(client):
+    import json
+
+    html = client.get("/aggregates/").get_data(as_text=True)
+    assert 'class="button ghost multi-button" href="#multi"' in html
+    assert "data-open-map" in html and 'id="agg-map"' in html and "aggregates-map.js" in html
+    assert 'href="/aggregates/?refresh=1"' in html
+    data = json.loads(re.search(r'<script type="application/json" id="agg-map-data">(.*?)</script>', html, re.S)
+                      .group(1))
+    assert all(a["count"] for a in data["aggregates"])            # empty aggregates aren't drawn
+    by_name = {h["name"]: h for h in data["hypervisors"]}
+    assert len(by_name) == len(MockBackend().inventory()["hypervisors"])
+    gpu = by_name["gpu-02.example.com"]
+    assert len(gpu["groups"]) == 2 and set(gpu["rows"]) == set(gpu["groups"])
+    for group, row in gpu["rows"].items():                          # rows the page can open
+        assert f'id="{row}"' in html and row.startswith(group + "--hv-")
+
+
+def test_map_layout_puts_each_dot_in_exactly_its_circles():
+    """Runs aggregates-map.js's layout (needs the optional mini-racer V8 binding)."""
+    import json
+    import pathlib
+
+    py_mini_racer = pytest.importorskip("py_mini_racer")
+    data = viewmodel.build(MockBackend().inventory())["map"]
+    ctx = py_mini_racer.MiniRacer()
+    ctx.eval("var window = {}; var document = {getElementById: function () { return null; }, "
+             "querySelector: function () { return null; }};")
+    ctx.eval((pathlib.Path(__file__).parent.parent / "aggregate_viz/static/aggregates-map.js").read_text())
+    out = json.loads(ctx.eval(
+        "JSON.stringify((function () { var l = window.osvizAggregateLayout(%s); return {r: l.r, "
+        "groups: l.groups.map(function (g) { return {id: g.id, cx: g.cx, cy: g.cy, r: g.r}; }), "
+        "nodes: l.nodes.map(function (m) { return {x: m.x, y: m.y, groups: m.h.groups}; })}; })())"
+        % json.dumps(data)))
+    for n in out["nodes"]:
+        for g in out["groups"]:
+            d = ((n["x"] - g["cx"]) ** 2 + (n["y"] - g["cy"]) ** 2) ** 0.5
+            if g["id"] in n["groups"]:
+                assert d + out["r"] <= g["r"]
+            else:
+                assert d - out["r"] >= g["r"]

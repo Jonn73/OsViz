@@ -192,7 +192,21 @@ sub-path.
   newest first. Changed = more than one entry. The aggregates mock's `KERNEL_HISTORY` is the demo data
   for both tools.
 - `static/aggregates.js`: single-selection cards, expandable rows, filter, and hash sync. Under
-  `html.js`, CSS hides unselected `.agg-detail` and closed `.hv-details`.
+  `html.js`, CSS hides unselected `.agg-detail` and closed `.hv-details`. It exposes
+  `window.osvizAggregates.openAt`.
+- Topbar: `.multi-button` (jumps to `#multi`), **Visualise** (`[data-open-map]`, shown by JS) and
+  **Refresh** (`?refresh=1`). `viewmodel.build()["map"]` (`{aggregates: [{id = group dom_id, name,
+  synthetic, count}] (non-empty only), hypervisors: [{id, name, state, status, status_class, vms,
+  groups, rows: {group dom_id: row dom_id}}]}`) is embedded as `#agg-map-data` JSON for
+  `static/aggregates-map.js`: `<dialog id="agg-map">` with an SVG Euler diagram. Its layout (pure
+  `compute(data)`, also `window.osvizAggregateLayout`) packs hypervisors with the same groups into
+  rigid sunflower "regions", then simulates regions: pulled to each group's circle (approximate minimal
+  enclosing circle), pushed (capped) out of circles of groups they aren't in, collisions; the pull never
+  fades, so impossible overlaps settle instead of inflating. Dots coloured by status (`--ok/--warn/--bad`),
+  multi-aggregate dots ringed, the first 4 aggregates hued `--agg-1..4` (non-status slots of the
+  reference categorical palette), the rest neutral; every circle is labelled. Clicking a dot calls
+  `openAt()`. `test_map_layout_puts_each_dot_in_exactly_its_circles` runs the layout with the optional
+  `py_mini_racer` (skipped without it).
 
 ### Flavour tool (`flavor_viz/`)
 

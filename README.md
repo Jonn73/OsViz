@@ -530,13 +530,23 @@ which is always last.
   **copy** buttons, as in [Instance Search](#instance-search).
 * **Hypervisors in more than one aggregate** lists every host that belongs
   to several aggregates. Each aggregate name opens that aggregate at that
-  hypervisor.
+  hypervisor. The **N in several aggregates** button at the top jumps to it.
+* **Visualise** draws every hypervisor as a dot coloured by state, inside one
+  large circle per aggregate (the unassigned group is grey and dashed).
+  Hypervisors in several aggregates have a dark ring and sit where their
+  aggregates' circles overlap, so shared hosts show up as overlaps. Point at a dot
+  or circle for details (a circle highlights its hypervisors); select a dot to
+  open that hypervisor's row. If many aggregates all share hosts with each other,
+  no set of circles can show it exactly, and some circles overlap without sharing
+  a host.
 * Lists of more than five hypervisors get a filter box. Hosts in an
   aggregate with no hypervisor record are flagged. The URL tracks the
   selection.
 
-Each page load makes three Nova calls. Hypervisors are requested at
-microversion 2.87 or below, because Nova removed the usage fields in 2.88.
+The data comes from the [shared OpenStack data](#shared-openstack-data)
+(aggregates, hypervisors and compute services; **Refresh** fetches them afresh).
+Hypervisors are requested at microversion 2.87 or below, because Nova removed
+the usage fields in 2.88.
 If the cloud can't provide them, the usage bars are hidden and a notice
 explains why.
 
