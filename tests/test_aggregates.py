@@ -254,7 +254,8 @@ def test_map_layout_puts_each_dot_in_exactly_its_circles():
     out = json.loads(ctx.eval(
         "JSON.stringify((function () { var l = window.osvizAggregateLayout(%s); return {r: l.r, "
         "groups: l.groups.map(function (g) { return {id: g.id, cx: g.cx, cy: g.cy, r: g.r}; }), "
-        "nodes: l.nodes.map(function (m) { return {x: m.x, y: m.y, groups: m.h.groups}; })}; })())"
+        "nodes: l.nodes.map(function (m) { return {x: m.x, y: m.y, groups: m.h.groups}; }), "
+        "shared: l.groups.filter(function (g) { return g.shared; }).map(function (g) { return g.id; })}; })())"
         % json.dumps(data)))
     for n in out["nodes"]:
         for g in out["groups"]:
@@ -263,3 +264,30 @@ def test_map_layout_puts_each_dot_in_exactly_its_circles():
                 assert d + out["r"] <= g["r"]
             else:
                 assert d - out["r"] >= g["r"]
+    # Dotted outlines: only aggregates sharing a hypervisor with another.
+    names = {a["id"]: a["name"] for a in data["aggregates"]}
+    multi = {a["name"] for m in viewmodel.build(MockBackend().inventory())["multi"] for a in m["aggregates"]}
+    assert {names[i] for i in out["shared"]} == multi and multi
+
+
+def test_show_only_down_or_disabled_hypervisors(client):
+    inv = MockBackend().inventory()
+    down = viewmodel.build(inv, show="down")
+    names = {r["name"] for g in down["groups"] for r in g["hypervisors"]}
+    assert names == {"gpu-02.example.com"} and down["shown"] == 1 and down["show_label"] == "down"
+    assert {g["name"] for g in down["groups"]} == {"gpu-a100", "maintenance"}   # only groups with a match
+    assert all(g["shown"] == 1 for g in down["groups"]) and down["totals"] == viewmodel.build(inv)["totals"]
+    assert [h["name"] for h in down["map"]["hypervisors"]] == ["gpu-02.example.com"]
+    assert [m["name"] for m in down["multi"]] == ["gpu-02.example.com"]
+    disabled = viewmodel.build(inv, show="disabled")
+    assert disabled["shown"] == 1 and all(r["status"] == "disabled" for g in disabled["groups"]
+                                          for r in g["hypervisors"])
+    assert viewmodel.build(inv, show="bogus")["show"] is None
+
+    html = client.get("/aggregates/").get_data(as_text=True)
+    assert 'href="/aggregates/?show=down"' in html and 'href="/aggregates/?show=disabled"' in html
+    html = client.get("/aggregates/?show=down").get_data(as_text=True)
+    assert "Showing only the <strong>1 down</strong> hypervisor," in html and "Show all hypervisors" in html
+    assert 'aria-current="page"' in html and "Down hypervisors (1 of" in html
+    assert 'href="/aggregates/?refresh=1&amp;show=down"' in html
+    assert client.get("/aggregates/?show=down&refresh=1").headers["Location"] == "/aggregates/?show=down"

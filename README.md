@@ -532,16 +532,21 @@ which is always last.
   to several aggregates. Each aggregate name opens that aggregate at that
   hypervisor. The **N in several aggregates** button at the top jumps to it.
 * **Visualise** draws every hypervisor as a dot coloured by state, inside one
-  large circle per aggregate (the unassigned group is grey and dashed). The
-  circles aren't labelled: the **Aggregates** legend beside the map names each
-  one by its colour and line style, with its hypervisor count, and pointing at
-  a legend entry highlights that aggregate and its hypervisors.
+  large circle per aggregate (the unassigned group is grey). The circles aren't
+  labelled: the **Aggregates** legend beside the map names each one by its
+  colour (eight colours, then grey), with its hypervisor count, and pointing at
+  a legend entry highlights that aggregate and its hypervisors. A **dotted**
+  circle is an aggregate that shares hypervisors with another.
   Hypervisors in several aggregates have a dark ring and sit where their
   aggregates' circles overlap, so shared hosts show up as overlaps. Point at a dot
   or circle for details (a circle highlights its hypervisors and legend entry); select a dot to
   open that hypervisor's row. If many aggregates all share hosts with each other,
   no set of circles can show it exactly, and some circles overlap without sharing
   a host.
+* The **down** and **disabled** counts at the top are links that show only the
+  hypervisors in that state (`?show=down`, `?show=disabled`): only the
+  aggregates that have any, with just those hypervisors in their lists, the
+  map and the several-aggregates list. **Show all hypervisors** goes back.
 * Lists of more than five hypervisors get a filter box. Hosts in an
   aggregate with no hypervisor record are flagged. The URL tracks the
   selection.

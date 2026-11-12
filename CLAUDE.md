@@ -194,6 +194,9 @@ sub-path.
 - `static/aggregates.js`: single-selection cards, expandable rows, filter, and hash sync. Under
   `html.js`, CSS hides unselected `.agg-detail` and closed `.hv-details`. It exposes
   `window.osvizAggregates.openAt`.
+- `?show=down|disabled` (`viewmodel.SHOW`, `build(inventory, show)`; the topbar's down/disabled counts
+  link there): groups keep only matching rows (`shown`), groups without any are dropped, and the map
+  and `multi` are filtered; totals (including `multi`) stay global; a `.show-banner` links back.
 - Topbar: `.multi-button` (jumps to `#multi`), **Visualise** (`[data-open-map]`, shown by JS) and
   **Refresh** (`?refresh=1`). `viewmodel.build()["map"]` (`{aggregates: [{id = group dom_id, name,
   synthetic, count}] (non-empty only), hypervisors: [{id, name, state, status, status_class, vms,
@@ -204,8 +207,9 @@ sub-path.
   enclosing circle), pushed (capped) out of circles of groups they aren't in, collisions; the pull never
   fades, so impossible overlaps settle instead of inflating. Dots coloured by status (`--ok/--warn/--bad`),
   multi-aggregate dots ringed. Circles are unlabelled; the `.map-aggs` legend (built once, in page
-  order) names them: aggregates get `--agg-1..4` (non-status slots of the reference categorical
-  palette) x `DASHES` (solid, dashed, dotted), 12 styles, the rest neutral; unassigned grey dashed.
+  order) names them by colour: `--agg-1..8` (the reference categorical palette, status-like hues
+  last), the rest neutral; unassigned grey. Dotted (`DOTTED`, `g.shared`) only for aggregates sharing
+  a hypervisor with another. Legend rows are a grid (icon, name, count) so icons align with text.
   Hovering/focusing a legend entry or circle calls `highlight(group)` (circle, its dots, its entry). Clicking a dot calls
   `openAt()`. `test_map_layout_puts_each_dot_in_exactly_its_circles` runs the layout with the optional
   `py_mini_racer` (skipped without it).

@@ -38,7 +38,7 @@ def blueprint(backend):
         inventory, error = load(backend, refresh)
         if refresh and not error:
             return redirect(without_refresh())
-        view = viewmodel.build(inventory) if inventory else None
+        view = viewmodel.build(inventory, request.args.get("show")) if inventory else None
         return render_template("aggregates/index.html", view=view, error=error), 502 if error else 200
 
     @bp.get("/api/inventory")

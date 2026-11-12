@@ -35,8 +35,13 @@
       <span><strong>{{ view.totals.aggregates }}</strong> aggregates</span>
       <span><strong>{{ view.totals.hypervisors }}</strong> hypervisors</span>
       <span><strong>{{ view.totals.unassigned }}</strong> unassigned</span>
-      <span class="{{ 't-bad' if view.totals.down else '' }}"><strong>{{ view.totals.down }}</strong> down</span>
-      <span class="{{ 't-warn' if view.totals.disabled else '' }}"><strong>{{ view.totals.disabled }}</strong> disabled</span>
+      {% for key, cls, n in [("down", "t-bad", view.totals.down), ("disabled", "t-warn", view.totals.disabled)] %}
+      <span class="{{ cls if n else '' }}">{% if n %}<a class="show-link{{ ' active' if view.show == key }}"
+          href="{{ url_for('aggregates.index', show=key) }}" title="Show only the {{ key }} hypervisors"
+          {%- if view.show == key %} aria-current="page"{% endif %}
+          data-loading="Loading the {{ key }} hypervisors…"><strong>{{ n }}</strong> {{ key }}</a>
+        {%- else %}<strong>0</strong> {{ key }}{% endif %}</span>
+      {% endfor %}
     </p>
     {% endif %}
     <div class="topbar-actions">
@@ -48,7 +53,7 @@
               title="Every hypervisor as a circle inside its aggregates' circles">Visualise</button>
       {% endif %}
       {% endif %}
-      <a class="button ghost" href="{{ url_for('aggregates.index', refresh=1) }}" data-loading="Querying Nova for aggregates, hypervisors and compute services…">Refresh</a>
+      <a class="button ghost" href="{{ url_for('aggregates.index', refresh=1, show=view.show if view else None) }}" data-loading="Querying Nova for aggregates, hypervisors and compute services…">Refresh</a>
     </div>
   </header>
 
@@ -57,6 +62,13 @@
     {% if view %}
       {% for w in view.warnings %}<div class="alert alert-soft">{{ w }}</div>{% endfor %}
       {{ freshness(view.fetched_at) }}
+      {% if view.show %}
+      <div class="show-banner" role="status">
+        Showing only the <strong>{{ view.shown }} {{ view.show_label }}</strong> hypervisor{{ "" if view.shown == 1 else "s" }},
+        in {{ view.groups|length }} group{{ "" if view.groups|length == 1 else "s" }}.
+        <a class="button ghost" href="{{ url_for('aggregates.index') }}" data-loading="Loading every hypervisor…">Show all hypervisors</a>
+      </div>
+      {% endif %}
       {% if not view.usage_known and view.totals.hypervisors %}
       <div class="alert alert-soft">Nova did not return vCPU, RAM or disk usage
         (hypervisor API microversion {{ view.microversion or "unknown" }}), so usage bars are not shown.</div>
@@ -98,7 +110,7 @@
             {% for d in g.dots %}<span class="mdot st-{{ d.status }}" title="{{ d.label }}"></span>{% endfor %}
           </div>
           {% endif %}
-          <a class="expander" href="#{{ g.dom_id }}">Hypervisors ({{ g.hypervisor_count }})</a>
+          <a class="expander" href="#{{ g.dom_id }}">{% if view.show %}{{ view.show_label|capitalize }} hypervisors ({{ g.shown }} of {{ g.hypervisor_count }}){% else %}Hypervisors ({{ g.hypervisor_count }}){% endif %}</a>
         </article>
         {% endfor %}
       </div>
@@ -253,6 +265,7 @@
             <li><span class="map-dot st-warn"></span>Disabled</li>
             <li><span class="map-dot st-bad"></span>Down</li>
             <li><span class="map-dot multi"></span>In several aggregates</li>
+            <li><span class="map-line"></span>Aggregate sharing hypervisors</li>
           </ul>
           <span class="spacer"></span>
           <button type="button" class="ghost" data-close-map aria-label="Close">Close</button>

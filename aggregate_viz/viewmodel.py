@@ -161,8 +161,21 @@ def _group(dom_id, name, agg, hvs, missing_hosts, services, memberships, synthet
     }
 
 
-def build(inventory):
-    """Return the template context: totals and one group per aggregate plus ``unassigned``."""
+# ?show=<key>: list only the hypervisors in that state (the topbar's down/disabled counts link here).
+SHOW = {
+    "down": ("down", lambda hv: hv.get("state") == "down"),
+    "disabled": ("disabled", lambda hv: hv.get("status") == "disabled"),
+}
+
+
+def build(inventory, show=None):
+    """Return the template context: totals and one group per aggregate plus ``unassigned``.
+
+    ``show`` (a :data:`SHOW` key) keeps only the hypervisors in that state, and only the
+    aggregates that have any; an unknown value shows everything.
+    """
+    show = show if show in SHOW else None
+    keep = SHOW[show][1] if show else (lambda hv: True)
     services = {s.get("host"): s for s in inventory.get("services") or []}
     kernels = inventory.get("kernels")
     hv_by_host = defaultdict(list)
@@ -189,6 +202,13 @@ def build(inventory):
     groups.append(_group(f"agg-{UNASSIGNED}", UNASSIGNED, None, unassigned, [], services,
                          memberships, synthetic=True, kernels=kernels))
     groups.sort(key=lambda g: (g["synthetic"], -g["hypervisor_count"], g["name"].lower()))
+    if show:
+        for g in groups:
+            g["hypervisors"] = [r for r in g["hypervisors"] if keep(r)]
+            g["missing_hosts"] = []
+        groups = [g for g in groups if g["hypervisors"]]
+    for g in groups:
+        g["shown"] = len(g["hypervisors"])
 
     # Hypervisors whose host is in two or more aggregates: most memberships first.
     multi = []
@@ -207,6 +227,8 @@ def build(inventory):
                                for n in sorted(names, key=str.lower)],
             })
     multi.sort(key=lambda m: (-len(m["aggregates"]), m["name"].lower()))
+    multi_total = len(multi)
+    multi = [m for m in multi if keep(m)]
 
     hypervisors = inventory.get("hypervisors") or []
     usage_known = any(hv.get("vcpus") is not None for hv in hypervisors)
@@ -220,6 +242,8 @@ def build(inventory):
             vms_by_hv[r["hv_id"]] = r["vms"]
     hv_map = []
     for hv in sorted(hypervisors, key=lambda h: (h.get("hypervisor_hostname") or "").lower()):
+        if not keep(hv):
+            continue
         member_of = rows_by_hv.get(str(hv["id"]), {})
         hv_map.append({
             "id": str(hv["id"]), "name": hv.get("hypervisor_hostname") or str(hv["id"]),
@@ -231,6 +255,9 @@ def build(inventory):
     kernels_known = kernels is not None
     return {
         "fetched_at": inventory.get("fetched_at"),
+        "show": show,
+        "show_label": SHOW[show][0] if show else None,
+        "shown": sum(1 for hv in hypervisors if keep(hv)),
         "groups": groups,
         "multi": multi,
         "map": {"aggregates": agg_map, "hypervisors": hv_map},
@@ -238,7 +265,7 @@ def build(inventory):
             "aggregates": len(inventory.get("aggregates") or []),
             "hypervisors": len(hypervisors),
             "unassigned": len(unassigned),
-            "multi": len(multi),
+            "multi": multi_total,
             "down": sum(1 for hv in hypervisors if hv.get("state") == "down"),
             "disabled": sum(1 for hv in hypervisors if hv.get("status") == "disabled"),
         },

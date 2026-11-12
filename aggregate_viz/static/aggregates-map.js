@@ -1,6 +1,6 @@
 // "Visualise": every hypervisor as a dot coloured by state, inside one large circle per
-// aggregate (plus the grey dashed "unassigned" group). Circles aren't labelled: the legend beside
-// the map names them (each with its own colour and line style), and hovering either highlights both. A hypervisor in several aggregates is
+// aggregate (plus the grey "unassigned" group). Circles aren't labelled: the legend beside the map
+// names them by colour, and hovering either highlights both. Dotted circles share hypervisors. A hypervisor in several aggregates is
 // pulled between them, so their circles overlap where they share hypervisors.
 //
 // The layout is a small position-based simulation, run once when the dialog first opens:
@@ -10,12 +10,11 @@
 (function () {
   "use strict";
   var SVG = "http://www.w3.org/2000/svg";
-  // Aggregates are told apart by the legend, so each gets its own stroke: 4 hues (--agg-1..4 in
-  // aggregates.css) x 3 line styles, in the page's order (largest first). Any beyond that are
-  // neutral; the legend and hovering still identify them.
-  var HUES = 4;
-  var DASHES = [null, [8, 5], [2, 4]];
-  var SYNTHETIC_DASH = [6, 4];
+  // Aggregates are told apart by colour, named in the legend: --agg-1..8 in aggregates.css, in
+  // the page's order (largest first); any beyond that are neutral (the legend and hovering still
+  // identify them). A dotted outline means the aggregate shares hypervisors with another one.
+  var HUES = 8;
+  var DOTTED = [0, 4];   // round caps turn zero-length dashes into dots
 
   function el(name, attrs, parent) {
     var node = document.createElementNS(SVG, name);
@@ -33,16 +32,13 @@
   function compute(data) {
     var real = 0;
     var groups = data.aggregates.map(function (a) {
-      var hue = null, dash = a.synthetic ? SYNTHETIC_DASH : null;
+      var hue = null;
       if (!a.synthetic) {
-        if (real < HUES * DASHES.length) {
-          hue = "var(--agg-" + (real % HUES + 1) + ")";
-          dash = DASHES[Math.floor(real / HUES)];
-        }
+        if (real < HUES) hue = "var(--agg-" + (real + 1) + ")";
         real++;
       }
-      return { id: a.id, name: a.name, synthetic: a.synthetic, count: a.count, hue: hue, dash: dash,
-               members: [], regions: [] };
+      return { id: a.id, name: a.name, synthetic: a.synthetic, count: a.count, hue: hue, dash: null,
+               shared: false, members: [], regions: [] };
     });
     var byId = {};
     groups.forEach(function (g) { byId[g.id] = g; });
@@ -67,6 +63,10 @@
       return node;
     });
     groups = groups.filter(function (g) { return g.members.length; });
+    nodes.forEach(function (m) {
+      var real = m.groups.filter(function (g) { return !g.synthetic; });
+      if (real.length > 1) real.forEach(function (g) { g.shared = true; g.dash = DOTTED; });
+    });
     regions.forEach(function (region) {     // a sunflower spiral: dense and round
       region.rad = r;
       region.nodes.forEach(function (m, i) {
@@ -228,11 +228,12 @@
 
   function summary(g) {
     return g.name + (g.synthetic ? " (not in any aggregate)" : "") + " — " + g.members.length +
-      " hypervisor" + (g.members.length === 1 ? "" : "s");
+      " hypervisor" + (g.members.length === 1 ? "" : "s") + (g.shared ? ", some also in other aggregates" : "");
   }
 
   function paint(circle, g, scale) {
-    circle.setAttribute("class", "agg" + (g.synthetic ? " synthetic" : "") + (g.hue ? "" : " neutral"));
+    circle.setAttribute("class", "agg" + (g.synthetic ? " synthetic" : "") + (g.hue ? "" : " neutral") +
+                        (g.shared ? " shared" : ""));
     if (g.hue) circle.style.setProperty("--hue", g.hue);
     if (g.dash) circle.setAttribute("stroke-dasharray", g.dash.map(function (v) { return v * scale; }).join(" "));
   }
@@ -245,7 +246,7 @@
       li.tabIndex = 0;
       li.title = summary(g);
       var swatch = el("svg", { viewBox: "0 0 20 20", width: "20", height: "20", "aria-hidden": "true" }, li);
-      paint(el("circle", { cx: 10, cy: 10, r: 8 }, swatch), g, 0.5);
+      paint(el("circle", { cx: 10, cy: 10, r: 7.5 }, swatch), g, 0.75);
       swatch.setAttribute("style", "--ring: 2px");
       var name = document.createElement("span");
       name.className = "name";
