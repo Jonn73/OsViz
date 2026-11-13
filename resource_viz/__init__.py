@@ -13,7 +13,9 @@ connection (see :mod:`osviz` for configuration).
 import logging
 import re
 
-from flask import Blueprint, abort, jsonify, render_template, request
+from flask import Blueprint, abort, jsonify, redirect, render_template, request
+
+from osviz import without_refresh
 
 from osviz.tools import Tool
 
@@ -26,20 +28,20 @@ MAX_FILTER = 200
 HOST_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,254}")
 
 
-def load(backend):
+def load(backend, refresh=False):
     """Return ``(inventory, error)``; failures reset the connection for the next try."""
     try:
-        return backend.inventory(), None
+        return backend.inventory(refresh=refresh), None
     except Exception as exc:  # noqa: BLE001 - surface any SDK/auth/policy failure to the user
         log.exception("Resource inventory failed")
         backend.reset()
         return None, f"OpenStack query failed: {exc}"
 
 
-def load_instances(backend, host):
+def load_instances(backend, host, refresh=False):
     """Return ``(listing, error)`` for the instances on ``host``."""
     try:
-        return backend.instances(host), None
+        return backend.instances(host, refresh=refresh), None
     except Exception as exc:  # noqa: BLE001 - surface any SDK/auth/policy failure to the user
         log.exception("Instance list for %s failed", host)
         backend.reset()
@@ -59,7 +61,10 @@ def blueprint(backend):
     @bp.get("/")
     def index():
         filter_text = request.args.get("filter", "").strip()[:MAX_FILTER]
-        inventory, error = load(backend)
+        refresh = bool(request.args.get("refresh"))
+        inventory, error = load(backend, refresh)
+        if refresh and not error:
+            return redirect(without_refresh())
         view = viewmodel.build(inventory, filter_text) if inventory else None
         return (render_template("resources/index.html", view=view, error=error, filter=filter_text),
                 502 if error else 200)
@@ -73,7 +78,10 @@ def blueprint(backend):
 
     @bp.get("/hosts/<host>/instances")
     def host_instances(host):
-        listing, error = load_instances(backend, _host(host))
+        refresh = bool(request.args.get("refresh"))
+        listing, error = load_instances(backend, _host(host), refresh)
+        if refresh and not error:
+            return redirect(without_refresh())
         view = viewmodel.instances(listing) if listing else None
         filter_text = request.args.get("filter", "").strip()[:MAX_FILTER]
         return (render_template("resources/instances.html", host=host, view=view, error=error, filter=filter_text),

@@ -1,0 +1,22 @@
+# /etc/osviz/snmp.yaml  (chmod 640, owned root:osviz)
+# SNMP settings for the hypervisors' kernel versions (the Kernel column in
+# /aggregates/, read from SNMPv2-MIB::sysDescr.0 with SNMPv2c GET). The file
+# is re-read when it changes, so changes need no restart. Without a community
+# (or with REPLACE_ME) SNMP is off and the column is not shown.
+
+# The SNMPv2c read community of the hypervisors' agents (snmpd). It is a
+# password: quote it if it contains YAML special characters (: # ' " etc.).
+community: "REPLACE_ME"
+
+# UDP port of the agents.
+port: 161
+# Seconds to wait for answers, and how many times to resend to hosts that
+# haven't answered. All hypervisors are queried at once, so a page load waits
+# at most timeout × (retries + 1) seconds, however many there are.
+timeout: 1
+retries: 1
+# Which hypervisor field is the agent's address: host_ip (Nova's host IP),
+# hypervisor_hostname or service_host (the nova-compute service's host name).
+address: host_ip
+# Seconds an answer is reused before asking again (failures: at most 60).
+cache_seconds: 600

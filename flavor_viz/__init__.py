@@ -13,7 +13,9 @@ import logging
 import threading
 import time
 
-from flask import Blueprint, jsonify, render_template, request
+from flask import Blueprint, jsonify, redirect, render_template, request
+
+from osviz import without_refresh
 
 from osviz.tools import Tool
 
@@ -32,13 +34,13 @@ def blueprint(backend):
     last = {"at": 0.0, "inventory": None}
     lock = threading.Lock()
 
-    def load(reuse=False):
+    def load(reuse=False, refresh=False):
         """``(inventory, error)``; ``reuse`` accepts the last inventory if it is recent."""
         with lock:
             if reuse and last["inventory"] is not None and time.monotonic() - last["at"] < POPUP_REUSE_SECONDS:
                 return last["inventory"], None
         try:
-            inventory = backend.inventory()
+            inventory = backend.inventory(refresh=refresh)
         except Exception as exc:  # noqa: BLE001 - surface any SDK/auth/policy failure to the user
             log.exception("Flavour inventory failed")
             backend.reset()
@@ -49,7 +51,10 @@ def blueprint(backend):
 
     @bp.get("/")
     def index():
-        inventory, error = load()
+        refresh = bool(request.args.get("refresh"))
+        inventory, error = load(refresh=refresh)
+        if refresh and not error:
+            return redirect(without_refresh())
         view = viewmodel.build(inventory) if inventory else None
         return render_template("flavors/index.html", view=view, error=error), 502 if error else 200
 

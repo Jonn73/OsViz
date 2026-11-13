@@ -108,7 +108,7 @@ def test_api_and_error(client):
     assert client.get("/aggregates/api/inventory").get_json()["microversion"] == "2.87"
 
     class Broken(MockBackend):
-        def inventory(self):
+        def inventory(self, **_):
             raise PermissionError("Policy doesn't allow os_compute_api:os-aggregates:index")
 
     r = create_app(backends={"aggregates": Broken()}, tools=["aggregates"]).test_client().get("/aggregates/")
@@ -124,7 +124,7 @@ class _Res:
         return self.kw
 
 
-def _backend(microversion, services_exc=None):
+def _backend(monkeypatch, microversion, services_exc=None):
     pytest.importorskip("openstack")
     from aggregate_viz.backend import AggregateBackend
 
@@ -142,26 +142,26 @@ def _backend(microversion, services_exc=None):
 
     b = AggregateBackend(FakeClient(NS(compute=NS(aggregates=lambda: [_Res(id=1, name="a", hosts=["c1"])],
                                                   hypervisors=hypervisors, services=services))))
-    b.hypervisor_microversion = lambda: microversion
+    monkeypatch.setattr("osviz.shared.hypervisor_microversion", lambda conn: microversion)
     return b, calls
 
 
-def test_backend_requests_usage_microversion():
-    b, calls = _backend("2.87")
+def test_backend_requests_usage_microversion(monkeypatch):
+    b, calls = _backend(monkeypatch, "2.87")
     inv = b.inventory()
     assert calls["hypervisors"] == {"details": True, "microversion": "2.87", "with_servers": True}
     assert calls["services"] == {"binary": "nova-compute"}
     assert inv["aggregates"][0]["name"] == "a" and inv["warnings"] == []
 
 
-def test_backend_old_nova_skips_with_servers():
-    b, calls = _backend("2.40")
+def test_backend_old_nova_skips_with_servers(monkeypatch):
+    b, calls = _backend(monkeypatch, "2.40")
     b.inventory()
     assert calls["hypervisors"] == {"details": True, "microversion": "2.40"}
 
 
-def test_backend_services_failure_is_a_warning():
-    b, _ = _backend("2.87", services_exc=PermissionError("403"))
+def test_backend_services_failure_is_a_warning(monkeypatch):
+    b, _ = _backend(monkeypatch, "2.87", services_exc=PermissionError("403"))
     inv = b.inventory()
     assert inv["services"] == [] and "Compute services unavailable" in inv["warnings"][0]
 
@@ -220,3 +220,74 @@ def test_detail_panes_have_cli_commands_and_copy_buttons(view, client):
         assert 'class="copy"' not in block
     for row in re.findall(r'<tr class="hv-row.*?</tr>', html, re.S):
         assert 'class="copy"' not in row
+
+
+def test_multi_link_is_a_button_and_the_map_has_its_data(client):
+    import json
+
+    html = client.get("/aggregates/").get_data(as_text=True)
+    assert 'class="button ghost multi-button" href="#multi"' in html
+    assert "data-open-map" in html and 'id="agg-map"' in html and "aggregates-map.js" in html
+    assert 'href="/aggregates/?refresh=1"' in html
+    data = json.loads(re.search(r'<script type="application/json" id="agg-map-data">(.*?)</script>', html, re.S)
+                      .group(1))
+    assert all(a["count"] for a in data["aggregates"])            # empty aggregates aren't drawn
+    by_name = {h["name"]: h for h in data["hypervisors"]}
+    assert len(by_name) == len(MockBackend().inventory()["hypervisors"])
+    gpu = by_name["gpu-02.example.com"]
+    assert len(gpu["groups"]) == 2 and set(gpu["rows"]) == set(gpu["groups"])
+    for group, row in gpu["rows"].items():                          # rows the page can open
+        assert f'id="{row}"' in html and row.startswith(group + "--hv-")
+
+
+def test_map_layout_puts_each_dot_in_exactly_its_circles():
+    """Runs aggregates-map.js's layout (needs the optional mini-racer V8 binding)."""
+    import json
+    import pathlib
+
+    py_mini_racer = pytest.importorskip("py_mini_racer")
+    data = viewmodel.build(MockBackend().inventory())["map"]
+    ctx = py_mini_racer.MiniRacer()
+    ctx.eval("var window = {}; var document = {getElementById: function () { return null; }, "
+             "querySelector: function () { return null; }};")
+    ctx.eval((pathlib.Path(__file__).parent.parent / "aggregate_viz/static/aggregates-map.js").read_text())
+    out = json.loads(ctx.eval(
+        "JSON.stringify((function () { var l = window.osvizAggregateLayout(%s); return {r: l.r, "
+        "groups: l.groups.map(function (g) { return {id: g.id, cx: g.cx, cy: g.cy, r: g.r}; }), "
+        "nodes: l.nodes.map(function (m) { return {x: m.x, y: m.y, groups: m.h.groups}; }), "
+        "shared: l.groups.filter(function (g) { return g.shared; }).map(function (g) { return g.id; })}; })())"
+        % json.dumps(data)))
+    for n in out["nodes"]:
+        for g in out["groups"]:
+            d = ((n["x"] - g["cx"]) ** 2 + (n["y"] - g["cy"]) ** 2) ** 0.5
+            if g["id"] in n["groups"]:
+                assert d + out["r"] <= g["r"]
+            else:
+                assert d - out["r"] >= g["r"]
+    # Dotted outlines: only aggregates sharing a hypervisor with another.
+    names = {a["id"]: a["name"] for a in data["aggregates"]}
+    multi = {a["name"] for m in viewmodel.build(MockBackend().inventory())["multi"] for a in m["aggregates"]}
+    assert {names[i] for i in out["shared"]} == multi and multi
+
+
+def test_show_only_down_or_disabled_hypervisors(client):
+    inv = MockBackend().inventory()
+    down = viewmodel.build(inv, show="down")
+    names = {r["name"] for g in down["groups"] for r in g["hypervisors"]}
+    assert names == {"gpu-02.example.com"} and down["shown"] == 1 and down["show_label"] == "down"
+    assert {g["name"] for g in down["groups"]} == {"gpu-a100", "maintenance"}   # only groups with a match
+    assert all(g["shown"] == 1 for g in down["groups"]) and down["totals"] == viewmodel.build(inv)["totals"]
+    assert [h["name"] for h in down["map"]["hypervisors"]] == ["gpu-02.example.com"]
+    assert [m["name"] for m in down["multi"]] == ["gpu-02.example.com"]
+    disabled = viewmodel.build(inv, show="disabled")
+    assert disabled["shown"] == 1 and all(r["status"] == "disabled" for g in disabled["groups"]
+                                          for r in g["hypervisors"])
+    assert viewmodel.build(inv, show="bogus")["show"] is None
+
+    html = client.get("/aggregates/").get_data(as_text=True)
+    assert 'href="/aggregates/?show=down"' in html and 'href="/aggregates/?show=disabled"' in html
+    html = client.get("/aggregates/?show=down").get_data(as_text=True)
+    assert "Showing only the <strong>1 down</strong> hypervisor," in html and "Show all hypervisors" in html
+    assert 'aria-current="page"' in html and "Down hypervisors (1 of" in html
+    assert 'href="/aggregates/?refresh=1&amp;show=down"' in html
+    assert client.get("/aggregates/?show=down&refresh=1").headers["Location"] == "/aggregates/?show=down"

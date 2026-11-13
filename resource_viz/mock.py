@@ -118,17 +118,24 @@ SERVERS = {
 
 
 class MockBackend:
-    def inventory(self):
-        time.sleep(mock_delay())
-        return copy.deepcopy(inventory())
+    fetched_at = None
 
-    def instances(self, host):
+    def inventory(self, refresh=False):
+        time.sleep(mock_delay())
+        if refresh or self.fetched_at is None:
+            self.fetched_at = time.time()
+        return dict(copy.deepcopy(inventory()), fetched_at=self.fetched_at)
+
+    def instances(self, host, refresh=False):
         time.sleep(mock_delay())
         servers = copy.deepcopy(SERVERS.get(host, []))
         images = {i: IMAGES[i] for i in {(s["image"] or {}).get("id") for s in servers} - {None}}
         warnings = ["Could not read the name of 1 image(s), so their IDs are shown: 404 Not Found"] \
             if IMAGE_GONE in images else []
-        return {"host": host, "servers": servers, "images": images, "warnings": warnings}
+        if refresh or self.fetched_at is None:
+            self.fetched_at = time.time()
+        return {"host": host, "servers": servers, "images": images, "warnings": warnings,
+                "fetched_at": self.fetched_at}
 
     def reset(self):
         pass

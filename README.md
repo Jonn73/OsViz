@@ -232,6 +232,9 @@ resource inventory tools), but it needs the `osc-placement` plugin.
   [OpenStack credentials](#openstack-credentials))
 * for the log search tool, network access to the OpenSearch REST API (and
   [OpenSearch credentials](#opensearch-credentials), if it needs any)
+* optionally, for the hypervisors' [kernel versions](#kernel-versions-over-snmp),
+  an SNMP agent on each hypervisor reachable on UDP port 161, and its
+  SNMPv2c read community
 
 ### With deploy/install.sh
 
@@ -239,7 +242,7 @@ Run the installer as root from a checkout of this repository:
 
 ```bash
 sudo deploy/install.sh --server-name osviz.example.com --clouds-yaml ./clouds.yaml \
-    --opensearch-config ./opensearch.yaml
+    --opensearch-config ./opensearch.yaml --snmp-config ./snmp.yaml
 ```
 
 Re-run it to deploy a new version. It's safe to repeat, and it:
@@ -254,7 +257,8 @@ Re-run it to deploy a new version. It's safe to repeat, and it:
    a placeholder and warns you to fill it in.
 5. installs `/etc/osviz/opensearch.yaml` (`root:osviz`, `0640`) from
    `--opensearch-config` in the same way, warning about a placeholder only
-   when the log search tool is enabled
+   when the log search tool is enabled, and `/etc/osviz/snmp.yaml` from
+   `--snmp-config` (the example leaves SNMP off, so there's no warning)
 6. checks the credentials **as the service will read them**, as user `osviz`
    with the service's groups, and reports any configuration problem
 7. installs `/etc/systemd/system/osviz.service` with your options filled in,
@@ -276,6 +280,7 @@ Re-run it to deploy a new version. It's safe to repeat, and it:
 | `--clouds-yaml FILE` | install FILE as `/etc/osviz/clouds.yaml` |
 | `--cloud NAME` | `clouds.yaml` entry to use (default `osviz`) |
 | `--opensearch-config FILE` | install FILE as `/etc/osviz/opensearch.yaml` (the log search tool's settings) |
+| `--snmp-config FILE` | install FILE as `/etc/osviz/snmp.yaml` (the SNMP community for [kernel versions](#kernel-versions-over-snmp)) |
 | `--tls-cert FILE`, `--tls-key FILE` | the HTTPS certificate (full chain) and key, if not from Let's Encrypt |
 | `--horizon-url URL` | link resources to Horizon (`OSVIZ_HORIZON_URL`) |
 | `--tools LIST` | enable only these tools, e.g. `octavia,usage` (`OSVIZ_TOOLS`) |
@@ -401,16 +406,40 @@ local runs:
 | `OSVIZ_REGION`          | Region name                                         |
 | `OSVIZ_TOOLS`           | Comma-separated tools to enable, e.g. `octavia` (default: all) |
 | `OSVIZ_HORIZON_URL`     | Horizon base URL, e.g. `https://horizon.example.com/dashboard`; links resources to Horizon |
-| `OSVIZ_USAGE_CACHE_MINUTES` | How long the usage tool reuses collected data (default 15; `0` = until refreshed) |
+| `OSVIZ_CACHE_MINUTES`   | How long the [shared OpenStack data](#shared-openstack-data) and the usage snapshot are reused (default 15; `0` = until refreshed). `OSVIZ_USAGE_CACHE_MINUTES` is read when it is unset |
 | `OSVIZ_SEARCH_CACHE_MINUTES` | How long an instance search result is kept for its CSV export (default 10; `0` = off) |
-| `OSVIZ_CACHE_DIR`       | Where the usage cache and instance search results live (default: systemd `CacheDirectory`, else `~/.cache/osviz`) |
+| `OSVIZ_CACHE_DIR`       | Where the shared OpenStack data, the usage snapshot, SNMP answers and instance search results live (default: systemd `CacheDirectory`, else `~/.cache/osviz`) |
 | `OSVIZ_OPENSEARCH_CONFIG` | The log search tool's settings file (default `/etc/osviz/opensearch.yaml`) |
+| `OSVIZ_SNMP_CONFIG`     | The SNMP settings for the hypervisors' [kernel versions](#kernel-versions-over-snmp) (default `/etc/osviz/snmp.yaml`) |
+| `OSVIZ_STATE_DIR`       | Where the permanent kernel version history lives (default: systemd `StateDirectory`, `/var/lib/osviz`, else `~/.local/state/osviz`) |
 | `OSVIZ_DEBUG`           | `1` logs every OpenStack API request and OpenSearch query; `http` also logs headers and bodies |
 | `OSVIZ_MOCK`            | `1` serves built-in demo data in every tool         |
 | `OSVIZ_MOCK_DELAY`      | Seconds the demo data takes to "query OpenStack" (default 0) |
 
 `GET /healthz` returns `{"status": "ok", "tools": [...]}` with the enabled
 tools.
+
+### Shared OpenStack data
+
+The big listings are fetched once and shared by every tool and every gunicorn
+worker: hypervisors, host aggregates, compute services, every server in every
+project, Keystone projects, flavours (with their extra specs and the projects
+that may use private ones) and the Placement inventories. Each is kept in
+`/var/cache/osviz` for 15 minutes (`OSVIZ_CACHE_MINUTES`). The
+[Hypervisor usage](#hypervisor-usage) tool's background collection fetches all
+of them, and the Aggregate Capacity, Flavours and Resource Inventory tools
+(including a hypervisor's instance list) read them, so whichever tool asks
+first pays for the query and the others reuse its answer. While one worker
+fetches a listing, the others wait for its result instead of asking again.
+
+These pages show how old their data is: **OpenStack data from 4 min ago ·
+Refresh**. **Refresh** fetches the listings that page uses afresh, and every
+other tool then sees the new copy. A failed query is not cached: the page shows
+the error and the next load tries again.
+
+The SNMP answers behind the [kernel versions](#kernel-versions-over-snmp) are
+shared the same way, and the other tools (Octavia, Instance, Instance Search,
+Migrations, Log search) look up what they need live.
 
 ## Octavia Visualisation
 
@@ -490,27 +519,91 @@ host is in **no** aggregate are collected in a grey **unassigned** card,
 which is always last.
 
 * Clicking an aggregate lists its hypervisors below the cards: state, status
-  (with the disabled reason), host IP, zone, type, vCPU/RAM/disk usage,
-  instance count and any other aggregates the host is in. Clicking a row
-  shows the full hypervisor record, the compute service, CPU info and the
-  instances on it, with the **OpenStack CLI** commands that show the same
+  (with the disabled reason), host IP, zone, type, the
+  [kernel version](#kernel-versions-over-snmp) if SNMP is configured,
+  vCPU/RAM/disk usage, instance count and any other aggregates the host is
+  in. Clicking a row shows the full hypervisor record, the compute service,
+  CPU info, the SNMP answer and the instances on it, with the **OpenStack CLI** commands that show the same
   (`openstack hypervisor show`, `openstack compute service list --host`,
   `openstack server list --all-projects --host`). An aggregate's details start
   with `openstack aggregate show <id>`. Commands, IDs and instance UUIDs have
   **copy** buttons, as in [Instance Search](#instance-search).
 * **Hypervisors in more than one aggregate** lists every host that belongs
   to several aggregates. Each aggregate name opens that aggregate at that
-  hypervisor.
+  hypervisor. The **N in several aggregates** button at the top jumps to it.
+* **Visualise** draws every hypervisor as a dot coloured by state, inside one
+  large circle per aggregate (the unassigned group is grey). The circles aren't
+  labelled: the **Aggregates** legend beside the map names each one by its
+  colour (eight colours, then grey), with its hypervisor count, and pointing at
+  a legend entry highlights that aggregate and its hypervisors. A **dotted**
+  circle is an aggregate that shares hypervisors with another.
+  Hypervisors in several aggregates have a dark ring and sit where their
+  aggregates' circles overlap, so shared hosts show up as overlaps. Point at a dot
+  or circle for details (a circle highlights its hypervisors and legend entry); select a dot to
+  open that hypervisor's row. If many aggregates all share hosts with each other,
+  no set of circles can show it exactly, and some circles overlap without sharing
+  a host.
+* The **down** and **disabled** counts at the top are links that show only the
+  hypervisors in that state (`?show=down`, `?show=disabled`): only the
+  aggregates that have any, with just those hypervisors in their lists, the
+  map and the several-aggregates list. **Show all hypervisors** goes back.
 * Lists of more than five hypervisors get a filter box. Hosts in an
   aggregate with no hypervisor record are flagged. The URL tracks the
   selection.
 
-Each page load makes three Nova calls. Hypervisors are requested at
-microversion 2.87 or below, because Nova removed the usage fields in 2.88.
+The data comes from the [shared OpenStack data](#shared-openstack-data)
+(aggregates, hypervisors and compute services; **Refresh** fetches them afresh).
+Hypervisors are requested at microversion 2.87 or below, because Nova removed
+the usage fields in 2.88.
 If the cloud can't provide them, the usage bars are hidden and a notice
 explains why.
 
 `GET /aggregates/api/inventory` returns the raw data as JSON.
+
+### Kernel versions over SNMP
+
+With an SNMP community configured, the hypervisor table has a **Kernel**
+column: the kernel release (e.g. `6.8.0-48-generic`) from each hypervisor's
+`SNMPv2-MIB::sysDescr.0` (`1.3.6.1.2.1.1.1.0`), read with SNMPv2c `GET`.
+Hover over it for the whole `sysDescr`. A hypervisor that doesn't answer
+shows *unavailable*, with the reason in its tooltip and details. Bare metal
+(Ironic) nodes are not queried. [Hypervisor usage](#hypervisor-usage) shows
+the same versions (read when it collects), with a filter by version.
+
+**Every version discovered is recorded permanently** in
+`/var/lib/osviz/kernel-history.json` (systemd's `StateDirectory`; elsewhere
+`OSVIZ_STATE_DIR`, else `~/.local/state/osviz`), by hypervisor name: when it
+was first and last seen. When a hypervisor reports a different version, a
+new entry is added, the hypervisor is marked **changed**, and its details
+list the history, newest first. The file is shared by every worker and both
+tools, and is never pruned; delete a hypervisor's entry by editing it (or
+the whole file to start again).
+
+The settings are in `/etc/osviz/snmp.yaml` (`OSVIZ_SNMP_CONFIG`; `root:osviz`,
+`0640`, because the community is a password), re-read when the file changes.
+Copy `deploy/snmp.yaml.example`, which explains each setting:
+
+```yaml
+community: "s3cret-read-only"   # the agents' read community; REPLACE_ME or none = SNMP off
+port: 161
+timeout: 1          # seconds per attempt
+retries: 1          # resends to hosts that haven't answered
+address: host_ip    # or hypervisor_hostname, service_host
+cache_seconds: 600  # how long an answer is reused (failures: at most 60)
+```
+
+Every hypervisor is asked at once from one socket, so a page load waits at
+most `timeout × (retries + 1)` seconds for SNMP, and answers are reused for
+`cache_seconds` by every tool and gunicorn worker (in `/var/cache/osviz`). Each agent must allow the community
+to read `sysDescr` (with net-snmp, `rocommunity <community> <osviz host>`), and
+UDP port 161 must be open from the osviz host. Check one with:
+
+```bash
+snmpget -v2c -c '<community>' <host ip> SNMPv2-MIB::sysDescr.0
+```
+
+If no hypervisor answers, the page says so once; check the community, the
+agents and the firewall.
 
 ## Flavours
 
@@ -599,7 +692,7 @@ a deleted flavour count towards a listed flavour with the same name.
 
 ## Hypervisor usage
 
-Served at `/usage/`, with three views:
+Served at `/usage/`, with four views:
 
 * **By aggregate**: every aggregate's hypervisor, instance and vCPU totals,
   with a page per aggregate. That page lists its hypervisors; expand one to
@@ -607,13 +700,22 @@ Served at `/usage/`, with three views:
   name, instance count or vCPUs used. Hypervisors with more vCPUs allocated
   than their Placement limit, (physical vCPUs − reserved) ×
   `cpu_allocation_ratio`, are **shaded red**. Hypervisors in no aggregate are
-  grouped as a grey **unassigned** row.
+  grouped as a grey **unassigned** row. With SNMP configured, each
+  hypervisor's [kernel version](#kernel-versions-over-snmp) is shown under its name.
+* **All hypervisors**: every hypervisor once, sortable by any column, with its
+  state, the aggregates it's in, its instance count, vCPUs used (and limit)
+  and, with SNMP configured, its **kernel version**. A hypervisor whose
+  kernel has changed is marked **changed**, with the history of every version
+  recorded and when each was first and last seen. The **Kernel** list shows
+  only the hypervisors running one discovered version (or with none
+  reported). Each name opens the hypervisor frame described below.
 * **By flavor**: flavors grouped by type (names are `<type>.<size>`), with
   sizes in vCPU order and a page per type. Each size expands to its
   instances, with sorting on any column and a state filter. Each instance's
   **hypervisor is a link** that opens a floating frame with that
   hypervisor's details:
-  * its state, aggregates, vCPUs against its limit, and RAM and disk allocated
+  * its state, aggregates, kernel (with its history if it changed), vCPUs
+    against its limit, and RAM and disk allocated
   * the **OpenStack CLI** commands that show the same (`openstack hypervisor
     show`, `openstack server list --all-projects --host <host> --long`)
   * a flavour summary
@@ -629,8 +731,9 @@ Served at `/usage/`, with three views:
   scheduled or shelved-offloaded, grouped by state.
 
 Collecting the data lists every server in the cloud, which can take minutes.
-It runs **in the background**, and the result is cached for 15 minutes
-(`OSVIZ_USAGE_CACHE_MINUTES`):
+It runs **in the background**, fills the [shared OpenStack data](#shared-openstack-data)
+the other tools use (and reuses what they fetched), and the result is cached
+for 15 minutes (`OSVIZ_CACHE_MINUTES`):
 
 * With fresh data, pages load immediately.
 * Otherwise, any usage page, or **Refresh now**, starts a collection and shows

@@ -24,6 +24,10 @@ RuntimeDirectory=osviz
 CacheDirectory=osviz
 # Owned by User= (osviz); 0700 because the cache holds instance and project names.
 CacheDirectoryMode=0700
+# /var/lib/osviz: permanent records, i.e. the history of every hypervisor kernel
+# version discovered over SNMP (exported as $STATE_DIRECTORY).
+StateDirectory=osviz
+StateDirectoryMode=0700
 Environment=OS_CLIENT_CONFIG_FILE=/etc/osviz/clouds.yaml
 Environment=OS_CLOUD=osviz
 # Optional: Horizon links, and enabling only some tools.
@@ -32,8 +36,12 @@ Environment=OS_CLOUD=osviz
 # The log search tool's OpenSearch URL and API key (root:osviz 0640, like
 # clouds.yaml; this is the default path).
 #Environment=OSVIZ_OPENSEARCH_CONFIG=/etc/osviz/opensearch.yaml
-# How long the usage tool reuses collected data (minutes; 0 = until refreshed).
-#Environment=OSVIZ_USAGE_CACHE_MINUTES=15
+# The SNMP community for the hypervisors' kernel versions (root:osviz 0640;
+# this is the default path).
+#Environment=OSVIZ_SNMP_CONFIG=/etc/osviz/snmp.yaml
+# How long the OpenStack data every tool shares (and the usage snapshot) is
+# reused (minutes; 0 = until refreshed).
+#Environment=OSVIZ_CACHE_MINUTES=15
 # How long an instance search result is kept for its CSV export (minutes; 0 = off).
 #Environment=OSVIZ_SEARCH_CACHE_MINUTES=10
 # Log every OpenStack API request and OpenSearch query (1), or also full

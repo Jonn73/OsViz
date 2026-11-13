@@ -171,3 +171,21 @@ table.compact th, table.compact td { padding: 5px 8px; }
     max-height: none; border-radius: 0; resize: none; }
   .usage-panel-head { cursor: default; }
 }
+
+/* All hypervisors: kernel versions and their history */
+.stat-warn { border-color: var(--warn); }
+.tag-warn { color: var(--warn); border: 1px solid var(--warn); margin-left: 0; }
+.mono { font-family: var(--mono); font-size: 0.85rem; }
+.kernel-filter { align-items: center; flex-wrap: wrap; gap: 12px; }
+.kernel-filter select { font: inherit; font-size: 0.85rem; padding: 3px 6px; margin-left: 6px; }
+table.all-hvs td.wrap { white-space: normal; }
+table.all-hvs tr.over td { background: var(--over-bg); }
+details.kernel-history { margin-top: 4px; font-size: 0.8rem; }
+details.kernel-history summary { cursor: pointer; color: var(--muted); }
+table.kernel-history { width: auto; margin: 6px 0 4px; }
+table.kernel-history th, table.kernel-history td { padding: 3px 8px; }
+table.kernel-history tr.current td { font-weight: 600; }
+.muted { color: var(--muted); }
+
+/* A disabled compute service whose reason is the tooltip. */
+.reason[title] { text-decoration: underline dotted; cursor: help; }

@@ -2,6 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
+  <link rel="icon" type="image/svg+xml" href="{{ url_for('static', filename='logo.svg') }}">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{% block title %}{% endblock %} · Usage · OpenStack Visualiser</title>
   <link rel="stylesheet" href="{{ url_for('static', filename='osviz.css') }}">
@@ -14,6 +15,7 @@
     <h1><a href="{{ url_for('usage.index') }}">Hypervisor usage</a></h1>
     <nav class="subnav" aria-label="Usage views">
       <a href="{{ url_for('usage.index') }}"{% if request.endpoint in ('usage.index', 'usage.aggregate') %} aria-current="page"{% endif %}>By aggregate</a>
+      <a href="{{ url_for('usage.hypervisors') }}"{% if request.endpoint in ('usage.hypervisors', 'usage.hypervisor') %} aria-current="page"{% endif %}>All hypervisors</a>
       <a href="{{ url_for('usage.flavors') }}"{% if request.endpoint in ('usage.flavors', 'usage.flavor_type') %} aria-current="page"{% endif %}>By flavor</a>
       <a href="{{ url_for('usage.unplaced') }}"{% if request.endpoint == 'usage.unplaced' %} aria-current="page"{% endif %}>Not on a hypervisor</a>
     </nav>

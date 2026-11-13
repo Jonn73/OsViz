@@ -1,0 +1,7 @@
+{# "OpenStack data from <time> (N min ago) · Refresh" for pages built from the shared cache
+   (osviz/shared.py). The Refresh link adds ?refresh=1, which fetches the data afresh. #}
+{% macro freshness(fetched_at) -%}
+{% set when, ago = osviz_data_age(fetched_at) %}
+{% if when %}<p class="freshness">OpenStack data from <time title="{{ when }}">{{ ago }}</time>, shared by every tool
+  · <a href="{{ osviz_refresh_url() }}" data-loading="Fetching fresh data from OpenStack…">Refresh</a></p>{% endif %}
+{%- endmacro %}

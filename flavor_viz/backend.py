@@ -1,7 +1,8 @@
-"""Collect Nova flavours (with extra specs), host aggregates and hypervisors.
+"""Nova flavours (with extra specs), host aggregates and hypervisors, from the shared cache.
 
-The inventory is three API calls, converted to plain dicts with Nova API key
-names::
+The inventory comes from the datasets every tool shares (:mod:`osviz.shared`:
+``flavors``, ``servers``, ``projects``, ``aggregates`` and ``hypervisors``),
+as plain dicts with Nova API key names::
 
     {
         "flavors": [{"id", "name", "vcpus", "ram", "disk", "swap", "OS-FLV-EXT-DATA:ephemeral",
@@ -14,14 +15,13 @@ names::
         "aggregates": [{"id", "name", "availability_zone", "hosts": [...], "metadata": {...}}],
         "hypervisors": [{"id", "hypervisor_hostname", "state", "status", "hypervisor_type",
                          "service": {"host", ...}}],
+        "fetched_at": oldest dataset's fetch time (epoch seconds),
         "warnings": ["...", ...],
     }
 
-Flavours are listed public and private (``is_public=None``, admin only).
-Extra specs come with the list from microversion 2.61; older clouds cost one
-call per flavour with extra specs. Each private flavour costs one call for
-the projects that may use it (``os-flavor-access``, ``WORKERS`` at a time),
-plus one Keystone call for their names.
+Flavours are listed public and private (``is_public=None``, admin only),
+with the projects that may use each private one (see
+:func:`osviz.shared.fetch_flavors`); their names come from Keystone.
 
 Instances are counted per flavour from one ``servers(details=True,
 all_projects=True)`` listing. From microversion 2.47 a server embeds its
@@ -29,15 +29,12 @@ flavour by ``original_name`` (no ID), so those are counted by name; older
 clouds give the flavour's ID.
 """
 
-import concurrent.futures
 import logging
+import time
 
-from osviz.client import Backend, to_plain
+from osviz.client import Backend
 
 log = logging.getLogger(__name__)
-
-EXTRA_SPECS_MICROVERSION = "2.61"
-WORKERS = 8  # concurrent flavour access requests
 
 
 def _attr(obj, key):
@@ -64,75 +61,64 @@ def flavor_ref(server_flavor):
 class FlavorBackend(Backend):
     """Read-only view of flavours and aggregates. Needs Nova admin rights for aggregates and hypervisors."""
 
-    def inventory(self):
-        from openstack import utils
-
-        compute = self.conn.compute
+    def inventory(self, refresh=False):
+        """The inventory; ``refresh`` fetches every dataset afresh instead of using the cache."""
+        since = time.time() if refresh else 0.0
         result = {"flavors": [], "aggregates": [], "hypervisors": [], "projects": {}, "warnings": []}
+        used = []
+
+        def get(name):
+            dataset = self.shared.get(name, since)
+            used.append(dataset)
+            return dataset.value
+
         with self.timed("flavours", lambda: (
-                f"{len(result['flavors'])} flavour(s), {len(result['aggregates'])} aggregate(s), "
-                f"{len(result['hypervisors'])} hypervisor(s)")):
-            # At 2.61+ the list carries extra_specs, so only fetch them separately on older clouds
-            # (otherwise every flavour without extra specs would cost a call).
-            listed = utils.supports_microversion(compute, EXTRA_SPECS_MICROVERSION)
-            # "None" lists public and private flavours (admin only; others get the public ones).
-            result["flavors"] = [to_plain(f) for f in compute.flavors(details=True, is_public="None",
-                                                                      get_extra_specs=not listed)]
-            self._access(result)
-            result["instance_counts"] = self._instance_counts(result["warnings"])
+                f"{len(result['flavors'])} flavour(s), {len(result['aggregates'] or [])} aggregate(s), "
+                f"{len(result['hypervisors'] or [])} hypervisor(s)")):
+            result["flavors"] = [dict(f) for f in get("flavors")]
+            result["projects"] = self._project_names(result, get)
+            result["instance_counts"] = self._instance_counts(result["warnings"], get)
             try:
-                result["aggregates"] = [to_plain(a) for a in compute.aggregates()]
-                result["hypervisors"] = [to_plain(h) for h in compute.hypervisors(details=True)]
+                result["aggregates"] = get("aggregates")
+                result["hypervisors"] = get("hypervisors")["hypervisors"]
             except Exception as exc:  # noqa: BLE001 - flavours are still worth showing
                 log.info("Aggregates or hypervisors unavailable: %s", exc)
                 result["warnings"].append(
                     f"Aggregates or hypervisors unavailable, so eligible hypervisors aren't shown: {exc}")
                 result["aggregates"] = result["hypervisors"] = None
+        for d in used:
+            result["warnings"][:0] = [w for w in d.warnings if w not in result["warnings"]]
+        result["fetched_at"] = min(d.fetched_at for d in used)
         return result
 
-    def _instance_counts(self, warnings):
+    @staticmethod
+    def _instance_counts(warnings, get):
         """Instances per flavour, ``{by_id, by_name, total}``; None (and a warning) if unavailable."""
         by_id, by_name, total = {}, {}, 0
         try:
-            for server in self.conn.compute.servers(details=True, all_projects=True):
-                total += 1
-                name, flavor_id = flavor_ref(_attr(server, "flavor"))
-                if name:
-                    by_name[name] = by_name.get(name, 0) + 1
-                elif flavor_id:
-                    by_id[flavor_id] = by_id.get(flavor_id, 0) + 1
+            servers = get("servers")
         except Exception as exc:  # noqa: BLE001 - flavours are still worth showing
             log.info("Servers unavailable: %s", exc)
             warnings.append(f"Instances couldn't be listed, so instance counts aren't shown: {exc}")
             return None
+        for server in servers:
+            total += 1
+            name, flavor_id = flavor_ref(server.get("flavor"))
+            if name:
+                by_name[name] = by_name.get(name, 0) + 1
+            elif flavor_id:
+                by_id[flavor_id] = by_id.get(flavor_id, 0) + 1
         return {"by_id": by_id, "by_name": by_name, "total": total}
 
-    def _flavor_access(self, flavor_id):
-        try:
-            return [a.get("tenant_id") for a in self.conn.compute.get_flavor_access(flavor_id)], None
-        except Exception as exc:  # noqa: BLE001 - one flavour's access list shouldn't hide the rest
-            log.info("Access list of flavour %s unavailable: %s", flavor_id, exc)
-            return None, exc
-
-    def _access(self, result):
-        """Set ``access_project_ids`` on each private flavour, and ``projects`` to their names."""
-        private = [f for f in result["flavors"] if f.get("os-flavor-access:is_public") is False]
-        with concurrent.futures.ThreadPoolExecutor(max_workers=WORKERS) as pool:
-            answers = list(pool.map(self._flavor_access, [f["id"] for f in private]))
-        failed = []
-        for flavor, (ids, exc) in zip(private, answers):
-            flavor["access_project_ids"] = ids
-            if exc is not None:
-                failed.append((flavor.get("name"), exc))
-        if failed:
-            result["warnings"].append(
-                f"Could not read which projects may use {len(failed)} private flavour(s) "
-                f"({', '.join(sorted(n or '?' for n, _ in failed)[:10])}): {failed[0][1]}")
-        wanted = {p for ids, _ in answers for p in ids or ()}
+    @staticmethod
+    def _project_names(result, get):
+        """Names of the projects that may use the private flavours (empty if none, or unreadable)."""
+        wanted = {p for f in result["flavors"] for p in f.get("access_project_ids") or ()}
         if not wanted:
-            return
+            return {}
         try:
-            result["projects"] = {p.id: p.name for p in self.conn.identity.projects() if p.id in wanted}
+            return {pid: name for pid, name in get("projects").items() if pid in wanted}
         except Exception as exc:  # noqa: BLE001 - IDs still identify the projects
             log.info("Keystone projects unavailable: %s", exc)
             result["warnings"].append(f"Project names unavailable, so only their IDs are shown: {exc}")
+            return {}

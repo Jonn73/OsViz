@@ -119,7 +119,7 @@ def test_api_and_errors():
     class Broken(MockBackend):
         resets = 0
 
-        def inventory(self):
+        def inventory(self, **_):
             raise RuntimeError("placement is down")
 
         def reset(self):
@@ -164,7 +164,7 @@ def _conn(fail=(), hypervisors_fail=False, calls=None):
             return _Response(200, {"inventories": {"VCPU": {"total": 8, "reserved": 0, "allocation_ratio": 2.0}}})
         return _Response(200, {"usages": {"VCPU": 3}})
 
-    def hypervisors(details):
+    def hypervisors(**query):
         if hypervisors_fail:
             raise RuntimeError("forbidden")
         return [{"id": "u1", "hypervisor_hostname": "hv1", "state": "up", "status": "enabled"}]
@@ -236,7 +236,7 @@ def test_host_instances_errors():
     class Broken(MockBackend):
         resets = 0
 
-        def instances(self, host):
+        def instances(self, host, **_):
             raise RuntimeError("nova is down")
 
         def reset(self):
@@ -251,8 +251,11 @@ def test_host_instances_errors():
 def test_backend_lists_instances_with_image_names():
     pytest.importorskip("openstack")
     queries = []
-    servers = [{"id": "s1", "name": "a", "image": {"id": "i1"}}, {"id": "s2", "name": "b", "image": {"id": "i2"}},
-               {"id": "s3", "name": "c", "image": ""}]
+    host = "OS-EXT-SRV-ATTR:host"
+    servers = [{"id": "s1", "name": "a", "image": {"id": "i1"}, host: "hv1"},
+               {"id": "s2", "name": "b", "image": {"id": "i2"}, host: "hv1"},
+               {"id": "s3", "name": "c", "image": "", host: "hv1"},
+               {"id": "s4", "name": "elsewhere", "image": {"id": "i3"}, host: "hv2"}]
 
     def list_servers(**query):
         queries.append(query)
@@ -264,18 +267,13 @@ def test_backend_lists_instances_with_image_names():
         return NS(name="ubuntu")
 
     conn = NS(compute=NS(servers=list_servers), image=NS(get_image=get_image))
-    listing = ResourceBackend(FakeClient(conn)).instances("hv1")
-    assert queries == [{"details": True, "all_projects": True, "compute_host": "hv1"}]
+    backend = ResourceBackend(FakeClient(conn))
+    listing = backend.instances("hv1")
+    # Every server, from the shared servers dataset, filtered here by compute host.
+    assert queries == [{"details": True, "all_projects": True}]
     assert [s["id"] for s in listing["servers"]] == ["s1", "s2", "s3"]
-    assert listing["images"] == {"i1": "ubuntu", "i2": None}
+    assert listing["images"] == {"i1": "ubuntu", "i2": None} and listing["fetched_at"]
     assert listing["warnings"] == ["Could not read the name of 1 image(s), so their IDs are shown: 404 image gone"]
-
-
-def test_host_filter_is_sent_to_nova_and_not_applied_client_side():
-    """``host=`` would also filter on Server.host (empty in responses) and drop every server."""
-    pytest.importorskip("openstack")
-    from openstack.compute.v2.server import Server
-
-    mapping = Server._query_mapping
-    assert mapping._transpose({"compute_host": "hv1"}, Server) == {"host": "hv1"}
-    assert "compute_host" in mapping._mapping  # a query key, so not a client-side filter
+    assert [s["id"] for s in backend.instances("hv2")["servers"]] == ["s4"] and len(queries) == 1  # cached
+    backend.instances("hv2", refresh=True)
+    assert len(queries) == 2

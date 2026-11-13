@@ -165,7 +165,7 @@ def build(inventory):
             "instances": None if counts is None else sum(x["instances"] for x in flavors),
         })
     counted = sum(g["instances"] for g in out) if counts is not None else None
-    return {"groups": out, "flavors": sum(len(g["flavors"]) for g in out),
+    return {"groups": out, "flavors": sum(len(g["flavors"]) for g in out), "fetched_at": inventory.get("fetched_at"),
             "instances": None if counts is None else counts.get("total", counted),
             # Instances whose flavour isn't listed (deleted, or a name/ID that matches none).
             "unmatched": None if counts is None else max(0, counts.get("total", counted) - counted),

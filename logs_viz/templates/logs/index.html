@@ -2,6 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
+  <link rel="icon" type="image/svg+xml" href="{{ url_for('static', filename='logo.svg') }}">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   {% set terms = [form.host, form.program if form.program != all_programs else "", form.q] | select | list %}
   <title>{% if terms %}{{ terms | join(" · ") }} · {% endif %}Log search · OpenStack Visualiser</title>

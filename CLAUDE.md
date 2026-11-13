@@ -9,12 +9,13 @@ credentials) with a portal at `/` and one tool per sub-path:
 
 - `/octavia/` (`octavia_viz`): look up an Octavia load balancer by IP/DNS and draw its topology.
 - `/aggregates/` (`aggregate_viz`): Nova host aggregates and their hypervisors, plus an `unassigned`
-  group.
+  group, with each hypervisor's kernel version over SNMP when a community is configured.
 - `/flavors/` (`flavor_viz`, "Flavours"): flavours grouped by type (`<type>.<size>` names; others under
   "Special cases"), sizes compared by vCPUs/RAM/disk, and a popup of the hypervisors each flavour's
   `aggregate_instance_extra_specs` allow.
 - `/usage/` (`usage_viz`): instances and vCPUs per hypervisor by aggregate, oversubscription against
-  Placement, instances by flavor, and instances not on any hypervisor.
+  Placement, every hypervisor with its aggregates and kernel version (filterable, with the history when
+  it changed), instances by flavor, and instances not on any hypervisor.
 - `/resources/` (`resource_viz`, "Resource Inventory"): the Placement inventory and usage of every
   hypervisor (root resource provider, with nested providers inside) as a grid sorted by name, with a
   name filter.
@@ -54,8 +55,9 @@ There is no linter or build step configured.
 
 Configuration is all environment variables, documented in the module docstrings of
 `osviz/__init__.py` (suite-wide: `OSVIZ_CLOUD` overrides `OS_CLOUD`, `OSVIZ_REGION`, `OSVIZ_MOCK`,
-`OSVIZ_DEBUG`, `OSVIZ_TOOLS`, `OSVIZ_MOCK_DELAY`, `OSVIZ_HORIZON_URL`) and `usage_viz/__init__.py`
-(`OSVIZ_USAGE_CACHE_MINUTES`, `OSVIZ_CACHE_DIR`) and `logs_viz/__init__.py` (`OSVIZ_OPENSEARCH_CONFIG`)
+`OSVIZ_DEBUG`, `OSVIZ_TOOLS`, `OSVIZ_MOCK_DELAY`, `OSVIZ_HORIZON_URL`, `OSVIZ_SNMP_CONFIG`,
+`OSVIZ_STATE_DIR`, `OSVIZ_CACHE_MINUTES` (falls back to the older `OSVIZ_USAGE_CACHE_MINUTES`),
+`OSVIZ_CACHE_DIR`) and `usage_viz/__init__.py` and `logs_viz/__init__.py` (`OSVIZ_OPENSEARCH_CONFIG`)
 and `address_viz/__init__.py` (`OSVIZ_SEARCH_CACHE_MINUTES`).
 Document new variables there and in the README.
 
@@ -125,6 +127,25 @@ Document new variables there and in the README.
   seen.
 - `templates/osviz/_nav.html` is included at the top of every page. `static/osviz.css` holds the
   colour tokens (light/dark), base page, nav and portal styles. Tool CSS only adds tool-specific rules.
+  `static/logo.svg` (the OpenStack mark with a magnifying glass; its own `prefers-color-scheme` rules)
+  is the nav's home icon and every page's `<link rel="icon">` (right after `<meta charset>`).
+- Shared OpenStack data (`shared.py`): `SharedData` caches named *datasets* (`FETCHERS`: `hypervisors`
+  = `{microversion, hypervisors}` at `min(cloud max, 2.87)` with `with_servers` from 2.53 (Nova 2.88
+  removed vcpus/memory/disk/running_vms), `aggregates`, `services` (nova-compute), `servers` (all
+  projects), `projects` (id → name), `flavors` (with extra specs and private `access_project_ids`),
+  `placement` (providers with inventories/usages)) as API-name JSON in
+  `<cache dir>/shared-<cloud[-region]>-<name>.json`, shared by every tool and worker. `get(name, since)`
+  returns a `Dataset` (`value`, `fetched_at`, `warnings`), fetching when stale (`ttl_minutes()`,
+  `OSVIZ_CACHE_MINUTES`) or older than `since` (a refresh), under a per-dataset `flock` so one worker
+  fetches while the others wait; a failed fetch raises and caches nothing; an unusable directory
+  (`cache_problem()`) → per-worker memory with the problem as a warning. `Backend.shared` is the client's
+  one store (`for_client()`). The usage collection fills them all; aggregates, flavours and resources
+  read them (`inventory(refresh=False)` → `fetched_at` = oldest dataset). Their pages render
+  `osviz/_freshness.html` `freshness(view.fetched_at)` ("OpenStack data from N min ago · Refresh", Jinja
+  globals `osviz_data_age`/`osviz_refresh_url`); `?refresh=1` fetches afresh and redirects to
+  `osviz.without_refresh()`. Mocks take `refresh` and return `fetched_at`. `tests/conftest.py` patches
+  `hypervisor_microversion` and `openstack.utils.supports_microversion` (fake connections can't
+  negotiate). Bump `shared.VERSION` when a dataset's shape changes.
 
 Adding a tool: create the package (exposing `TOOL`, a `blueprint(backend)` factory, a `Backend`
 subclass and a `MockBackend`) and add its module name to `TOOL_MODULES`. The portal, nav,
@@ -138,10 +159,8 @@ sub-path.
 
 ### Aggregates tool (`aggregate_viz/`)
 
-- `backend.AggregateBackend.inventory()` makes 3 Nova calls. Hypervisors are requested with
-  `microversion=min(cloud max, 2.87)` (the SDK forwards `microversion` through `hypervisors(**query)`),
-  because Nova 2.88 removed the vcpus, memory, disk and running_vms fields. `with_servers` is only
-  sent at 2.53 or later.
+- `backend.AggregateBackend.inventory(refresh)` reads the shared `aggregates`, `hypervisors` and
+  `services` datasets (services optional, a warning).
 - `viewmodel.build()` matches aggregate `hosts` (compute service hosts) to `hypervisor.service.host`.
   A host can be in several aggregates, and its row ids are scoped per group (`agg-<id>--hv-<id>`).
   Hypervisors in no aggregate go into the synthetic group `agg-unassigned`, which is always sorted
@@ -152,19 +171,59 @@ sub-path.
   expand that row.
 - Groups and hypervisor rows carry `cli` (`aggregate show`; `hypervisor show`, `compute service list
   --host`, `server list --all-projects --host`), rendered by `cli_lines` in the detail panes.
+- Kernel versions: `osviz/snmp.py` is a dependency-free SNMPv2c `GET` client (BER by hand;
+  `get_many()` asks every host at once from one UDP socket per address family, matching replies by
+  request ID and source, retransmitting `retries` times). Settings: `/etc/osviz/snmp.yaml`
+  (`OSVIZ_SNMP_CONFIG`, `deploy/snmp.yaml.example`, `install.sh --snmp-config`); a missing file or no
+  community (`REPLACE_ME`) = off, an invalid one = a page warning. `KernelProbe.lookup(hypervisors)`
+  queries `sysDescr.0` at `Config.address` (`host_ip` by default; Ironic skipped), cached for
+  `cache_seconds` (failures `ERROR_CACHE_SECONDS`) in `<cache dir>/snmp-kernels.json`, shared by every
+  worker (`flock` while querying; keyed by a hash of community and port, never the community itself;
+  memory fallback). `KernelProbe.shared()` is the one probe per process that every tool's backend uses. `AggregateBackend(client, probe=)` puts the
+  results in `inventory["kernels"]` (hypervisor id → `{address, sys_descr, kernel, error}`, None when
+  off); `viewmodel` sets `kernel`/`snmp` rows, `kernels_known` and `columns` (the table's colspan).
+  `tests/conftest.py` points `OSVIZ_SNMP_CONFIG` at a missing file and `OSVIZ_STATE_DIR` at a temp dir.
+- Kernel history: `osviz/kernel_history.py` `KernelHistory` is the permanent record,
+  `<state dir>/kernel-history.json` (`OSVIZ_STATE_DIR`, `$STATE_DIRECTORY` = systemd `StateDirectory`,
+  `/var/lib/osviz`), `{hypervisor_hostname: [{kernel, sys_descr, first_seen, last_seen}]}` oldest first,
+  never pruned; `record()` (flock + atomic replace, 0600) extends `last_seen` or appends on a change;
+  unusable directory → per-worker memory and `problem()`. `KernelProbe` records only answers it just
+  queried (not its cache hits) and adds each hypervisor's `history` to its result; `view()` formats it
+  newest first. Changed = more than one entry. The aggregates mock's `KERNEL_HISTORY` is the demo data
+  for both tools.
 - `static/aggregates.js`: single-selection cards, expandable rows, filter, and hash sync. Under
-  `html.js`, CSS hides unselected `.agg-detail` and closed `.hv-details`.
+  `html.js`, CSS hides unselected `.agg-detail` and closed `.hv-details`. It exposes
+  `window.osvizAggregates.openAt`.
+- `?show=down|disabled` (`viewmodel.SHOW`, `build(inventory, show)`; the topbar's down/disabled counts
+  link there): groups keep only matching rows (`shown`), groups without any are dropped, and the map
+  and `multi` are filtered; totals (including `multi`) stay global; a `.show-banner` links back.
+- Topbar: `.multi-button` (jumps to `#multi`), **Visualise** (`[data-open-map]`, shown by JS) and
+  **Refresh** (`?refresh=1`). `viewmodel.build()["map"]` (`{aggregates: [{id = group dom_id, name,
+  synthetic, count}] (non-empty only), hypervisors: [{id, name, state, status, status_class, vms,
+  groups, rows: {group dom_id: row dom_id}}]}`) is embedded as `#agg-map-data` JSON for
+  `static/aggregates-map.js`: `<dialog id="agg-map">` with an SVG Euler diagram. Its layout (pure
+  `compute(data)`, also `window.osvizAggregateLayout`) packs hypervisors with the same groups into
+  rigid sunflower "regions", then simulates regions: pulled to each group's circle (approximate minimal
+  enclosing circle), pushed (capped) out of circles of groups they aren't in, collisions; the pull never
+  fades, so impossible overlaps settle instead of inflating. Dots coloured by status (`--ok/--warn/--bad`),
+  multi-aggregate dots ringed. Circles are unlabelled; the `.map-aggs` legend (built once, in page
+  order) names them by colour: `--agg-1..8` (the reference categorical palette, status-like hues
+  last), the rest neutral; unassigned grey. Dotted (`DOTTED`, `g.shared`) only for aggregates sharing
+  a hypervisor with another. Legend rows are a grid (icon, name, count) so icons align with text.
+  Hovering/focusing a legend entry or circle calls `highlight(group)` (circle, its dots, its entry). Clicking a dot calls
+  `openAt()`. `test_map_layout_puts_each_dot_in_exactly_its_circles` runs the layout with the optional
+  `py_mini_racer` (skipped without it).
 
 ### Flavour tool (`flavor_viz/`)
 
-- `backend.FlavorBackend.inventory()`: `compute.flavors(details=True, is_public="None",
-  get_extra_specs=...)` (`"None"` = public and private, admin only; extra specs come with the list from
-  2.61, so `get_extra_specs` only when the cloud is older, or every specless flavour costs a call), then
-  `aggregates()` and `hypervisors(details=True)`; if those fail they are None with a warning. `_access()`
-  sets `access_project_ids` on each private flavour (`get_flavor_access`, `WORKERS` at a time; None on
-  failure, one warning) and `projects` (id → name, one `identity.projects()`; optional).
+- `backend.FlavorBackend.inventory(refresh)` reads the shared `flavors` dataset (`shared.fetch_flavors()`:
+  `compute.flavors(details=True, is_public="None", get_extra_specs=...)`, `"None"` = public and private,
+  admin only; extra specs come with the list from 2.61, so `get_extra_specs` only when the cloud is
+  older; `access_project_ids` on each private flavour via `get_flavor_access`, `WORKERS` at a time, None
+  on failure, one warning), then `aggregates` and `hypervisors` (None with a warning on failure).
+  `_project_names()` sets `projects` (id → name from the `projects` dataset; optional).
   `_instance_counts()` sets `instance_counts` (`{by_id, by_name, total}`, None with a warning on failure)
-  from one `servers(details=True, all_projects=True)`: `flavor_ref()` counts by embedded `original_name`
+  from the `servers` dataset: `flavor_ref()` counts by embedded `original_name`
   (2.47+; the SDK copies it into `id`, so `id` is only used without it), else by ID.
   `viewmodel.instance_count()` adds both for a flavour; groups and the page total them, and `unmatched`
   is the rest of `total` (deleted flavours).
@@ -181,7 +240,7 @@ sub-path.
 - Groups are `<details class="group">` (an open one spans the row; `flavors.js` keeps it in the hash).
   Flavour rows are `a.size[data-panel]` linking to `/flavors/flavor?id=` (page, `flavor.html`); the JS
   fetches `/flavors/flavor/panel?id=` (`_flavor.html`) into `<dialog id="flavor-dialog">`. The popups
-  reuse the last inventory for `POPUP_REUSE_SECONDS` (per worker); the index always reads afresh.
+  reuse the last inventory for `POPUP_REUSE_SECONDS` (per worker); the index reads the shared datasets.
 - The mock reuses `aggregate_viz.mock`'s aggregates and hypervisors.
 
 ### Usage tool (`usage_viz/`)
@@ -189,7 +248,10 @@ sub-path.
 A port of the standalone `hypervisor_usage.py` report. `model.py` holds its dataclasses (`Snapshot` →
 `Aggregate` → `Hypervisor` → `Instance`, plus `FlavorType`/`FlavorGroup` from `group_by_flavor()`),
 and these are what the templates render. Unlike the other tools, it does not use API-name dicts.
-`backend.collect()` is the script's collection logic, with `warn()` turned into snapshot warnings.
+`backend.collect(shared, warn, probe, since)` is the script's collection logic, built on the shared
+datasets (`hypervisors`, `placement` for the VCPU inventories, `servers`, `aggregates`, `projects`, and
+`flavors` only when servers carry flavour IDs, i.e. before 2.47), with `warn()` turned into snapshot
+warnings; it returns `(aggregates, unplaced, oldest fetched_at)`, which is the snapshot's `collected_at`.
 `UsageBackend.snapshot(refresh)` caches in a JSON file keyed by cloud and region, with a TTL. The file
 lives in `OSVIZ_CACHE_DIR`, `$CACHE_DIRECTORY` or `~/.cache/osviz`. An `fcntl` lock lets one worker
 collect while the others wait, and a memo keyed by file mtime avoids re-parsing. If `cache_problem()`
@@ -205,7 +267,14 @@ or after `since` exists, `error` if `<cache>.error.json` (shared by all workers)
 otherwise `running` or `idle`. `POST /refresh` uses `since = asked = now`, so old data doesn't count.
 URL timestamps are rounded **down** (`_stamp()`).
 
-Hypervisor details: `Snapshot.hypervisor_slug()` and `hypervisor_by_slug()` (cached per snapshot, never
+Hypervisor details: Kernels: `collect()` calls `load_kernels()` (the `KernelProbe`) during the
+background collection and sets `Hypervisor.host_ip`/`kernel_address`/`kernel`/`sys_descr`/`kernel_error`/
+`kernel_history` (a copy taken at collection time); `Snapshot.kernels_known` and `kernel_versions()`
+(numeric `version_key()` order). `/usage/hypervisors` ("All hypervisors" tab, `all_hypervisor_rows()`)
+lists every hypervisor with aggregates, instances, vCPUs and kernel, `?kernel=<version>` (or `-`, none
+reported; unknown values show all) filters, and `select[data-autosubmit]` submits on change.
+
+`Snapshot.hypervisor_slug()` and `hypervisor_by_slug()` (cached per snapshot, never
 written to the cache file) and `model.flavor_summary()` feed `templates/usage/_hypervisor.html` (via `hypervisor_context()`, which also
 gives `cli`, the `hypervisor show`/`server list --host` commands; `usage.js` calls `osvizCopy.refresh()`
 after inserting the fragment; `_layout.html` adds `html.js` so the copy buttons show). That
@@ -222,12 +291,13 @@ inline handlers.
 
 ### Resource inventory tool (`resource_viz/`)
 
-- `backend.ResourceBackend.inventory()`: `GET /resource_providers` (Placement microversion 1.14, for
-  `parent_provider_uuid`/`root_provider_uuid`) through `conn.placement.get()`, which does **not** raise on
-  an error status, so `_get()` calls `openstack.exceptions.raise_from_response()`. Then
+- `backend.ResourceBackend.inventory(refresh)` reads the shared `placement` dataset
+  (`shared.fetch_placement()`: `GET /resource_providers` at Placement microversion 1.14, for
+  `parent_provider_uuid`/`root_provider_uuid`, through `conn.placement.get()`, which does **not** raise on
+  an error status, so `_placement_get()` calls `openstack.exceptions.raise_from_response()`; then
   `/resource_providers/<uuid>/inventories` and `/usages` per provider in a `ThreadPoolExecutor`
-  (`WORKERS`); a failure sets that provider's `error` (one summary warning). Nova
-  `hypervisors(details=True)` is optional (a warning). No caching: every page load reads afresh.
+  (`WORKERS`); a failure sets that provider's `error`, one summary warning). The `hypervisors` dataset is
+  optional (a warning).
 - `viewmodel.build(inventory, filter_text)`: root providers become cells, children go into their root's
   `children`. Hypervisors match by UUID, else `hypervisor_hostname` == provider name; unmatched
   hypervisors get a cell with an error. Sorted with `natural_key()`. `resource()`: capacity =
@@ -241,9 +311,8 @@ inline handlers.
   `resources.js` for browsers without `:has()`); `table.inv` keeps its natural width. The
   `[data-close-details]` button at the end closes it (shown only under `html.js`).
 - Each hypervisor's name links to `/resources/hosts/<host>/instances` (`/api/hosts/<host>/instances`;
-  `HOST_RE`, else 404): `ResourceBackend.instances(host)` = `compute.servers(details=True,
-  all_projects=True, compute_host=...)` (**not** `host=`: that is also a `Server` attribute, so the SDK
-  would also filter on it client side and return nothing) plus image names (`get_image` per unique ID; failures give None and one
+  `HOST_RE`, else 404): `ResourceBackend.instances(host, refresh)` = the shared `servers` dataset filtered
+  on `OS-EXT-SRV-ATTR:host` plus image names (`get_image` per unique ID; failures give None and one
   warning). `viewmodel.instances()` gives the CLI's columns (`networks()` like its Networks column),
   sorted by name; `instances.html` links names to `instance.index` when that tool is enabled. The mock's
   `SERVERS` reuse the instance tool's demo IDs.
@@ -457,7 +526,7 @@ strings it matches**: `/opt/osviz`, `Group=www-data`, `Environment=OS_CLOUD=osvi
 `TLS_DIR`/`ACME_ROOT` in `install.sh`. Its TLS step links `TLS_DIR` to `--tls-cert`/`--tls-key`, else
 `/etc/letsencrypt/live/<server name>/`, else keeps what is there, else makes a 30-day self-signed pair
 so nginx can start and serve the challenge. `--opensearch-config FILE` installs `/etc/osviz/opensearch.yaml`
-(root:osviz 0640, kept like `clouds.yaml`). It reads the tool packages from `TOOL_MODULES` with `ast`, so
+and `--snmp-config FILE` `/etc/osviz/snmp.yaml` (root:osviz 0640, kept like `clouds.yaml`). It reads the tool packages from `TOOL_MODULES` with `ast`, so
 there's no list to maintain. Test it without root using
 `deploy/install.sh --destdir /tmp/stage --skip-venv` (it writes files only), or with `--dry-run`. It
 passes `shellcheck`.

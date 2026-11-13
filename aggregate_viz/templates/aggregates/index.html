@@ -1,3 +1,4 @@
+{% from "osviz/_freshness.html" import freshness %}
 {% from "osviz/_copy.html" import copy_button, cli_lines %}
 {% from "osviz/_console.html" import console_link %}
 {% macro bar(u, label) -%}
@@ -18,6 +19,7 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
+  <link rel="icon" type="image/svg+xml" href="{{ url_for('static', filename='logo.svg') }}">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Aggregate Capacity · OpenStack Visualiser</title>
   <link rel="stylesheet" href="{{ url_for('static', filename='osviz.css') }}">
@@ -33,18 +35,40 @@
       <span><strong>{{ view.totals.aggregates }}</strong> aggregates</span>
       <span><strong>{{ view.totals.hypervisors }}</strong> hypervisors</span>
       <span><strong>{{ view.totals.unassigned }}</strong> unassigned</span>
-      <span><a href="#multi"><strong>{{ view.totals.multi }}</strong> in several aggregates</a></span>
-      <span class="{{ 't-bad' if view.totals.down else '' }}"><strong>{{ view.totals.down }}</strong> down</span>
-      <span class="{{ 't-warn' if view.totals.disabled else '' }}"><strong>{{ view.totals.disabled }}</strong> disabled</span>
+      {% for key, cls, n in [("down", "t-bad", view.totals.down), ("disabled", "t-warn", view.totals.disabled)] %}
+      <span class="{{ cls if n else '' }}">{% if n %}<a class="show-link{{ ' active' if view.show == key }}"
+          href="{{ url_for('aggregates.index', show=key) }}" title="Show only the {{ key }} hypervisors"
+          {%- if view.show == key %} aria-current="page"{% endif %}
+          data-loading="Loading the {{ key }} hypervisors…"><strong>{{ n }}</strong> {{ key }}</a>
+        {%- else %}<strong>0</strong> {{ key }}{% endif %}</span>
+      {% endfor %}
     </p>
     {% endif %}
-    <a class="button ghost" href="{{ url_for('aggregates.index') }}" data-loading="Querying Nova for aggregates, hypervisors and compute services…">Refresh</a>
+    <div class="topbar-actions">
+      {% if view %}
+      <a class="button ghost multi-button" href="#multi" title="List the hypervisors whose host is in more than one aggregate">
+        <strong>{{ view.totals.multi }}</strong> in several aggregates</a>
+      {% if view.map.hypervisors %}
+      <button type="button" class="map-button" data-open-map aria-haspopup="dialog" hidden
+              title="Every hypervisor as a circle inside its aggregates' circles">Visualise</button>
+      {% endif %}
+      {% endif %}
+      <a class="button ghost" href="{{ url_for('aggregates.index', refresh=1, show=view.show if view else None) }}" data-loading="Querying Nova for aggregates, hypervisors and compute services…">Refresh</a>
+    </div>
   </header>
 
   <main>
     {% if error %}<div class="alert">{{ error }}</div>{% endif %}
     {% if view %}
       {% for w in view.warnings %}<div class="alert alert-soft">{{ w }}</div>{% endfor %}
+      {{ freshness(view.fetched_at) }}
+      {% if view.show %}
+      <div class="show-banner" role="status">
+        Showing only the <strong>{{ view.shown }} {{ view.show_label }}</strong> hypervisor{{ "" if view.shown == 1 else "s" }},
+        in {{ view.groups|length }} group{{ "" if view.groups|length == 1 else "s" }}.
+        <a class="button ghost" href="{{ url_for('aggregates.index') }}" data-loading="Loading every hypervisor…">Show all hypervisors</a>
+      </div>
+      {% endif %}
       {% if not view.usage_known and view.totals.hypervisors %}
       <div class="alert alert-soft">Nova did not return vCPU, RAM or disk usage
         (hypervisor API microversion {{ view.microversion or "unknown" }}), so usage bars are not shown.</div>
@@ -86,7 +110,7 @@
             {% for d in g.dots %}<span class="mdot st-{{ d.status }}" title="{{ d.label }}"></span>{% endfor %}
           </div>
           {% endif %}
-          <a class="expander" href="#{{ g.dom_id }}">Hypervisors ({{ g.hypervisor_count }})</a>
+          <a class="expander" href="#{{ g.dom_id }}">{% if view.show %}{{ view.show_label|capitalize }} hypervisors ({{ g.shown }} of {{ g.hypervisor_count }}){% else %}Hypervisors ({{ g.hypervisor_count }}){% endif %}</a>
         </article>
         {% endfor %}
       </div>
@@ -119,6 +143,7 @@
             <thead>
               <tr>
                 <th>Hypervisor</th><th>State</th><th>Status</th><th>Host IP</th><th>Zone</th><th>Type</th>
+                {% if view.kernels_known %}<th title="SNMPv2-MIB::sysDescr.0">Kernel</th>{% endif %}
                 {% if view.usage_known %}<th>vCPU</th><th>RAM</th><th>Disk</th>{% endif %}
                 <th>VMs</th><th>Also in</th><th></th>
               </tr>
@@ -129,12 +154,21 @@
                 <td><div class="hv-name">{{ r.name }}</div>{% if r.host != r.name %}<div class="muted small">host {{ r.host }}</div>{% endif %}</td>
                 <td><span class="badge b-{{ 'bad' if r.state == 'down' else 'ok' if r.state == 'up' else 'info' }}">{{ r.state or "?" }}</span></td>
                 <td>
-                  <span class="badge b-{{ 'warn' if r.status == 'disabled' else 'ok' if r.status == 'enabled' else 'info' }}">{{ r.status or "?" }}</span>
+                  <span class="badge b-{{ 'warn' if r.status == 'disabled' else 'ok' if r.status == 'enabled' else 'info' }}"{% if r.disabled_reason %} title="Disabled: {{ r.disabled_reason }}"{% endif %}>{{ r.status or "?" }}</span>
                   {% if r.disabled_reason %}<div class="muted small reason" title="{{ r.disabled_reason }}">{{ r.disabled_reason }}</div>{% endif %}
                 </td>
                 <td class="mono">{{ r.host_ip or "—" }}</td>
                 <td>{{ r.zone or "—" }}</td>
                 <td>{{ r.type or "—" }}</td>
+                {% if view.kernels_known %}
+                <td class="kernel">
+                  {%- if r.kernel and r.kernel.version %}<span class="mono" title="{{ r.kernel.sys_descr }}">{{ r.kernel.version }}</span>
+                  {%- if r.kernel.changed %} <span class="badge b-warn" title="Previously {{ r.kernel.history[1].kernel }}, last seen {{ r.kernel.history[1].last_seen }}">changed</span>{% endif %}
+                  {%- elif r.kernel and r.kernel.sys_descr %}<span class="muted small" title="{{ r.kernel.sys_descr }}">{{ r.kernel.sys_descr | truncate(40) }}</span>
+                  {%- elif r.kernel and r.kernel.error %}<span class="badge b-info" title="{{ r.kernel.address }}: {{ r.kernel.error }}">unavailable</span>
+                  {%- else %}—{% endif -%}
+                </td>
+                {% endif %}
                 {% if view.usage_known %}
                 <td class="u">{{ bar(r.vcpu, "vCPU") }}</td>
                 <td class="u">{{ bar(r.ram, "RAM") }}</td>
@@ -145,13 +179,21 @@
                 <td><a class="hv-toggle" href="#{{ r.dom_id }}" aria-controls="{{ r.dom_id }}" aria-expanded="false">Details</a></td>
               </tr>
               <tr class="hv-details" id="{{ r.dom_id }}">
-                <td colspan="{{ 12 if view.usage_known else 9 }}">
+                <td colspan="{{ view.columns }}">
                   {{ cli_lines(r.cli) }}
                   <div class="hv-details-grid">
                     <div><div class="section-title">Hypervisor</div>{{ kv(r.details) }}</div>
                     <div>
                       {% if r.service %}<div class="section-title">Compute service</div>{{ kv(r.service) }}{% endif %}
                       {% if r.cpu_info %}<div class="section-title">CPU</div>{{ kv(r.cpu_info) }}{% endif %}
+                      {% if r.snmp %}<div class="section-title">SNMP</div>{{ kv(r.snmp) }}{% endif %}
+                      {% if r.kernel and r.kernel.changed %}
+                      <div class="section-title">Kernel history</div>
+                      <table class="kv kernel-history">
+                        <tr><th>Kernel</th><th>First seen</th><th>Last seen</th></tr>
+                        {% for h in r.kernel.history %}<tr><td class="mono" title="{{ h.sys_descr or '' }}">{{ h.kernel }}</td><td>{{ h.first_seen }}</td><td>{{ h.last_seen }}</td></tr>{% endfor %}
+                      </table>
+                      {% endif %}
                     </div>
                     <div>
                       <div class="section-title">Instances ({{ r.servers|length if r.servers_known else "unknown" }})</div>
@@ -169,7 +211,7 @@
               {% for m in g.missing_hosts %}
               <tr class="hv-row st-info missing">
                 <td><div class="hv-name">{{ m.host }}</div></td>
-                <td colspan="{{ 11 if view.usage_known else 8 }}" class="muted">
+                <td colspan="{{ view.columns - 1 }}" class="muted">
                   Host is in this aggregate but has no hypervisor record
                   {%- if m.service %} (compute service {{ m.service.state }}, {{ m.service.status }}){% else %} and no nova-compute service{% endif %}.
                   It may have been decommissioned without being removed from the aggregate.
@@ -213,9 +255,36 @@
         <p class="empty">No hypervisor is in more than one aggregate.</p>
         {% endif %}
       </section>
+
+      {% if view.map.hypervisors %}
+      <dialog class="map-dialog" id="agg-map" aria-labelledby="agg-map-title">
+        <header class="map-head">
+          <h2 id="agg-map-title">Hypervisors by aggregate</h2>
+          <ul class="map-legend" aria-label="Legend">
+            <li><span class="map-dot st-ok"></span>Up &amp; enabled</li>
+            <li><span class="map-dot st-warn"></span>Disabled</li>
+            <li><span class="map-dot st-bad"></span>Down</li>
+            <li><span class="map-dot ringed"></span>In several aggregates</li>
+            <li><span class="map-line"></span>Aggregate sharing hypervisors</li>
+          </ul>
+          <span class="spacer"></span>
+          <button type="button" class="ghost" data-close-map aria-label="Close">Close</button>
+        </header>
+        <p class="map-hint">Each dot is a hypervisor and each large circle an aggregate (see the legend); where
+          circles overlap, hypervisors are in both. Point at a dot, circle or legend entry for details; select a dot
+          to open that hypervisor.</p>
+        <div class="map-body">
+          <div class="map-canvas" aria-label="Hypervisors grouped by aggregate"></div>
+          <aside class="map-aggs" aria-labelledby="agg-map-legend"><h3 id="agg-map-legend">Aggregates</h3><ul></ul></aside>
+        </div>
+        <div class="map-tip" role="status" hidden></div>
+      </dialog>
+      <script type="application/json" id="agg-map-data">{{ view.map | tojson }}</script>
+      {% endif %}
     {% endif %}
   </main>
   <script src="{{ url_for('static', filename='copy.js') }}"></script>
   <script src="{{ url_for('aggregates.static', filename='aggregates.js') }}"></script>
+  <script src="{{ url_for('aggregates.static', filename='aggregates-map.js') }}"></script>
 </body>
 </html>

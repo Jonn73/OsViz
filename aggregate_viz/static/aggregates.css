@@ -150,11 +150,82 @@ td.u .usage-text { grid-column: 1; }
 .agg-links li { padding: 0; }
 .agg-links a { display: block; padding: 1px 6px; text-decoration: none; }
 .agg-links a:hover { text-decoration: underline; }
-.totals a { color: inherit; text-decoration: none; }
-.totals a:hover { text-decoration: underline; }
+.topbar-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.multi-button strong { color: inherit; }
+.totals .show-link { color: inherit; text-decoration: underline; text-decoration-style: dotted; text-underline-offset: 3px; }
+.totals .show-link:hover { text-decoration-style: solid; }
+.totals .show-link.active { color: var(--text); font-weight: 600; text-decoration-style: solid; }
+.show-banner { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; margin: 12px 0;
+  padding: 10px 14px; border: 1px solid var(--border); border-left: 4px solid var(--accent); border-radius: 6px;
+  background: var(--surface); }
+.multi { scroll-margin-top: 12px; }
+
+/* "Visualise": hypervisors grouped by aggregate (aggregates-map.js) */
+.map-dialog {
+  /* The reference categorical palette, status-like hues (orange, yellow, green, red) last. */
+  --agg-1: #2a78d6; --agg-2: #1baf7a; --agg-3: #e87ba4; --agg-4: #6250d6;
+  --agg-5: #eb6834; --agg-6: #eda100; --agg-7: #008300; --agg-8: #e34948;
+  width: min(1200px, 96vw); height: min(900px, 92vh); max-width: none; max-height: none;
+  padding: 0; border: 1px solid var(--border); border-radius: 10px;
+  background: var(--surface); color: var(--text); box-shadow: var(--shadow);
+}
+@media (prefers-color-scheme: dark) {
+  .map-dialog { --agg-1: #3987e5; --agg-2: #199e70; --agg-3: #d55181; --agg-4: #9085e9;
+                --agg-5: #d95926; --agg-6: #c98500; --agg-7: #008300; --agg-8: #e66767; }
+}
+.map-dialog[open] { display: flex; flex-direction: column; }
+.map-dialog::backdrop { background: rgba(10, 15, 25, .45); }
+.map-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 20px; padding: 12px 16px 4px; }
+.map-head h2 { margin: 0; font-size: 16px; }
+.map-head .spacer { flex: 1; }
+.map-legend { display: flex; flex-wrap: wrap; gap: 4px 14px; margin: 0; padding: 0; list-style: none;
+  font-size: 12px; color: var(--muted); }
+.map-legend li { display: flex; align-items: center; gap: 6px; line-height: 16px; }
+.map-dot { flex: none; display: block; width: 10px; height: 10px; border-radius: 50%; background: var(--c); }
+.map-dot.st-ok { --c: var(--ok); } .map-dot.st-warn { --c: var(--warn); } .map-dot.st-bad { --c: var(--bad); }
+.map-dot.ringed { background: transparent; box-shadow: inset 0 0 0 2px var(--text); }
+.map-line { flex: none; display: block; width: 18px; height: 0; border-top: 2px dotted var(--muted); }
+.map-hint { margin: 0; padding: 0 16px 8px; font-size: 12px; color: var(--muted); }
+.map-body { flex: 1; min-height: 0; display: flex; border-top: 1px solid var(--border); }
+.map-canvas { flex: 1; min-width: 0; min-height: 0; background: var(--bg); }
+.map-aggs { width: 230px; flex: none; overflow: auto; padding: 10px 12px; border-left: 1px solid var(--border); }
+.map-aggs h3 { margin: 0 0 6px; font-size: 13px; }
+.map-aggs ul { margin: 0; padding: 0; list-style: none; }
+/* Icon, name, count: a grid row, so the icon is centred on the name's first line whatever wraps. */
+.map-aggs li { display: grid; grid-template-columns: 20px minmax(0, 1fr) auto; align-items: start;
+  column-gap: 8px; padding: 2px 4px; border-radius: 4px; font-size: 13px; line-height: 20px;
+  cursor: default; outline: none; }
+.map-aggs li svg { display: block; width: 20px; height: 20px; overflow: visible; }
+.map-aggs li .name { overflow-wrap: anywhere; }
+.map-aggs li .count { color: var(--muted); font-variant-numeric: tabular-nums; }
+.map-aggs li.lit, .map-aggs li:focus-visible { background: var(--surface-2); }
+@media (max-width: 700px) {
+  .map-body { flex-direction: column; }
+  .map-aggs { width: auto; max-height: 30%; border-left: 0; border-top: 1px solid var(--border); }
+}
+.map-canvas svg { display: block; width: 100%; height: 100%; }
+.map-dialog .agg { fill: var(--hue); fill-opacity: .1; stroke: var(--hue); stroke-width: var(--ring); }
+.map-dialog .agg.neutral { --hue: var(--muted); }
+.map-dialog .agg.synthetic { fill: var(--special); fill-opacity: .5; }
+.map-dialog .agg.shared { stroke-linecap: round; stroke-width: calc(var(--ring) * 1.6); }
+.map-dialog .agg.lit { fill-opacity: .22; stroke-width: calc(var(--ring) * 2); }
+.map-canvas .hv { cursor: pointer; outline: none; }
+.map-canvas .hv .hit { fill: transparent; }
+.map-canvas .hv .mark { fill: var(--c); stroke: var(--surface); stroke-width: var(--ring); }
+.map-canvas .hv.st-ok { --c: var(--ok); } .map-canvas .hv.st-warn { --c: var(--warn); }
+.map-canvas .hv.st-bad { --c: var(--bad); } .map-canvas .hv.st-info { --c: var(--muted); }
+.map-canvas .hv.ringed .mark { stroke: var(--text); stroke-width: var(--multi-ring); }
+.map-canvas .hv:hover .mark, .map-canvas .hv:focus-visible .mark { stroke: var(--accent); stroke-width: var(--multi-ring); }
+.map-canvas svg.focusing .hv:not(.lit) { opacity: .25; }
+.map-tip {
+  position: absolute; max-width: 360px; padding: 6px 10px; pointer-events: none;
+  background: var(--surface); border: 1px solid var(--border); border-radius: 6px; box-shadow: var(--shadow);
+  font-size: 12px; color: var(--text);
+}
 
 @media (max-width: 640px) {
   .topbar, main { padding-left: 16px; padding-right: 16px; }
   .agg-detail { padding: 12px; }
   .filter { min-width: 0; flex: 1 1 100%; }
 }
+.map-aggs .agg { fill-opacity: .22; }

@@ -59,7 +59,9 @@ a { color: var(--accent); }
 .suite-nav a { color: var(--muted); text-decoration: none; padding: 3px 10px; border-radius: 6px; }
 .suite-nav a:hover { color: var(--text); background: var(--surface); }
 .suite-nav a[aria-current="page"] { color: var(--text); background: var(--surface); font-weight: 600; box-shadow: var(--shadow); }
-.suite-nav .suite-home { color: var(--text); font-weight: 700; margin-right: 8px; padding-left: 0; }
+.suite-nav .suite-home { color: var(--text); font-weight: 700; margin-right: 8px; padding-left: 0;
+  display: inline-flex; align-items: center; gap: 7px; }
+.suite-logo { width: 22px; height: 22px; flex: none; }
 .suite-nav .suite-home:hover { background: none; }
 .suite-cloud { margin-left: auto; color: var(--muted); font-size: 12px; }
 .suite-cloud strong { color: var(--text); font-weight: 600; }
@@ -205,3 +207,7 @@ body.console-page { display: flex; flex-direction: column; height: 100vh; margin
   border: 1px solid var(--bad); border-left-width: 4px;
 }
 .console-note { color: var(--muted); font-size: 13px; }
+
+/* "OpenStack data from … · Refresh" (templates/osviz/_freshness.html) */
+.freshness { margin: 4px 0 12px; color: var(--muted); font-size: 12px; }
+.freshness time { color: var(--text); }

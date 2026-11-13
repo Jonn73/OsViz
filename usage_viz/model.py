@@ -37,10 +37,23 @@ class Hypervisor:
     hypervisor_type: str | None
     state: str | None
     status: str | None
+    disabled_reason: str | None = None  # the compute service's, when it is disabled
     instances: list[Instance] = dataclasses.field(default_factory=list)
     # From the Placement VCPU inventory; None if unavailable (e.g. Ironic).
     vcpus_physical: int | None = None  # total - reserved
     cpu_allocation_ratio: float | None = None
+    host_ip: str | None = None
+    # From SNMP (osviz.snmp.KernelProbe); kernel_address is None when it wasn't asked
+    # (SNMP off, or an Ironic node). kernel_history is osviz.kernel_history's entries, oldest first.
+    kernel_address: str | None = None
+    kernel: str | None = None
+    sys_descr: str | None = None
+    kernel_error: str | None = None
+    kernel_history: list[dict] = dataclasses.field(default_factory=list)
+
+    @property
+    def kernel_changed(self) -> bool:
+        return len(self.kernel_history) > 1
 
     @property
     def vcpus_used(self) -> int:
@@ -94,6 +107,19 @@ class Snapshot:
         """Every hypervisor once, though it may be in several aggregates."""
         return list({hv.name: hv for a in self.aggregates for hv in a.hypervisors}.values())
 
+    @property
+    def kernels_known(self) -> bool:
+        """SNMP was asked for at least one hypervisor's kernel (it is configured)."""
+        return any(hv.kernel_address for hv in self.hypervisors)
+
+    def kernel_versions(self) -> list[tuple[str, int]]:
+        """``[(kernel version, hypervisor count)]`` currently reported, in version order."""
+        counts: dict[str, int] = {}
+        for hv in self.hypervisors:
+            if hv.kernel:
+                counts[hv.kernel] = counts.get(hv.kernel, 0) + 1
+        return sorted(counts.items(), key=lambda kv: version_key(kv[0]))
+
     def aggregate(self, slug: str) -> Aggregate | None:
         return next((a for a in self.aggregates if a.slug == slug), None)
 
@@ -117,6 +143,11 @@ class Snapshot:
 
     def aggregates_of(self, hv: Hypervisor) -> list[Aggregate]:
         return [a for a in self.aggregates if any(h.name == hv.name for h in a.hypervisors)]
+
+
+def version_key(version: str) -> list:
+    """Sort key putting "6.8.0-48-generic" after "6.8.0-9-generic" (numbers compared as numbers)."""
+    return [(0, int(p), "") if p.isdigit() else (1, 0, p) for p in re.split(r"(\d+)", version) if p]
 
 
 def slugify(name: str) -> str:

@@ -1,7 +1,9 @@
 """Hypervisor usage tool, mounted at ``/usage/``.
 
 Hypervisors grouped by host aggregate with their instances and vCPU use
-(oversubscription against Placement shaded red), instances not on any
+(oversubscription against Placement shaded red), every hypervisor in one list
+with its aggregates and kernel version (over SNMP, with the history of
+versions when it has changed; filterable by version), instances not on any
 hypervisor, and instances grouped by flavor. Ported from the standalone
 ``hypervisor_usage.py`` report.
 
@@ -11,8 +13,10 @@ and results are cached in a file shared by all workers (see
 starts a collection and returns a "collecting" page (HTTP 202) that polls
 ``/usage/collect-status`` and loads the real page when the data is ready.
 
-``OSVIZ_USAGE_CACHE_MINUTES``
-    How long collected data is reused (default 15; 0 = until refreshed).
+``OSVIZ_CACHE_MINUTES`` (or the older ``OSVIZ_USAGE_CACHE_MINUTES``)
+    How long collected data is reused (default 15; 0 = until refreshed). The
+    collection reads the OpenStack data every tool shares
+    (:mod:`osviz.shared`), so it also fills the other tools' cache.
 ``OSVIZ_CACHE_DIR``
     Where the cache file lives (default: systemd ``CacheDirectory``, else
     ``~/.cache/osviz``).
@@ -21,12 +25,12 @@ starts a collection and returns a "collecting" page (HTTP 202) that polls
 import collections
 import logging
 import math
-import os
 import time
 
 from flask import Blueprint, abort, jsonify, redirect, render_template, request, url_for
 
 from osviz.display import cli
+from osviz.kernel_history import view as history_view
 from osviz.tools import Tool
 
 from . import fmt
@@ -40,9 +44,9 @@ def _stamp(t):
     return f"{math.floor(t * 1000) / 1000:.3f}"
 
 
-def _row(name, sub, instances, state=None, status=None, warning=None):
+def _row(name, sub, instances, state=None, status=None, warning=None, reason=None):
     """One expandable row of a hypervisor-style list (see usage/_macros.html)."""
-    return {"name": name, "sub": sub, "state": state, "status": status, "instances": instances,
+    return {"name": name, "sub": sub, "state": state, "status": status, "reason": reason, "instances": instances,
             "vcpus": sum(i.vcpus or 0 for i in instances), "warning": warning}
 
 
@@ -53,11 +57,13 @@ def hypervisor_rows(agg):
         if hv.vcpu_limit is not None:
             limit = (f"vCPU limit {fmt.limit(hv.vcpu_limit)} "
                      f"({hv.vcpus_physical:,} × {hv.cpu_allocation_ratio:g})")
-        sub = " · ".join(x for x in (hv.host, hv.hypervisor_type, limit) if x and x != hv.name)
+        kernel = f"kernel {hv.kernel}" if hv.kernel else None
+        sub = " · ".join(x for x in (hv.host, hv.hypervisor_type, kernel, limit) if x and x != hv.name)
         warning = None
         if hv.over_vcpu_limit:
             warning = f"Oversubscribed: {hv.vcpus_used:,} vCPUs allocated, limit {fmt.limit(hv.vcpu_limit)}"
-        rows.append(_row(hv.name, sub, hv.instances, hv.state or "?", hv.status or "?", warning))
+        rows.append(_row(hv.name, sub, hv.instances, hv.state or "?", hv.status or "?", warning,
+                         hv.disabled_reason))
     return rows
 
 
@@ -70,12 +76,35 @@ def hypervisor_context(snap, slug):
         "hv": hv,
         "flavors": flavor_summary(hv.instances),
         "member_of": snap.aggregates_of(hv),
+        "kernel_history": history_view(hv.kernel_history),
         "ram_total": sum(i.ram_mb or 0 for i in hv.instances),
         "disk_total": sum(i.disk_gb or 0 for i in hv.instances),
         # The openstack commands that show the same, with copy buttons in the panel.
         "cli": [c for c in (cli("hypervisor", "show", hv.name),
                             cli("server", "list", "--all-projects", "--host", hv.host, "--long")) if c],
     }
+
+
+NO_KERNEL = "-"  # the kernel filter's value for hypervisors with no version reported
+
+
+def all_hypervisor_rows(snap, kernel_filter=""):
+    """One row per hypervisor for the "All hypervisors" view, by name, optionally of one kernel version."""
+    rows = []
+    for hv in sorted(snap.hypervisors, key=lambda h: h.name.lower()):
+        if kernel_filter == NO_KERNEL and hv.kernel:
+            continue
+        if kernel_filter not in ("", NO_KERNEL) and hv.kernel != kernel_filter:
+            continue
+        member_of = snap.aggregates_of(hv)
+        rows.append({
+            "hv": hv,
+            "slug": snap.hypervisor_slug(hv.name),
+            "aggregates": [a for a in member_of if not a.synthetic],
+            "unassigned": next((a for a in member_of if a.synthetic), None),
+            "history": history_view(hv.kernel_history),
+        })
+    return rows
 
 
 def blueprint(backend):
@@ -138,6 +167,24 @@ def blueprint(backend):
             abort(404)
         return render_template("usage/aggregate.html", snap=snap, agg=agg, rows=hypervisor_rows(agg),
                                any_limits=any(h.vcpu_limit is not None for h in agg.hypervisors))
+
+    @bp.get("/hypervisors")
+    def hypervisors():
+        snap, error = load()
+        if error:
+            return error
+        versions = snap.kernel_versions()
+        kernel_filter = request.args.get("kernel", "").strip()
+        if kernel_filter not in {"", NO_KERNEL, *(v for v, _ in versions)}:
+            kernel_filter = ""  # a version no hypervisor reports any more: show them all
+        rows = all_hypervisor_rows(snap, kernel_filter)
+        return render_template(
+            "usage/hypervisors.html", snap=snap, rows=rows, versions=versions, kernel_filter=kernel_filter,
+            no_kernel=NO_KERNEL, no_kernel_count=sum(1 for h in snap.hypervisors if not h.kernel),
+            changed=sum(1 for r in rows if r["hv"].kernel_changed),
+            instance_total=sum(len(r["hv"].instances) for r in rows),
+            vcpu_total=sum(r["hv"].vcpus_used for r in rows),
+            any_limits=any(r["hv"].vcpu_limit is not None for r in rows))
 
     @bp.get("/unplaced")
     def unplaced():
@@ -231,10 +278,11 @@ def blueprint(backend):
 
 
 def _make_backend(client):
-    from .backend import DEFAULT_TTL_MINUTES, UsageBackend
+    from osviz.shared import ttl_minutes
 
-    ttl = float(os.environ.get("OSVIZ_USAGE_CACHE_MINUTES") or DEFAULT_TTL_MINUTES)
-    return UsageBackend(client, ttl_minutes=ttl)
+    from .backend import UsageBackend
+
+    return UsageBackend(client, ttl_minutes=ttl_minutes())
 
 
 def _make_mock():
@@ -248,7 +296,8 @@ TOOL = Tool(
     title="Hypervisor usage",
     nav="Usage",
     description="Instances and vCPUs per hypervisor, grouped by aggregate, with oversubscription "
-                "against Placement highlighted; instances not on any hypervisor; and instances by flavor.",
+                "against Placement highlighted; every hypervisor with its aggregates and kernel version; "
+                "instances not on any hypervisor; and instances by flavor.",
     needs="Admin: every server in every project, hypervisors, aggregates, Keystone projects and "
           "Placement inventories.",
     make_backend=_make_backend,
