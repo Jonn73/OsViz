@@ -60,6 +60,9 @@ def _string(data, key, problems):
         problems.append(f"{key} is missing")
     elif not isinstance(value, str):
         problems.append(f"{key} must be a string")
+    elif PLACEHOLDER in value and key == "issuer_url":
+        problems.append(f"issuer_url still has the placeholder domain ({value}): "
+                        f"replace {PLACEHOLDER}.okta.com with your Okta domain")
     elif PLACEHOLDER in value:
         problems.append(f"{key} is still {PLACEHOLDER}")
     else:
@@ -92,7 +95,8 @@ def settings(data, server_name):
         if not issuer.startswith("https://"):
             problems.append("issuer_url must start with https://")
         elif EXAMPLE_DOMAIN in issuer:
-            problems.append(f"issuer_url is still the example ({EXAMPLE_DOMAIN}); use your Okta domain")
+            problems.append(f"issuer_url still has the example domain ({EXAMPLE_DOMAIN}): "
+                            "replace it with your Okta domain")
         if issuer.endswith("/"):
             problems.append("issuer_url must not end with /")
     secret = values["cookie_secret"]
@@ -113,8 +117,11 @@ def settings(data, server_name):
     for key in ("cookie_expire", "cookie_refresh"):
         if opts[key] is not None and not DURATION_RE.match(str(opts[key])):
             problems.append(f"{key} must be a duration such as 12h or 30m")
-    if opts["logout_url"] is not None and not str(opts["logout_url"]).startswith("https://"):
-        problems.append("logout_url must start with https://")
+    if opts["logout_url"] is not None:
+        if not str(opts["logout_url"]).startswith("https://"):
+            problems.append("logout_url must start with https://")
+        elif PLACEHOLDER in str(opts["logout_url"]) or EXAMPLE_DOMAIN in str(opts["logout_url"]):
+            problems.append("logout_url still has the example Okta domain: use the one in issuer_url")
     listen = str(opts["listen"])
     if not LISTEN_RE.match(listen):
         problems.append("listen must be an address:port such as 127.0.0.1:4180")

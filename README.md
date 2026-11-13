@@ -326,8 +326,11 @@ explains the setup in full; the installer does steps 3 to 5 of it.
 2. Install the oauth2-proxy binary (OKTA.md, step 2), at
    `/usr/local/bin/oauth2-proxy` or anywhere on `PATH` (else pass
    `--oauth2-proxy PATH`). The installer doesn't download it.
-3. Copy `deploy/okta.yaml.example`, fill in `issuer_url`, `client_id`,
-   `client_secret` and `cookie_secret` (`openssl rand -base64 32 | tr -- '+/' '-_'`),
+3. Copy `deploy/okta.yaml.example`. In `issuer_url`, replace the placeholder
+   domain `REPLACE_ME.okta.com` with your Okta domain (the host name of your Okta
+   sign-in page, e.g. `acme.okta.com`), keeping `/oauth2/default` unless you use
+   the org authorisation server. Fill in `client_id`, `client_secret` and
+   `cookie_secret` (`openssl rand -base64 32 | tr -- '+/' '-_'`),
    and review the optional settings: `email_domains`, `allowed_groups`,
    `scope`, `cookie_expire`/`cookie_refresh`, `logout_url`, `redirect_url`,
    `listen`, and `extra` for any other oauth2-proxy setting.

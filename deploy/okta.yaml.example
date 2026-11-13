@@ -12,11 +12,16 @@
 
 # --- Required -----------------------------------------------------------------
 
-# The authorisation server's issuer, exactly, with no trailing slash:
+# Your Okta sign-in URL (the issuer). CHANGE THE DOMAIN: replace
+# REPLACE_ME.okta.com with your organisation's Okta domain, the host name of
+# your Okta sign-in page (e.g. acme.okta.com, acme.oktapreview.com, or a custom
+# domain such as login.acme.com). Then keep the path that matches your
+# authorisation server:
 #   https://<your Okta domain>/oauth2/default   the default custom server (most orgs)
 #   https://<your Okta domain>                  the org authorisation server
-# Check: curl -s <issuer_url>/.well-known/openid-configuration | grep issuer
-issuer_url: https://example.okta.com/oauth2/default
+# Exactly as Okta reports it, with no trailing slash. Check it with:
+#   curl -s <issuer_url>/.well-known/openid-configuration | grep issuer
+issuer_url: https://REPLACE_ME.okta.com/oauth2/default
 
 # From the Okta app integration's General tab.
 client_id: REPLACE_ME
@@ -52,7 +57,9 @@ cookie_expire: 12h
 # cookie_refresh: 1h
 
 # Also end the Okta session on /oauth2/sign_out (OKTA.md, "7. Signing out").
-# logout_url: https://example.okta.com/oauth2/default/v1/logout?id_token_hint={id_token}&post_logout_redirect_uri=https%3A%2F%2Fosviz.example.com%2F
+# Use issuer_url followed by /v1/logout (so the same Okta domain), and your
+# site's address, URL-encoded, after post_logout_redirect_uri=:
+# logout_url: https://REPLACE_ME.okta.com/oauth2/default/v1/logout?id_token_hint={id_token}&post_logout_redirect_uri=https%3A%2F%2Fosviz.example.com%2F
 
 # Where oauth2-proxy listens; nginx's auth subrequests go here.
 listen: 127.0.0.1:4180

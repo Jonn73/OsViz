@@ -32,7 +32,7 @@ def test_the_example_needs_real_values():
     msg = str(e.value)
     for key in ("client_id", "client_secret", "cookie_secret"):
         assert f"{key} is still REPLACE_ME" in msg
-    assert "example.okta.com" in msg
+    assert "issuer_url still has the placeholder domain" in msg and "your Okta domain" in msg
 
 
 def test_render_is_valid_toml_with_the_okta_settings():
@@ -63,6 +63,8 @@ def test_optional_settings():
 @pytest.mark.parametrize("changes, problem", [
     ({"issuer_url": "http://acme.okta.com"}, "https://"),
     ({"issuer_url": "https://acme.okta.com/oauth2/default/"}, "end with /"),
+    ({"issuer_url": "https://example.okta.com/oauth2/default"}, "example domain (example.okta.com)"),
+    ({"logout_url": "https://REPLACE_ME.okta.com/oauth2/default/v1/logout"}, "use the one in issuer_url"),
     ({"cookie_secret": "too short"}, "16, 24 or 32 bytes"),
     ({"email_domains": []}, "email_domains must not be empty"),
     ({"scope": "email"}, "openid"),
