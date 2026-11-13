@@ -6,7 +6,8 @@
 # renders oauth2-proxy's configuration from it (/etc/osviz/oauth2-proxy.cfg),
 # runs oauth2-proxy as the osviz-oauth2-proxy service and makes nginx ask it
 # before every request. Create the Okta app first: OKTA.md, "1. Create the Okta
-# app". Its sign-in redirect URI is https://<server name>/oauth2/callback.
+# app". Its sign-in redirect URI is https://<server name>/oauth2/callback, and
+# (for the Okta dashboard tile) its Initiate login URI https://<server name>/oauth2/start.
 #
 # Keep the filled-in file out of version control: it holds two secrets.
 
@@ -21,6 +22,10 @@
 #   https://<your Okta domain>                  the org authorisation server
 # Exactly as Okta reports it, with no trailing slash. Check it with:
 #   curl -s <issuer_url>/.well-known/openid-configuration | grep issuer
+# If that answers with error E0000015 ("You do not have permission to access
+# the feature"), your organisation has no API Access Management, so there is no
+# /oauth2/default: use the org authorisation server, https://<your Okta domain>.
+# The installer checks this before it changes anything.
 issuer_url: https://REPLACE_ME.okta.com/oauth2/default
 
 # From the Okta app integration's General tab.

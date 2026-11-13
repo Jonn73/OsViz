@@ -76,6 +76,13 @@ You need an Okta administrator account that can create app integrations.
      users back to Okta (see `cookie_refresh` in step 3).
    * **Sign-in redirect URIs**: `https://osviz.example.com/oauth2/callback`
    * **Sign-out redirect URIs**: `https://osviz.example.com/`
+   * To start the sign-in from the Okta dashboard's app tile: **Login
+     initiated by**: **Either Okta or App**, and **Initiate login URI**:
+     `https://osviz.example.com/oauth2/start`. Not the callback: a
+     dashboard sign-in arrives there with only `?iss=`, and oauth2-proxy has
+     no sign-in of its own to finish, so it answers 500. (The
+     `/oauth2/callback` location in step 5 redirects that case to
+     `/oauth2/start` too.)
    * **Assignments**: **Limit access to selected groups**, and pick the
      groups whose members may use the visualiser (operators or cloud
      admins, for example). Okta refuses to sign in anyone else, so this
@@ -283,6 +290,23 @@ server {
 
     # The subrequest auth_request makes for every other request:
     # 2xx = signed in, 401 = not.
+    # Okta returns here with ?code=...&state=... (or ?error=...&state=...).
+    # A sign-in started from the Okta dashboard tile arrives with only ?iss=
+    # if the app's Initiate login URI is the callback: oauth2-proxy would
+    # answer 500, so start a sign-in instead.
+    location = /oauth2/callback {
+        if ($arg_state = "") {
+            return 302 /oauth2/start?rd=%2F;
+        }
+        proxy_pass http://127.0.0.1:4180;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_buffer_size 16k;
+        proxy_buffers 8 16k;
+    }
+
     location = /oauth2/auth {
         internal;
         proxy_pass http://127.0.0.1:4180;
@@ -516,7 +540,9 @@ oauth2-proxy under it too:
 | Okta: "User is not assigned to the client application" | Working as intended for unassigned users. Otherwise assign the user or their group on the app's **Assignments** tab. |
 | Okta: `invalid_scope` | A scope in `scope` doesn't exist on that authorisation server. On the default custom server, `groups` isn't a scope (use the claim from step 8 instead). Using `offline_access` needs the **Refresh Token** grant ticked. |
 | oauth2-proxy won't start: "cookie_secret must be 16, 24, or 32 bytes" | Generate it again with the `openssl` command in step 3, and don't add quotes or newlines inside the value. |
+| oauth2-proxy log: "failed to discover OIDC configuration: unexpected status "401"" with `E0000015` ("You do not have permission to access the feature you are requesting") | The organisation has no API Access Management, so the custom authorisation server (`/oauth2/default`) isn't available. Use the org authorisation server: `oidc_issuer_url` (`issuer_url` in `okta.yaml`) = `https://example.okta.com`, with no path. For groups, see step 8's org server instructions. |
 | oauth2-proxy log: "failed to discover OIDC configuration" / "issuer did not match" | `oidc_issuer_url` is wrong: no trailing slash, and `/oauth2/default` only for the custom server. Also check the server can reach Okta (proxy, firewall). |
+| `500` at `/oauth2/callback?iss=...` when opening the app from the Okta dashboard | The app's **Initiate login URI** is the callback. Set it to `https://osviz.example.com/oauth2/start` (step 1); the `/oauth2/callback` location in step 5 also redirects such requests there. |
 | Sign-in loops back to Okta again and again | The cookie isn't being kept. Use `https://` (`cookie_secure = true` drops it on plain HTTP), make sure `add_header Set-Cookie $auth_cookie;` is in `location /`, and that the browser isn't blocking cookies for the site. |
 | `500 Internal Server Error` on every page, and nginx's error log says "auth request unexpected status: 502" | oauth2-proxy isn't running or isn't on `127.0.0.1:4180`. Check `systemctl status oauth2-proxy`. |
 | `502 Bad Gateway` at `/oauth2/callback`, and nginx's error log says "upstream sent too big header" | Raise `proxy_buffer_size`/`proxy_buffers` in the `/oauth2/` location (step 5). |

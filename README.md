@@ -322,7 +322,10 @@ sign-in with Okta and keeps the session in a cookie. [OKTA.md](OKTA.md)
 explains the setup in full; the installer does steps 3 to 5 of it.
 
 1. Create the Okta app (OKTA.md, step 1). Its sign-in redirect URI is
-   `https://<server name>/oauth2/callback`.
+   `https://<server name>/oauth2/callback`; to sign in from the Okta
+   dashboard's tile, its Initiate login URI is `https://<server name>/oauth2/start`
+   (not the callback, which oauth2-proxy would answer with a 500; the installed
+   nginx snippet redirects that case to `/oauth2/start`).
 2. Install the oauth2-proxy binary (OKTA.md, step 2), at
    `/usr/local/bin/oauth2-proxy` or anywhere on `PATH` (else pass
    `--oauth2-proxy PATH`). The installer doesn't download it.

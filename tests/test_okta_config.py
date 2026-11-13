@@ -1,7 +1,10 @@
 """deploy/okta_config.py: oauth2-proxy's configuration from okta.yaml (install.sh --okta-config)."""
 
 import importlib.util
+import io
+import json
 import os
+import urllib.error
 import tomllib
 from pathlib import Path
 
@@ -118,7 +121,53 @@ def test_nginx_snippets_match_the_site():
     auth = (DEPLOY / "nginx-osviz-okta-auth.conf").read_text()
     assert "location = /oauth2/auth" in server and "location = /healthz" in server
     assert "auth_request /oauth2/auth;" in auth and "error_page 401 = /oauth2/sign_in;" in auth
-    assert server.count("http://127.0.0.1:4180;") == 2
+    assert server.count("http://127.0.0.1:4180;") == 3
+    # An Okta-dashboard sign-in (?iss= only) is restarted, not passed to oauth2-proxy (a 500).
+    assert 'location = /oauth2/callback' in server and 'if ($arg_state = "")' in server
     unit = (DEPLOY / "osviz-oauth2-proxy.service").read_text()
     assert "LoadCredential=oauth2-proxy.cfg:/etc/osviz/oauth2-proxy.cfg" in unit
     assert "ExecStart=/usr/local/bin/oauth2-proxy " in unit
+
+
+ISSUER = "https://acme.okta.com/oauth2/default"
+
+
+def opener(status=200, body=None):
+    def open_(url, timeout):
+        assert url == ISSUER + "/.well-known/openid-configuration"
+        if status == "down":
+            raise urllib.error.URLError("Name or service not known")
+        text = json.dumps(body) if not isinstance(body, str) else body
+        if status != 200:
+            raise urllib.error.HTTPError(url, status, "x", {}, io.BytesIO(text.encode()))
+        return io.BytesIO(text.encode())
+    return open_
+
+
+def test_discovery_problems():
+    good = {"issuer": ISSUER, "authorization_endpoint": ISSUER + "/v1/authorize"}
+    assert okta_config.discover(ISSUER, opener(body=good)) is None
+    # No API Access Management: the custom authorisation server is refused.
+    msg = okta_config.discover(ISSUER, opener(401, {"errorCode": "E0000015", "errorSummary": "You do not have permission"}))
+    assert "E0000015" in msg and msg.endswith("issuer_url: https://acme.okta.com")
+    assert "HTTP 404" in okta_config.discover(ISSUER, opener(404, "not found"))
+    assert "exactly the issuer" in okta_config.discover(ISSUER, opener(body={**good, "issuer": "https://acme.okta.com"}))
+    assert "discovery document" in okta_config.discover(ISSUER, opener(body="{}"))
+    with pytest.raises(okta_config.Unreachable):
+        okta_config.discover(ISSUER, opener("down"))
+
+
+def test_main_check_refuses_before_writing(tmp_path, monkeypatch, capsys):
+    src = tmp_path / "okta.yaml"
+    src.write_text(yaml.safe_dump(example()))
+    out = tmp_path / "oauth2-proxy.cfg"
+    args = [str(src), "--server-name", "viz.test", "--output", str(out), "--check"]
+    monkeypatch.setattr(okta_config, "discover", lambda issuer: "refused")
+    assert okta_config.main(args) == 1 and not out.exists()
+    assert "refused" in capsys.readouterr().err
+
+    def unreachable(issuer):
+        raise okta_config.Unreachable("no route")
+    monkeypatch.setattr(okta_config, "discover", unreachable)
+    assert okta_config.main(args) == 0 and out.exists()   # only a warning
+    assert "warning: no route" in capsys.readouterr().err

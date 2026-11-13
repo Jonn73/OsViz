@@ -471,7 +471,7 @@ elif [[ -n $OKTA_CONFIG || -f $DESTDIR$ETC/okta.yaml ]]; then
   "$okta_py" -c 'import yaml' 2>/dev/null ||
     die "reading $okta_src needs PyYAML (python3-yaml), or run without --skip-venv"
   OKTA_LISTEN=$("$okta_py" "$SRC/deploy/okta_config.py" "$okta_src" --server-name "$SERVER_NAME" \
-                --source "$ETC/okta.yaml" --output "$TMP/oauth2-proxy.cfg") ||
+                --source "$ETC/okta.yaml" --output "$TMP/oauth2-proxy.cfg" --check) ||
     die "$okta_src isn't usable (see above); fix it and re-run (nothing for Okta was changed)"
   OKTA_ISSUER=$(sed -n 's/^oidc_issuer_url = "\(.*\)"$/\1/p' "$TMP/oauth2-proxy.cfg")
   info "Okta sign-in at $OKTA_ISSUER"

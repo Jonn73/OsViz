@@ -6,7 +6,12 @@ configuration (TOML) to --output and prints the address oauth2-proxy listens
 on, which the nginx snippets point at. A problem is printed to stderr with
 exit status 1, and nothing is written.
 
-    okta_config.py /etc/osviz/okta.yaml --server-name osviz.example.com --output oauth2-proxy.cfg
+With --check it also fetches the issuer's OpenID discovery document, as
+oauth2-proxy will when it starts (it won't start if that fails): an error
+answer from Okta is a problem; an unreachable Okta only a warning, since
+the host may reach it differently from the service.
+
+    okta_config.py /etc/osviz/okta.yaml --server-name osviz.example.com --output oauth2-proxy.cfg --check
 
 The settings follow OKTA.md ("3. Configure oauth2-proxy"). Needs PyYAML.
 """
@@ -18,6 +23,8 @@ import json
 import os
 import re
 import sys
+import urllib.error
+import urllib.request
 from urllib.parse import urlsplit
 
 PLACEHOLDER = "REPLACE_ME"
@@ -200,12 +207,47 @@ def render(data, server_name, source="okta.yaml"):
     return "\n".join(lines) + "\n"
 
 
+class Unreachable(Exception):
+    pass
+
+
+def discover(issuer, opener=urllib.request.urlopen, timeout=10):
+    """Check the issuer's discovery document: None if usable, else the problem.
+
+    Raises Unreachable when Okta can't be reached at all.
+    """
+    url = issuer + "/.well-known/openid-configuration"
+    try:
+        with opener(url, timeout=timeout) as r:
+            doc = json.loads(r.read().decode("utf-8", "replace"))
+    except urllib.error.HTTPError as exc:
+        body = exc.read().decode("utf-8", "replace") if exc.fp else ""
+        org = f"https://{urlsplit(issuer).netloc}"
+        if "E0000015" in body and issuer != org:
+            # Custom authorisation servers (/oauth2/<id>) need Okta's API Access Management.
+            return (f"Okta refused {url} (HTTP {exc.code}, E0000015: this Okta organisation can't use the "
+                    f"custom authorisation server in issuer_url). Use the org authorisation server "
+                    f"instead: issuer_url: {org}")
+        if exc.code == 404:
+            return (f"{url} wasn't found (HTTP 404): check issuer_url's domain and path "
+                    f"({org}/oauth2/default, or {org} for the org authorisation server)")
+        return f"{url} answered HTTP {exc.code}: {body[:300]}"
+    except (OSError, ValueError) as exc:
+        raise Unreachable(f"couldn't fetch {url}: {exc}") from exc
+    if not isinstance(doc, dict) or "authorization_endpoint" not in doc:
+        return f"{url} isn't an OpenID discovery document"
+    if doc.get("issuer") != issuer:
+        return f"issuer_url must be exactly the issuer Okta reports: {doc.get('issuer')}"
+    return None
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("okta_yaml")
     parser.add_argument("--server-name", required=True)
     parser.add_argument("--output", required=True)
     parser.add_argument("--source", help="the file's name in the generated header (default: okta_yaml)")
+    parser.add_argument("--check", action="store_true", help="also fetch the issuer's discovery document")
     args = parser.parse_args(argv)
     import yaml
 
@@ -216,6 +258,16 @@ def main(argv=None):
     except (OSError, yaml.YAMLError, OktaConfigError) as exc:
         print(f"{args.okta_yaml}: {exc}", file=sys.stderr)
         return 1
+    if args.check:
+        issuer = settings(data, args.server_name)["oidc_issuer_url"]
+        try:
+            problem = discover(issuer)
+        except Unreachable as exc:
+            print(f"warning: {exc}; oauth2-proxy needs to reach it to start", file=sys.stderr)
+        else:
+            if problem:
+                print(f"{args.okta_yaml}: {problem}", file=sys.stderr)
+                return 1
     fd = os.open(args.output, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     with os.fdopen(fd, "w") as f:
         f.write(text)
