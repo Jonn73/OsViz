@@ -519,14 +519,32 @@ in sync whenever a backend's output shape changes**, because tests and demo mode
 `deploy/install.sh` is the supported install and update path. It's idempotent, and it renders
 `deploy/osviz.service` and `deploy/nginx-osviz.conf` with `sed` substitutions. **Keep the literal
 strings it matches**: `/opt/osviz`, `Group=www-data`, `Environment=OS_CLOUD=osviz`, the commented
-`#Environment=OSVIZ_HORIZON_URL=` and `#Environment=OSVIZ_TOOLS=` lines, and
-`server_name osviz.example.com;` (on both server blocks). The nginx site serves HTTPS on 443 from
+`#Environment=OSVIZ_HORIZON_URL=` and `#Environment=OSVIZ_TOOLS=` lines,
+`server_name osviz.example.com;` (on both server blocks), the site's `#include /etc/nginx/osviz-okta.conf;`
+and `#include /etc/nginx/osviz-okta-auth.conf;` lines (`#` right after the indentation), `127.0.0.1:4180`
+and `/etc/nginx/osviz-` in the Okta snippets, and `/usr/local/bin/oauth2-proxy` and `/etc/osviz/` in
+`deploy/osviz-oauth2-proxy.service`. The nginx site serves HTTPS on 443 from
 `/etc/osviz/tls/{fullchain,privkey}.pem` and answers ACME challenges on port 80 from
 `/var/www/letsencrypt`, redirecting everything else. These paths aren't substituted but must match
 `TLS_DIR`/`ACME_ROOT` in `install.sh`. Its TLS step links `TLS_DIR` to `--tls-cert`/`--tls-key`, else
 `/etc/letsencrypt/live/<server name>/`, else keeps what is there, else makes a 30-day self-signed pair
-so nginx can start and serve the challenge. `--opensearch-config FILE` installs `/etc/osviz/opensearch.yaml`
-and `--snmp-config FILE` `/etc/osviz/snmp.yaml` (root:osviz 0640, kept like `clouds.yaml`). It reads the tool packages from `TOOL_MODULES` with `ast`, so
+so nginx can start and serve the challenge. Its nginx step updates an installed site that `shipped_site()`
+recognises as unedited (with `server_name` and the socket path normalised back, its hash equals
+`/etc/osviz/nginx-site.sha256`, written at each install, or any `deploy/nginx-osviz.conf` in the
+checkout's git history), keeps an edited one (warning; `--force-nginx` replaces it) and makes
+`sites-enabled/osviz` a link (an unedited copy there is replaced). `--opensearch-config FILE` installs `/etc/osviz/opensearch.yaml`
+and `--snmp-config FILE` `/etc/osviz/snmp.yaml` (root:osviz 0640, kept like `clouds.yaml`).
+Okta sign-in (`--okta-config FILE`, `OKTA.md` is the manual version): `deploy/okta_config.py` (run
+with PyYAML, the venv's Python if it has it) validates `okta.yaml` (`deploy/okta.yaml.example`; unknown
+keys, `REPLACE_ME` and the example domain are errors; `extra` passes any other oauth2-proxy setting)
+and renders oauth2-proxy's TOML config, printing the listen address, *before* anything changes; then
+`/etc/osviz/okta.yaml` (root 0600, kept, so later runs keep Okta on), `/etc/osviz/oauth2-proxy.cfg`,
+`<service>-oauth2-proxy.service` (`DynamicUser`, config via `LoadCredential`) and the nginx snippets
+`deploy/nginx-osviz-okta.conf` (server block: `/oauth2/` locations, open `/healthz`) and
+`nginx-osviz-okta-auth.conf` (`location /`: `auth_request`), which the site's include lines (uncommented
+by the installer, re-commented by `shipped_site()`'s normalisation) load. `--no-okta` undoes it (keeps
+`okta.yaml.disabled`). The health check also pings oauth2-proxy and expects `/` to redirect to Okta.
+`tests/test_okta_config.py` covers the renderer and the literal lines. It reads the tool packages from `TOOL_MODULES` with `ast`, so
 there's no list to maintain. Test it without root using
 `deploy/install.sh --destdir /tmp/stage --skip-venv` (it writes files only), or with `--dry-run`. It
 passes `shellcheck`.

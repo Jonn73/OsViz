@@ -10,6 +10,9 @@
 #                       redirects, except ACME challenges from /var/www/letsencrypt)
 #   TLS certificate     /etc/osviz/tls/{fullchain,privkey}.pem (links to the real ones,
 #                       or a temporary self-signed pair until there is one)
+#   Okta sign-in        optional (--okta-config): /etc/osviz/okta.yaml (root 0600, kept),
+#                       oauth2-proxy as osviz-oauth2-proxy.service, nginx snippets
+#                       /etc/nginx/osviz-okta{,-auth}.conf included by the site
 #
 # Safe to re-run: it updates the code, dependencies and service in place, then
 # restarts and health-checks the service. Run from a checkout of the repository:
@@ -28,6 +31,9 @@ SERVER_NAME=""
 CLOUDS_YAML=""
 OPENSEARCH_CONFIG=""
 SNMP_CONFIG=""
+OKTA_CONFIG=""
+NO_OKTA=0
+OAUTH2_PROXY=""
 NGINX_GROUP=""
 TLS_CERT=""
 TLS_KEY=""
@@ -60,6 +66,13 @@ gunicorn under systemd behind nginx. Re-run it to deploy a new version.
                          (made by deploy/opensearch-token.py; kept like clouds.yaml)
   --snmp-config FILE     install FILE as $ETC/snmp.yaml (the SNMP community for the
                          hypervisors' kernel versions; kept like clouds.yaml)
+  --okta-config FILE     sign in with Okta: install FILE (see deploy/okta.yaml.example)
+                         as $ETC/okta.yaml (kept on later runs, like clouds.yaml), and
+                         run oauth2-proxy and nginx's auth_request with it (OKTA.md)
+  --oauth2-proxy PATH    the oauth2-proxy binary (default: on PATH, else
+                         /usr/local/bin/oauth2-proxy)
+  --no-okta              turn the Okta sign-in off again (okta.yaml is kept as
+                         okta.yaml.disabled)
   --tls-cert FILE        certificate (full chain) for HTTPS, linked as $TLS_DIR/fullchain.pem
   --tls-key FILE         its private key, linked as $TLS_DIR/privkey.pem. Without these,
                          /etc/letsencrypt/live/<server name>/ is used if it exists, else
@@ -70,8 +83,9 @@ gunicorn under systemd behind nginx. Re-run it to deploy a new version.
   --prefix DIR           install directory (default: $PREFIX)
   --nginx-group GROUP    group nginx runs as, for the socket (default: www-data or nginx)
   --python PYTHON        Python used to create the virtualenv (default: python3, >= 3.10)
-  --force-nginx          replace an existing nginx site file that differs (a backup
-                         is kept); by default local edits are left alone
+  --force-nginx          replace an edited nginx site file (a backup is kept); by
+                         default only an unedited site from an earlier install is
+                         updated, and local edits are left alone
   --skip-nginx           don't install or reload the nginx site
   --skip-venv            don't create or update the virtualenv
   --no-start             install everything but don't (re)start the service
@@ -89,6 +103,9 @@ while [[ $# -gt 0 ]]; do
     --cloud) CLOUD=${2:?}; shift 2 ;;
     --opensearch-config) OPENSEARCH_CONFIG=${2:?}; shift 2 ;;
     --snmp-config) SNMP_CONFIG=${2:?}; shift 2 ;;
+    --okta-config) OKTA_CONFIG=${2:?}; shift 2 ;;
+    --oauth2-proxy) OAUTH2_PROXY=${2:?}; shift 2 ;;
+    --no-okta) NO_OKTA=1; shift ;;
     --tls-cert) TLS_CERT=${2:?}; shift 2 ;;
     --tls-key) TLS_KEY=${2:?}; shift 2 ;;
     --horizon-url) HORIZON_URL=${2:?}; shift 2 ;;
@@ -182,6 +199,10 @@ if [[ -n $OPENSEARCH_CONFIG && ! -r $OPENSEARCH_CONFIG ]]; then
 fi
 if [[ -n $SNMP_CONFIG && ! -r $SNMP_CONFIG ]]; then
   die "can't read $SNMP_CONFIG"
+fi
+if [[ -n $OKTA_CONFIG ]]; then
+  (( ! NO_OKTA )) || die "--okta-config and --no-okta don't go together"
+  [[ -r $OKTA_CONFIG ]] || die "can't read $OKTA_CONFIG"
 fi
 if [[ -n $TLS_CERT || -n $TLS_KEY ]]; then
   [[ -n $TLS_CERT && -n $TLS_KEY ]] || die "--tls-cert and --tls-key go together"
@@ -418,6 +439,104 @@ else
 fi
 
 # ---------------------------------------------------------------------------
+step "Okta sign-in (oauth2-proxy)"
+# ---------------------------------------------------------------------------
+# Enabled by --okta-config, and on later runs by the kept $ETC/okta.yaml. The
+# file is checked and rendered before anything changes, so a bad one leaves
+# the current setup (Okta or not) as it is.
+OKTA=0
+PROXY_UNIT=$SERVICE-oauth2-proxy
+NGINX_OKTA=/etc/nginx/$SERVICE-okta.conf
+NGINX_OKTA_AUTH=/etc/nginx/$SERVICE-okta-auth.conf
+OKTA_LISTEN=127.0.0.1:4180
+if (( NO_OKTA )); then
+  if live && [[ -f /etc/systemd/system/$PROXY_UNIT.service ]]; then
+    run systemctl disable --now --quiet "$PROXY_UNIT"
+    did "stopped and disabled $PROXY_UNIT"
+  fi
+  for f in "/etc/systemd/system/$PROXY_UNIT.service" "$ETC/oauth2-proxy.cfg"; do
+    if [[ -f $DESTDIR$f ]]; then run rm -f "$DESTDIR$f"; did "removed $f"; fi
+  done
+  if live; then run systemctl daemon-reload; fi
+  if [[ -f $DESTDIR$ETC/okta.yaml ]]; then
+    run mv "$DESTDIR$ETC/okta.yaml" "$DESTDIR$ETC/okta.yaml.disabled"
+    did "kept the settings as $ETC/okta.yaml.disabled (re-enable: --okta-config $ETC/okta.yaml.disabled)"
+  fi
+elif [[ -n $OKTA_CONFIG || -f $DESTDIR$ETC/okta.yaml ]]; then
+  OKTA=1
+  okta_src=${OKTA_CONFIG:-$DESTDIR$ETC/okta.yaml}
+  # PyYAML: the virtualenv has it; the system Python may not.
+  okta_py=$PYTHON
+  [[ -x $VENV/bin/python ]] && "$VENV/bin/python" -c 'import yaml' 2>/dev/null && okta_py=$VENV/bin/python
+  "$okta_py" -c 'import yaml' 2>/dev/null ||
+    die "reading $okta_src needs PyYAML (python3-yaml), or run without --skip-venv"
+  OKTA_LISTEN=$("$okta_py" "$SRC/deploy/okta_config.py" "$okta_src" --server-name "$SERVER_NAME" \
+                --source "$ETC/okta.yaml" --output "$TMP/oauth2-proxy.cfg" --check) ||
+    die "$okta_src isn't usable (see above); fix it and re-run (nothing for Okta was changed)"
+  OKTA_ISSUER=$(sed -n 's/^oidc_issuer_url = "\(.*\)"$/\1/p' "$TMP/oauth2-proxy.cfg")
+  info "Okta sign-in at $OKTA_ISSUER"
+  info "oauth2-proxy on $OKTA_LISTEN, Okta redirect URI https://$SERVER_NAME/oauth2/callback (unless okta.yaml sets redirect_url)"
+
+  OAUTH2_PROXY=${OAUTH2_PROXY:-$(command -v oauth2-proxy || echo /usr/local/bin/oauth2-proxy)}
+  if [[ -x $OAUTH2_PROXY ]]; then   # installed separately, so never under --destdir
+    info "$("$OAUTH2_PROXY" --version 2>&1 | head -1)"
+  elif live && (( ! DRY_RUN )); then
+    die "oauth2-proxy isn't installed at $OAUTH2_PROXY: install it (OKTA.md, '2. Install oauth2-proxy') or pass --oauth2-proxy PATH"
+  else
+    warn "oauth2-proxy isn't installed at $OAUTH2_PROXY (OKTA.md, '2. Install oauth2-proxy')"
+  fi
+
+  if [[ -n $OKTA_CONFIG ]]; then
+    put_file "$OKTA_CONFIG" "$ETC/okta.yaml" 0600 root root || true
+  else
+    info "keeping existing $ETC/okta.yaml"
+  fi
+  PROXY_CHANGED=0
+  put_file "$TMP/oauth2-proxy.cfg" "$ETC/oauth2-proxy.cfg" 0600 root root && PROXY_CHANGED=1
+  sed -e "s|/usr/local/bin/oauth2-proxy|$(unit_value "$OAUTH2_PROXY")|" \
+      -e "s|/etc/osviz/|$(unit_value "$ETC")/|g" \
+      "$SRC/deploy/osviz-oauth2-proxy.service" >"$TMP/oauth2-proxy.service"
+  put_file "$TMP/oauth2-proxy.service" "/etc/systemd/system/$PROXY_UNIT.service" 0644 root root && PROXY_CHANGED=1
+  if (( ! SKIP_NGINX )); then
+    for part in okta okta-auth; do
+      sed -e "s|127.0.0.1:4180|$(sed_escape "$OKTA_LISTEN")|g" \
+          -e "s|/etc/nginx/osviz-|/etc/nginx/$SERVICE-|g" \
+          "$SRC/deploy/nginx-osviz-$part.conf" >"$TMP/nginx-$part.conf"
+      put_file "$TMP/nginx-$part.conf" "/etc/nginx/$SERVICE-$part.conf" 0644 root root || true
+    done
+  fi
+  if ! live; then
+    info "skipped enable/restart (--destdir)"
+  else
+    run systemctl daemon-reload
+    run systemctl enable --quiet "$PROXY_UNIT"
+    if (( NO_START )); then
+      info "not started (--no-start)"
+    else
+      # Another oauth2-proxy (OKTA.md's manual setup runs oauth2-proxy.service with its
+      # own settings) on the same address would answer nginx instead of this one.
+      if [[ $PROXY_UNIT != oauth2-proxy ]] && systemctl is-active --quiet oauth2-proxy 2>/dev/null; then
+        warn "oauth2-proxy.service (a manual setup, as in OKTA.md) is running with its own settings" \
+             "(/etc/oauth2-proxy/osviz.cfg). If it listens on $OKTA_LISTEN, it answers instead of" \
+             "$PROXY_UNIT and okta.yaml isn't used: 'systemctl disable --now oauth2-proxy', then re-run"
+      elif ! systemctl is-active --quiet "$PROXY_UNIT" && command -v ss >/dev/null &&
+           [[ -n $(ss -Hltn "sport = :${OKTA_LISTEN##*:}" 2>/dev/null) ]]; then
+        warn "something already listens on port ${OKTA_LISTEN##*:}, so $PROXY_UNIT can't start there" \
+             "(see: ss -ltnp 'sport = :${OKTA_LISTEN##*:}'); stop it, or set listen: in okta.yaml"
+      fi
+      if (( PROXY_CHANGED )) || ! systemctl is-active --quiet "$PROXY_UNIT"; then
+        run systemctl restart "$PROXY_UNIT"
+        did "restarted $PROXY_UNIT"
+      else
+        info "$PROXY_UNIT running (unchanged)"
+      fi
+    fi
+  fi
+else
+  info "off (--okta-config FILE turns it on; see OKTA.md)"
+fi
+
+# ---------------------------------------------------------------------------
 step "nginx site"
 # ---------------------------------------------------------------------------
 if (( SKIP_NGINX )); then
@@ -427,6 +546,10 @@ else
   sed -e "s|server_name osviz.example.com;|server_name $(sed_escape "$SERVER_NAME");|" \
       -e "s|/run/osviz/|/run/$SERVICE/|g" \
       "$SRC/deploy/nginx-osviz.conf" >"$SITE"
+  if (( OKTA )); then
+    sed -i -e "s|^\([[:space:]]*\)#include /etc/nginx/osviz-okta.conf;|\1include $NGINX_OKTA;|" \
+           -e "s|^\([[:space:]]*\)#include /etc/nginx/osviz-okta-auth.conf;|\1include $NGINX_OKTA_AUTH;|" "$SITE"
+  fi
   if [[ -d /etc/nginx/sites-available || ! -d /etc/nginx/conf.d ]]; then
     SITE_DEST=/etc/nginx/sites-available/$SERVICE
     SITE_LINK=/etc/nginx/sites-enabled/$SERVICE
@@ -434,13 +557,38 @@ else
     SITE_DEST=/etc/nginx/conf.d/$SERVICE.conf
     SITE_LINK=""
   fi
-  if [[ -f $DESTDIR$SITE_DEST ]] && ! cmp -s "$SITE" "$DESTDIR$SITE_DEST" && (( ! FORCE_NGINX )); then
+  # An installed site that is a shipped version (any in the checkout's git history,
+  # or the one recorded at the last install) apart from the substitutions above has
+  # no local edits, so it is updated; anything else is kept unless --force-nginx.
+  SITE_SUM=$ETC/nginx-site.sha256
+  shipped_site() {
+    local sum commit
+    sum=$(sed -E -e 's|^([[:space:]]*)server_name [^;]*;|\1server_name osviz.example.com;|' \
+                 -e "s|/run/$SERVICE/|/run/osviz/|g" \
+                 -e "s|^([[:space:]]*)include $NGINX_OKTA;|\1#include /etc/nginx/osviz-okta.conf;|" \
+                 -e "s|^([[:space:]]*)include $NGINX_OKTA_AUTH;|\1#include /etc/nginx/osviz-okta-auth.conf;|" \
+                 "$1" | sha256sum | cut -d' ' -f1)
+    [[ -f $DESTDIR$SITE_SUM && $(<"$DESTDIR$SITE_SUM") == "$sum" ]] && return 0
+    command -v git >/dev/null || return 1
+    # safe.directory: root reading a checkout owned by someone else.
+    while read -r commit; do
+      [[ $(git -c safe.directory="$SRC" -C "$SRC" show "$commit:deploy/nginx-osviz.conf" 2>/dev/null |
+           sha256sum | cut -d' ' -f1) == "$sum" ]] && return 0
+    done < <(git -c safe.directory="$SRC" -C "$SRC" log --format=%H -- deploy/nginx-osviz.conf 2>/dev/null)
+    return 1
+  }
+  if [[ -f $DESTDIR$SITE_DEST ]] && ! cmp -s "$SITE" "$DESTDIR$SITE_DEST" &&
+     (( ! FORCE_NGINX )) && ! shipped_site "$DESTDIR$SITE_DEST"; then
     info "$SITE_DEST differs from the shipped config; keeping it (local edits?)."
     info "compare: diff -u $SITE_DEST $SRC/deploy/nginx-osviz.conf   (or re-run with --force-nginx)"
     grep -q "proxy_read_timeout 300s" "$DESTDIR$SITE_DEST" ||
       warn "$SITE_DEST has no 'proxy_read_timeout 300s'; slow pages may be cut off (gunicorn allows 300s)"
     grep -q "listen 443 ssl" "$DESTDIR$SITE_DEST" ||
       warn "$SITE_DEST doesn't serve HTTPS; re-run with --force-nginx for the HTTPS site (port 80 redirects)"
+    if (( OKTA )) && ! grep -Eq "^[[:space:]]*include $NGINX_OKTA_AUTH;" "$DESTDIR$SITE_DEST"; then
+      warn "the kept $SITE_DEST doesn't include $NGINX_OKTA and $NGINX_OKTA_AUTH, so the Okta sign-in" \
+           "is NOT enforced: add them as in deploy/nginx-osviz.conf, or re-run with --force-nginx"
+    fi
   else
     if [[ -f $DESTDIR$SITE_DEST ]] && ! cmp -s "$SITE" "$DESTDIR$SITE_DEST"; then
       BACKUP="$SITE_DEST.bak.$(date +%Y%m%d%H%M%S)"
@@ -448,11 +596,43 @@ else
       did "backed up the old site to $BACKUP"
     fi
     put_file "$SITE" "$SITE_DEST" 0644 root root || true
+    sha256sum <"$SRC/deploy/nginx-osviz.conf" | cut -d' ' -f1 >"$TMP/nginx-site.sha256"
+    put_file "$TMP/nginx-site.sha256" "$SITE_SUM" 0644 root root >/dev/null || true
   fi
-  if [[ -n $SITE_LINK && ! -e $DESTDIR$SITE_LINK ]]; then
-    run mkdir -p "$(dirname "$DESTDIR$SITE_LINK")"
-    run ln -s "$SITE_DEST" "$DESTDIR$SITE_LINK"
-    did "enabled $SITE_LINK"
+  # sites-enabled must link to the site: a copy there would keep serving the old one.
+  if [[ -n $SITE_LINK ]]; then
+    if [[ -L $DESTDIR$SITE_LINK ]]; then
+      if [[ $(readlink "$DESTDIR$SITE_LINK") != "$SITE_DEST" ]]; then
+        warn "$SITE_LINK links to $(readlink "$DESTDIR$SITE_LINK"), not $SITE_DEST; nginx doesn't serve the installed site"
+      fi
+    elif [[ -e $DESTDIR$SITE_LINK ]]; then
+      if cmp -s "$DESTDIR$SITE_LINK" "$DESTDIR$SITE_DEST" || (( FORCE_NGINX )) ||
+         shipped_site "$DESTDIR$SITE_LINK"; then
+        BACKUP="$SITE_DEST.enabled.bak.$(date +%Y%m%d%H%M%S)"   # not in sites-enabled, so not loaded
+        run mv "$DESTDIR$SITE_LINK" "$DESTDIR$BACKUP"
+        run ln -s "$SITE_DEST" "$DESTDIR$SITE_LINK"
+        did "replaced the copy $SITE_LINK with a link to $SITE_DEST (old copy: $BACKUP)"
+      else
+        warn "$SITE_LINK is an edited copy, not a link to $SITE_DEST, so nginx keeps serving it;" \
+             "move your edits to $SITE_DEST and re-run (or re-run with --force-nginx)"
+      fi
+    else
+      run mkdir -p "$(dirname "$DESTDIR$SITE_LINK")"
+      run ln -s "$SITE_DEST" "$DESTDIR$SITE_LINK"
+      did "enabled $SITE_LINK"
+    fi
+  fi
+  if (( ! OKTA )); then
+    for f in "$NGINX_OKTA" "$NGINX_OKTA_AUTH"; do
+      [[ -f $DESTDIR$f ]] || continue
+      if grep -Eq "^[[:space:]]*include $f;" "$DESTDIR$SITE_DEST"; then
+        warn "$SITE_DEST still includes $f, but the Okta sign-in is off (oauth2-proxy isn't running," \
+             "so every page fails): remove the include lines, or re-run with --okta-config"
+      else
+        run rm -f "$DESTDIR$f"
+        did "removed $f"
+      fi
+    done
   fi
   if live; then
     if [[ -e /etc/nginx/sites-enabled/default ]]; then
@@ -473,10 +653,14 @@ if ! live || (( DRY_RUN )) || (( NO_START )) || (( SKIP_VENV )); then
   info "skipped"
 else
   # Straight to gunicorn's socket, then through nginx with the site's server name.
-  HEALTH=$("$PREFIX/venv/bin/python" - "/run/$SERVICE/gunicorn.sock" "$SERVER_NAME" "$SKIP_NGINX" <<'PY' 2>&1
+  OKTA_CHECK="" OKTA_HOST=""
+  if (( OKTA )); then OKTA_CHECK=$OKTA_LISTEN OKTA_HOST=$OKTA_ISSUER; fi
+  HEALTH=$("$PREFIX/venv/bin/python" - "/run/$SERVICE/gunicorn.sock" "$SERVER_NAME" "$SKIP_NGINX" "$OKTA_CHECK" \
+           "$OKTA_HOST" <<'PY' 2>&1
 import http.client, socket, ssl, sys, time
+from urllib.parse import urlsplit
 
-sock_path, server_name, skip_nginx = sys.argv[1], sys.argv[2], sys.argv[3] == "1"
+sock_path, server_name, skip_nginx, okta, issuer = sys.argv[1], sys.argv[2], sys.argv[3] == "1", sys.argv[4], sys.argv[5]
 
 class UnixConnection(http.client.HTTPConnection):
     def __init__(self, path):
@@ -504,6 +688,20 @@ else:
 print(f"gunicorn: {status} {body}")
 if status != 200:
     sys.exit(1)
+if okta:  # oauth2-proxy: its /ping, retried while it starts
+    host, port = okta.rsplit(":", 1)
+    for _ in range(10):
+        try:
+            conn = http.client.HTTPConnection(host.strip("[]"), int(port), timeout=10)
+            conn.request("GET", "/ping")
+            r = conn.getresponse()
+            print(f"oauth2-proxy: {r.status} {r.read().decode(errors='replace').strip()}")
+            break
+        except OSError:
+            time.sleep(1)
+    else:
+        print(f"oauth2-proxy: no answer on {okta}")
+        sys.exit(3)
 if not skip_nginx:
     class SNIConnection(http.client.HTTPSConnection):
         # Connect to 127.0.0.1 but send the site's name for SNI. The certificate
@@ -521,7 +719,20 @@ if not skip_nginx:
         redirect_ok = r.status == 301 and (r.getheader("Location") or "").startswith("https://")
         status, body = get(SNIConnection("127.0.0.1", 443, timeout=10), server_name)
         print(f"nginx:    {status} {body} (HTTPS)")
-        sys.exit(0 if status == 200 and redirect_ok else 2)
+        if status != 200 or not redirect_ok:
+            sys.exit(2)
+        if okta:  # a page without a session goes to Okta
+            conn = SNIConnection("127.0.0.1", 443, timeout=10)
+            conn.request("GET", "/", headers={"Host": server_name})
+            r = conn.getresponse()
+            location = r.getheader("Location") or ""
+            print(f"sign-in:  {r.status} -> {location[:80]}")
+            if r.status != 302 or "/authorize" not in location:
+                sys.exit(4)
+            # The Okta in okta.yaml, not another oauth2-proxy's (an old manual setup).
+            if urlsplit(location).netloc.lower() != urlsplit(issuer).netloc.lower():
+                print(f"sign-in goes to {urlsplit(location).netloc}, not okta.yaml's {urlsplit(issuer).netloc}")
+                sys.exit(5)
     except OSError as e:
         print(f"nginx:    no answer on 127.0.0.1 ({e})")
         sys.exit(2)
@@ -530,6 +741,12 @@ PY
   while IFS= read -r line; do info "$line"; done <<<"$HEALTH"
   case $rc in
     0) ;;
+    3) warn "oauth2-proxy isn't answering on $OKTA_LISTEN; see: journalctl -u $PROXY_UNIT -n 50" ;;
+    5) warn "the sign-in doesn't go to okta.yaml's issuer_url ($OKTA_ISSUER): another oauth2-proxy is answering" \
+            "on $OKTA_LISTEN, e.g. OKTA.md's manual oauth2-proxy.service ('systemctl disable --now oauth2-proxy'," \
+            "then 'systemctl restart $PROXY_UNIT'; see: ss -ltnp 'sport = :${OKTA_LISTEN##*:}'), or the nginx" \
+            "site has its own oauth2 locations pointing elsewhere" ;;
+    4) warn "https://$SERVER_NAME/ doesn't redirect to Okta to sign in; check the site's Okta includes and journalctl -u $PROXY_UNIT" ;;
     2) warn "gunicorn is up but nginx didn't answer https://$SERVER_NAME/healthz (or port 80 didn't redirect to it); check the site and access rules" ;;
     *) warn "the $SERVICE service isn't answering; see: journalctl -u $SERVICE -n 50" ;;
   esac
