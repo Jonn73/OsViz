@@ -1,0 +1,35 @@
+# /etc/systemd/system/osviz-oauth2-proxy.service
+# Okta sign-in for the OpenStack Visualiser: oauth2-proxy answers nginx's
+# auth_request subrequests and runs the Okta sign-in (see OKTA.md).
+# Installed by install.sh --okta-config, which renders
+# /etc/osviz/oauth2-proxy.cfg from /etc/osviz/okta.yaml.
+[Unit]
+Description=OpenStack Visualiser Okta sign-in (oauth2-proxy)
+Documentation=https://oauth2-proxy.github.io/oauth2-proxy/
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+# No account of its own: a transient user, and the root-only configuration
+# (client and cookie secrets) handed over as a credential.
+DynamicUser=yes
+LoadCredential=oauth2-proxy.cfg:/etc/osviz/oauth2-proxy.cfg
+ExecStart=/usr/local/bin/oauth2-proxy --config=${CREDENTIALS_DIRECTORY}/oauth2-proxy.cfg
+Restart=on-failure
+RestartSec=5
+
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+CapabilityBoundingSet=
+LockPersonality=yes
+SystemCallArchitectures=native
+
+[Install]
+WantedBy=multi-user.target

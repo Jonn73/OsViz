@@ -235,6 +235,9 @@ resource inventory tools), but it needs the `osc-placement` plugin.
 * optionally, for the hypervisors' [kernel versions](#kernel-versions-over-snmp),
   an SNMP agent on each hypervisor reachable on UDP port 161, and its
   SNMPv2c read community
+* optionally, for an [Okta sign-in](#okta-sign-in), the
+  [oauth2-proxy](https://github.com/oauth2-proxy/oauth2-proxy) binary and an
+  Okta OIDC app
 
 ### With deploy/install.sh
 
@@ -265,14 +268,21 @@ Re-run it to deploy a new version. It's safe to repeat, and it:
    then enables and restarts it
 8. sets up the [TLS certificate](#https-and-certificates) in
    `/etc/osviz/tls/` and the ACME webroot `/var/www/letsencrypt`
-9. installs the nginx site (`sites-available` + `sites-enabled` on
+9. with `--okta-config` (or an `/etc/osviz/okta.yaml` from an earlier run), sets
+   up the [Okta sign-in](#okta-sign-in): oauth2-proxy's configuration and
+   service, and the nginx snippets the site includes
+10. installs the nginx site (`sites-available` + `sites-enabled` on
    Debian/Ubuntu, `conf.d` elsewhere), then runs `nginx -t` and reloads nginx.
    It serves HTTPS on port 443; port 80 redirects to it, except for ACME
-   challenges. An existing site file that differs, e.g. because you added
-   access rules, is **kept**. `--force-nginx` replaces it after saving a
-   timestamped backup.
-10. checks `/healthz`, first on gunicorn's socket and then through nginx over
-   HTTPS (and that port 80 redirects), and ends with a summary of any warnings
+   challenges. A site the installer wrote earlier (any shipped version, with
+   any server name) is updated, keeping a timestamped backup. A site you edited,
+   e.g. to add access rules, is **kept**, with a warning; `--force-nginx`
+   replaces it after saving a backup. `sites-enabled/osviz` must be a link to
+   the site: an unedited copy there is replaced with the link, and an edited
+   one is kept with a warning, since nginx would go on serving it.
+11. checks `/healthz`, first on gunicorn's socket and then through nginx over
+   HTTPS (and that port 80 redirects), with Okta also oauth2-proxy and that a
+   page redirects to Okta, and ends with a summary of any warnings
 
 | Option | Purpose |
 |---|---|
@@ -281,6 +291,9 @@ Re-run it to deploy a new version. It's safe to repeat, and it:
 | `--cloud NAME` | `clouds.yaml` entry to use (default `osviz`) |
 | `--opensearch-config FILE` | install FILE as `/etc/osviz/opensearch.yaml` (the log search tool's settings) |
 | `--snmp-config FILE` | install FILE as `/etc/osviz/snmp.yaml` (the SNMP community for [kernel versions](#kernel-versions-over-snmp)) |
+| `--okta-config FILE` | require an [Okta sign-in](#okta-sign-in), with oauth2-proxy settings from FILE (see `deploy/okta.yaml.example`) |
+| `--oauth2-proxy PATH` | the oauth2-proxy binary (default: on `PATH`, else `/usr/local/bin/oauth2-proxy`) |
+| `--no-okta` | turn the Okta sign-in off again |
 | `--tls-cert FILE`, `--tls-key FILE` | the HTTPS certificate (full chain) and key, if not from Let's Encrypt |
 | `--horizon-url URL` | link resources to Horizon (`OSVIZ_HORIZON_URL`) |
 | `--tools LIST` | enable only these tools, e.g. `octavia,usage` (`OSVIZ_TOOLS`) |
@@ -297,9 +310,56 @@ a drop-in instead (`systemctl edit osviz`), which it leaves alone.
 
 **Restrict who can reach the site.** It shows internal addresses and
 topology, and holds a credential that may be an admin one. Use the
-`allow`/`deny` or `auth_basic` lines in the nginx site, or put the site
-behind your SSO proxy. [OKTA.md](OKTA.md) explains how to require an Okta
-sign-in with oauth2-proxy.
+`allow`/`deny` or `auth_basic` lines in the nginx site, require an
+[Okta sign-in](#okta-sign-in), or put the site behind your SSO proxy.
+
+### Okta sign-in
+
+With `--okta-config`, the installer puts the suite behind an Okta sign-in.
+nginx asks [oauth2-proxy](https://github.com/oauth2-proxy/oauth2-proxy) about
+every request (`auth_request`), and oauth2-proxy runs the OpenID Connect
+sign-in with Okta and keeps the session in a cookie. [OKTA.md](OKTA.md)
+explains the setup in full; the installer does steps 3 to 5 of it.
+
+1. Create the Okta app (OKTA.md, step 1). Its sign-in redirect URI is
+   `https://<server name>/oauth2/callback`.
+2. Install the oauth2-proxy binary (OKTA.md, step 2), at
+   `/usr/local/bin/oauth2-proxy` or anywhere on `PATH` (else pass
+   `--oauth2-proxy PATH`). The installer doesn't download it.
+3. Copy `deploy/okta.yaml.example`, fill in `issuer_url`, `client_id`,
+   `client_secret` and `cookie_secret` (`openssl rand -base64 32 | tr -- '+/' '-_'`),
+   and review the optional settings: `email_domains`, `allowed_groups`,
+   `scope`, `cookie_expire`/`cookie_refresh`, `logout_url`, `redirect_url`,
+   `listen`, and `extra` for any other oauth2-proxy setting.
+4. Run the installer with it:
+
+   ```bash
+   sudo deploy/install.sh --server-name osviz.example.com --okta-config ./okta.yaml
+   ```
+
+The installer then:
+
+* checks the file and refuses it, changing nothing, if a placeholder or
+  invalid value is left, or a setting is unknown
+* installs it as `/etc/osviz/okta.yaml` (`root`, `0600`; kept on later runs,
+  so Okta stays on) and renders `/etc/osviz/oauth2-proxy.cfg` from it
+* installs and (re)starts `osviz-oauth2-proxy.service`, which runs oauth2-proxy
+  as a transient user and receives the configuration as a systemd credential
+* installs `/etc/nginx/osviz-okta.conf` (the `/oauth2/` locations, and an
+  open `/healthz` for monitoring) and `/etc/nginx/osviz-okta-auth.conf` (the
+  sign-in check), and turns on the site's two `include` lines for them
+
+To change a setting, edit `/etc/osviz/okta.yaml` (or pass a new file) and
+re-run the installer. `--no-okta` stops and removes oauth2-proxy and the
+snippets, turns the includes off, and keeps the settings as
+`/etc/osviz/okta.yaml.disabled`. If you edited the nginx site, the installer
+keeps it and warns when the Okta includes are missing from it, because the
+sign-in then isn't enforced. Copy the two `include` lines from
+`deploy/nginx-osviz.conf` into it.
+
+Sign out at `/oauth2/sign_out`. A `Strict-Transport-Security` header set in
+the server block must be repeated in `location /`, because the sign-in check
+adds a header there (`add_header` isn't inherited then).
 
 ### HTTPS and certificates
 
@@ -330,10 +390,9 @@ deploy hook reloads nginx. For an internal ACME server, add `--server
 <directory URL>` to the certbot command. Once HTTPS works, you can enable the
 commented `Strict-Transport-Security` header in the site.
 
-An existing site file from before HTTPS is kept, like any locally edited one,
-and the installer warns that it doesn't serve HTTPS. Re-run with
-`--force-nginx` to replace it, then add your access rules again (they now go
-in the `listen 443` server block).
+A site from before HTTPS that you edited is kept, and the installer warns that
+it doesn't serve HTTPS. Re-run with `--force-nginx` to replace it, then add your
+access rules again (they now go in the `listen 443` server block).
 
 ### Manual install
 
@@ -1302,7 +1361,7 @@ usage_viz/                  usage tool: model, backend (background collection, f
 instance_viz/               instance tool: backend, viewmodel (cards, details, edges), mock, templates, static
 migration_viz/              migrations tool: backend (os-migrations, cached instance names), viewmodel (states, durations), mock, templates, static
 logs_viz/                   log search tool: config (opensearch.yaml), backend (OpenSearch query, host list), viewmodel, mock, templates, static
-deploy/                     install.sh, systemd unit, nginx site, clouds.yaml and opensearch.yaml examples, opensearch-token.py
+deploy/                     install.sh, systemd units, nginx site (and Okta snippets), clouds/opensearch/snmp/okta.yaml examples, okta_config.py, opensearch-token.py
 tests/                      pytest suite (demo data and fake SDK connections; no cloud needed)
 ```
 

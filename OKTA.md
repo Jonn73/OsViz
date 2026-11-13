@@ -28,6 +28,14 @@ The app itself needs no change and doesn't use the identity. nginx passes
 the user name and email to it in headers, and they appear in nginx's and
 oauth2-proxy's logs.
 
+**The installer can do this for you.** Steps 3 to 5 below (oauth2-proxy's
+configuration, its systemd service and the nginx changes) are what
+`deploy/install.sh --okta-config okta.yaml` sets up. You still create the Okta app
+(step 1) and install the oauth2-proxy binary (step 2). Fill in a copy of
+`deploy/okta.yaml.example` with the app's values; see "Okta sign-in" in the
+README. The rest of this guide explains the setup, and is the manual way, for
+example for a site you manage yourself.
+
 Throughout, replace:
 
 | Placeholder           | With                                                         |

@@ -1,0 +1,215 @@
+#!/usr/bin/env python3
+"""Render oauth2-proxy's configuration from okta.yaml (see okta.yaml.example).
+
+Used by install.sh --okta-config: it checks the file, writes the oauth2-proxy
+configuration (TOML) to --output and prints the address oauth2-proxy listens
+on, which the nginx snippets point at. A problem is printed to stderr with
+exit status 1, and nothing is written.
+
+    okta_config.py /etc/osviz/okta.yaml --server-name osviz.example.com --output oauth2-proxy.cfg
+
+The settings follow OKTA.md ("3. Configure oauth2-proxy"). Needs PyYAML.
+"""
+
+import argparse
+import base64
+import binascii
+import json
+import os
+import re
+import sys
+
+PLACEHOLDER = "REPLACE_ME"
+EXAMPLE_DOMAIN = "example.okta.com"
+REQUIRED = ("issuer_url", "client_id", "client_secret", "cookie_secret")
+DEFAULTS = {
+    "redirect_url": None,          # https://<server name>/oauth2/callback
+    "email_domains": ["*"],
+    "allowed_groups": [],
+    "groups_claim": "groups",
+    "scope": "openid email profile",
+    "cookie_expire": "12h",
+    "cookie_refresh": None,
+    "logout_url": None,
+    "listen": "127.0.0.1:4180",
+    "extra": {},
+}
+DURATION_RE = re.compile(r"^(\d+(\.\d+)?(h|m|s|ms))+$")
+LISTEN_RE = re.compile(r"^(\d{1,3}(\.\d{1,3}){3}|\[[0-9a-fA-F:]+\]|localhost):\d{1,5}$")
+OPTION_RE = re.compile(r"^[a-z][a-z0-9_]*$")
+
+
+class OktaConfigError(ValueError):
+    pass
+
+
+def secret_length(secret):
+    """The cookie secret's length in bytes, as oauth2-proxy reads it (base64 if that decodes to a valid size)."""
+    try:
+        decoded = base64.urlsafe_b64decode(secret + "=" * (-len(secret) % 4))
+        if len(decoded) in (16, 24, 32):
+            return len(decoded)
+    except (binascii.Error, ValueError):
+        pass
+    return len(secret.encode())
+
+
+def _string(data, key, problems):
+    value = data.get(key)
+    if value is None or value == "":
+        problems.append(f"{key} is missing")
+    elif not isinstance(value, str):
+        problems.append(f"{key} must be a string")
+    elif PLACEHOLDER in value:
+        problems.append(f"{key} is still {PLACEHOLDER}")
+    else:
+        return value.strip()
+    return None
+
+
+def _strings(value, key, problems):
+    if isinstance(value, str):
+        value = [value]
+    if not isinstance(value, list) or not all(isinstance(v, str) and v for v in value):
+        problems.append(f"{key} must be a list of names")
+        return []
+    return value
+
+
+def settings(data, server_name):
+    """The oauth2-proxy settings (an ordered dict) for okta.yaml's ``data``; raises OktaConfigError."""
+    if not isinstance(data, dict):
+        raise OktaConfigError("okta.yaml must be a mapping of settings")
+    problems = []
+    unknown = sorted(set(data) - set(REQUIRED) - set(DEFAULTS))
+    if unknown:
+        problems.append("unknown setting(s): " + ", ".join(unknown) + " (other oauth2-proxy settings go under extra:)")
+    values = {key: _string(data, key, problems) for key in REQUIRED}
+    opts = {**DEFAULTS, **{k: v for k, v in data.items() if k in DEFAULTS and v is not None}}
+
+    issuer = values["issuer_url"]
+    if issuer:
+        if not issuer.startswith("https://"):
+            problems.append("issuer_url must start with https://")
+        elif EXAMPLE_DOMAIN in issuer:
+            problems.append(f"issuer_url is still the example ({EXAMPLE_DOMAIN}); use your Okta domain")
+        if issuer.endswith("/"):
+            problems.append("issuer_url must not end with /")
+    secret = values["cookie_secret"]
+    if secret and secret_length(secret) not in (16, 24, 32):
+        problems.append("cookie_secret must be 16, 24 or 32 bytes "
+                        "(make one with: openssl rand -base64 32 | tr -- '+/' '-_')")
+
+    redirect = opts["redirect_url"] or f"https://{server_name}/oauth2/callback"
+    if not isinstance(redirect, str) or not redirect.startswith("https://"):
+        problems.append("redirect_url must start with https://")
+    email_domains = _strings(opts["email_domains"], "email_domains", problems)
+    if not email_domains:
+        problems.append('email_domains must not be empty (use ["*"] to accept everyone Okta lets in)')
+    groups = _strings(opts["allowed_groups"], "allowed_groups", problems)
+    scope = opts["scope"]
+    if not isinstance(scope, str) or "openid" not in scope.split():
+        problems.append("scope must include openid")
+    for key in ("cookie_expire", "cookie_refresh"):
+        if opts[key] is not None and not DURATION_RE.match(str(opts[key])):
+            problems.append(f"{key} must be a duration such as 12h or 30m")
+    if opts["logout_url"] is not None and not str(opts["logout_url"]).startswith("https://"):
+        problems.append("logout_url must start with https://")
+    listen = str(opts["listen"])
+    if not LISTEN_RE.match(listen):
+        problems.append("listen must be an address:port such as 127.0.0.1:4180")
+    extra = opts["extra"]
+    if not isinstance(extra, dict):
+        problems.append("extra must be a mapping of oauth2-proxy settings")
+        extra = {}
+    for key, value in extra.items():
+        if not isinstance(key, str) or not OPTION_RE.match(key):
+            problems.append(f"extra: {key!r} isn't an oauth2-proxy setting name (e.g. pass_access_token)")
+        elif not _scalar(value) and not (isinstance(value, list) and all(_scalar(v) for v in value)):
+            problems.append(f"extra: {key} must be a string, number, true/false or a list of them")
+    if problems:
+        raise OktaConfigError("; ".join(problems))
+
+    out = {
+        "provider": "oidc",
+        "provider_display_name": "Okta",
+        "oidc_issuer_url": issuer,
+        "client_id": values["client_id"],
+        "client_secret": values["client_secret"],
+        "redirect_url": redirect,
+        "code_challenge_method": "S256",
+        "scope": scope,
+        "email_domains": email_domains,
+        "http_address": listen,
+        "reverse_proxy": True,
+        "upstreams": ["static://202"],
+        "set_xauthrequest": True,
+        "skip_provider_button": True,
+        "cookie_name": "_osviz_auth",
+        "cookie_secret": secret,
+        "cookie_secure": True,
+        "cookie_httponly": True,
+        "cookie_samesite": "lax",
+        "cookie_expire": str(opts["cookie_expire"]),
+        "request_logging": False,
+        "auth_logging": True,
+        "silence_ping_logging": True,
+    }
+    if opts["cookie_refresh"] is not None:
+        out["cookie_refresh"] = str(opts["cookie_refresh"])
+    if groups:
+        out["oidc_groups_claim"] = str(opts["groups_claim"])
+        out["allowed_groups"] = groups
+    if opts["logout_url"] is not None:
+        out["backend_logout_url"] = str(opts["logout_url"])
+    out.update(extra)
+    return out
+
+
+def _scalar(value):
+    return isinstance(value, (str, bool, int, float))
+
+
+def _toml(value):
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, (int, float)):
+        return repr(value)
+    if isinstance(value, list):
+        return "[" + ", ".join(_toml(v) for v in value) + "]"
+    return json.dumps(str(value))   # a TOML basic string: JSON's escapes are valid TOML
+
+
+def render(data, server_name, source="okta.yaml"):
+    """oauth2-proxy's configuration file (TOML) for okta.yaml's ``data``."""
+    lines = [f"# oauth2-proxy for the OpenStack Visualiser: generated by install.sh from {source}.",
+             "# Edit that file and re-run install.sh instead of this one.", ""]
+    lines += [f"{key} = {_toml(value)}" for key, value in settings(data, server_name).items()]
+    return "\n".join(lines) + "\n"
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("okta_yaml")
+    parser.add_argument("--server-name", required=True)
+    parser.add_argument("--output", required=True)
+    parser.add_argument("--source", help="the file's name in the generated header (default: okta_yaml)")
+    args = parser.parse_args(argv)
+    import yaml
+
+    try:
+        with open(args.okta_yaml) as f:
+            data = yaml.safe_load(f)
+        text = render(data, args.server_name, args.source or args.okta_yaml)
+    except (OSError, yaml.YAMLError, OktaConfigError) as exc:
+        print(f"{args.okta_yaml}: {exc}", file=sys.stderr)
+        return 1
+    fd = os.open(args.output, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w") as f:
+        f.write(text)
+    print(settings(data, args.server_name)["http_address"])   # for the nginx snippets
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
