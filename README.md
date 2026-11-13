@@ -352,6 +352,14 @@ The installer then:
   open `/healthz` for monitoring) and `/etc/nginx/osviz-okta-auth.conf` (the
   sign-in check), and turns on the site's two `include` lines for them
 
+If you set up oauth2-proxy by hand before (OKTA.md's `oauth2-proxy.service`
+and `/etc/oauth2-proxy/osviz.cfg`), stop it first with `sudo systemctl disable
+--now oauth2-proxy`. It listens on the same `127.0.0.1:4180` with its own
+settings, so it would keep answering and the sign-in would still go to its Okta
+(the installer warns, and its health check reports a sign-in going to a domain
+other than `issuer_url`'s). Also re-run with `--force-nginx` if you added
+OKTA.md's locations to the site by hand.
+
 To change a setting, edit `/etc/osviz/okta.yaml` (or pass a new file) and
 re-run the installer. `--no-okta` stops and removes oauth2-proxy and the
 snippets, turns the includes off, and keeps the settings as

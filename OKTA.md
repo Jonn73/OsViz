@@ -34,7 +34,10 @@ configuration, its systemd service and the nginx changes) are what
 (step 1) and install the oauth2-proxy binary (step 2). Fill in a copy of
 `deploy/okta.yaml.example` with the app's values; see "Okta sign-in" in the
 README. The rest of this guide explains the setup, and is the manual way, for
-example for a site you manage yourself.
+example for a site you manage yourself. Don't use both: when switching to the
+installer, remove the manual `oauth2-proxy.service` (`sudo systemctl disable --now
+oauth2-proxy`), whose own settings would otherwise keep answering on
+`127.0.0.1:4180`.
 
 Throughout, replace:
 

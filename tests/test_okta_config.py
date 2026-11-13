@@ -81,6 +81,13 @@ def test_problems(changes, problem):
     assert problem in str(e.value)
 
 
+def test_only_the_example_domain_itself_is_refused():
+    cfg = okta_config.settings(example(issuer_url="https://myexample.okta.com/oauth2/default"), "viz.test")
+    assert cfg["oidc_issuer_url"] == "https://myexample.okta.com/oauth2/default"
+    with pytest.raises(okta_config.OktaConfigError):
+        okta_config.settings(example(issuer_url="https://EXAMPLE.okta.com"), "viz.test")
+
+
 def test_cookie_secret_lengths():
     assert okta_config.secret_length(SECRET) == 32
     assert okta_config.secret_length("0123456789abcdef") == 16       # used as is

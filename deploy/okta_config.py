@@ -18,6 +18,7 @@ import json
 import os
 import re
 import sys
+from urllib.parse import urlsplit
 
 PLACEHOLDER = "REPLACE_ME"
 EXAMPLE_DOMAIN = "example.okta.com"
@@ -94,7 +95,7 @@ def settings(data, server_name):
     if issuer:
         if not issuer.startswith("https://"):
             problems.append("issuer_url must start with https://")
-        elif EXAMPLE_DOMAIN in issuer:
+        elif _host(issuer) == EXAMPLE_DOMAIN:
             problems.append(f"issuer_url still has the example domain ({EXAMPLE_DOMAIN}): "
                             "replace it with your Okta domain")
         if issuer.endswith("/"):
@@ -120,7 +121,7 @@ def settings(data, server_name):
     if opts["logout_url"] is not None:
         if not str(opts["logout_url"]).startswith("https://"):
             problems.append("logout_url must start with https://")
-        elif PLACEHOLDER in str(opts["logout_url"]) or EXAMPLE_DOMAIN in str(opts["logout_url"]):
+        elif PLACEHOLDER in str(opts["logout_url"]) or _host(str(opts["logout_url"])) == EXAMPLE_DOMAIN:
             problems.append("logout_url still has the example Okta domain: use the one in issuer_url")
     listen = str(opts["listen"])
     if not LISTEN_RE.match(listen):
@@ -171,6 +172,10 @@ def settings(data, server_name):
         out["backend_logout_url"] = str(opts["logout_url"])
     out.update(extra)
     return out
+
+
+def _host(url):
+    return (urlsplit(url).hostname or "").lower()
 
 
 def _scalar(value):

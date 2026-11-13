@@ -473,6 +473,8 @@ elif [[ -n $OKTA_CONFIG || -f $DESTDIR$ETC/okta.yaml ]]; then
   OKTA_LISTEN=$("$okta_py" "$SRC/deploy/okta_config.py" "$okta_src" --server-name "$SERVER_NAME" \
                 --source "$ETC/okta.yaml" --output "$TMP/oauth2-proxy.cfg") ||
     die "$okta_src isn't usable (see above); fix it and re-run (nothing for Okta was changed)"
+  OKTA_ISSUER=$(sed -n 's/^oidc_issuer_url = "\(.*\)"$/\1/p' "$TMP/oauth2-proxy.cfg")
+  info "Okta sign-in at $OKTA_ISSUER"
   info "oauth2-proxy on $OKTA_LISTEN, Okta redirect URI https://$SERVER_NAME/oauth2/callback (unless okta.yaml sets redirect_url)"
 
   OAUTH2_PROXY=${OAUTH2_PROXY:-$(command -v oauth2-proxy || echo /usr/local/bin/oauth2-proxy)}
@@ -510,11 +512,24 @@ elif [[ -n $OKTA_CONFIG || -f $DESTDIR$ETC/okta.yaml ]]; then
     run systemctl enable --quiet "$PROXY_UNIT"
     if (( NO_START )); then
       info "not started (--no-start)"
-    elif (( PROXY_CHANGED )) || ! systemctl is-active --quiet "$PROXY_UNIT"; then
-      run systemctl restart "$PROXY_UNIT"
-      did "restarted $PROXY_UNIT"
     else
-      info "$PROXY_UNIT running (unchanged)"
+      # Another oauth2-proxy (OKTA.md's manual setup runs oauth2-proxy.service with its
+      # own settings) on the same address would answer nginx instead of this one.
+      if [[ $PROXY_UNIT != oauth2-proxy ]] && systemctl is-active --quiet oauth2-proxy 2>/dev/null; then
+        warn "oauth2-proxy.service (a manual setup, as in OKTA.md) is running with its own settings" \
+             "(/etc/oauth2-proxy/osviz.cfg). If it listens on $OKTA_LISTEN, it answers instead of" \
+             "$PROXY_UNIT and okta.yaml isn't used: 'systemctl disable --now oauth2-proxy', then re-run"
+      elif ! systemctl is-active --quiet "$PROXY_UNIT" && command -v ss >/dev/null &&
+           [[ -n $(ss -Hltn "sport = :${OKTA_LISTEN##*:}" 2>/dev/null) ]]; then
+        warn "something already listens on port ${OKTA_LISTEN##*:}, so $PROXY_UNIT can't start there" \
+             "(see: ss -ltnp 'sport = :${OKTA_LISTEN##*:}'); stop it, or set listen: in okta.yaml"
+      fi
+      if (( PROXY_CHANGED )) || ! systemctl is-active --quiet "$PROXY_UNIT"; then
+        run systemctl restart "$PROXY_UNIT"
+        did "restarted $PROXY_UNIT"
+      else
+        info "$PROXY_UNIT running (unchanged)"
+      fi
     fi
   fi
 else
@@ -638,12 +653,14 @@ if ! live || (( DRY_RUN )) || (( NO_START )) || (( SKIP_VENV )); then
   info "skipped"
 else
   # Straight to gunicorn's socket, then through nginx with the site's server name.
-  OKTA_CHECK=""
-  (( OKTA )) && OKTA_CHECK=$OKTA_LISTEN
-  HEALTH=$("$PREFIX/venv/bin/python" - "/run/$SERVICE/gunicorn.sock" "$SERVER_NAME" "$SKIP_NGINX" "$OKTA_CHECK" <<'PY' 2>&1
+  OKTA_CHECK="" OKTA_HOST=""
+  if (( OKTA )); then OKTA_CHECK=$OKTA_LISTEN OKTA_HOST=$OKTA_ISSUER; fi
+  HEALTH=$("$PREFIX/venv/bin/python" - "/run/$SERVICE/gunicorn.sock" "$SERVER_NAME" "$SKIP_NGINX" "$OKTA_CHECK" \
+           "$OKTA_HOST" <<'PY' 2>&1
 import http.client, socket, ssl, sys, time
+from urllib.parse import urlsplit
 
-sock_path, server_name, skip_nginx, okta = sys.argv[1], sys.argv[2], sys.argv[3] == "1", sys.argv[4]
+sock_path, server_name, skip_nginx, okta, issuer = sys.argv[1], sys.argv[2], sys.argv[3] == "1", sys.argv[4], sys.argv[5]
 
 class UnixConnection(http.client.HTTPConnection):
     def __init__(self, path):
@@ -708,9 +725,14 @@ if not skip_nginx:
             conn = SNIConnection("127.0.0.1", 443, timeout=10)
             conn.request("GET", "/", headers={"Host": server_name})
             r = conn.getresponse()
-            print(f"sign-in:  {r.status} -> {(r.getheader('Location') or '')[:80]}")
-            if r.status != 302 or "/authorize" not in (r.getheader("Location") or ""):
+            location = r.getheader("Location") or ""
+            print(f"sign-in:  {r.status} -> {location[:80]}")
+            if r.status != 302 or "/authorize" not in location:
                 sys.exit(4)
+            # The Okta in okta.yaml, not another oauth2-proxy's (an old manual setup).
+            if urlsplit(location).netloc.lower() != urlsplit(issuer).netloc.lower():
+                print(f"sign-in goes to {urlsplit(location).netloc}, not okta.yaml's {urlsplit(issuer).netloc}")
+                sys.exit(5)
     except OSError as e:
         print(f"nginx:    no answer on 127.0.0.1 ({e})")
         sys.exit(2)
@@ -720,6 +742,10 @@ PY
   case $rc in
     0) ;;
     3) warn "oauth2-proxy isn't answering on $OKTA_LISTEN; see: journalctl -u $PROXY_UNIT -n 50" ;;
+    5) warn "the sign-in doesn't go to okta.yaml's issuer_url ($OKTA_ISSUER): another oauth2-proxy is answering" \
+            "on $OKTA_LISTEN, e.g. OKTA.md's manual oauth2-proxy.service ('systemctl disable --now oauth2-proxy'," \
+            "then 'systemctl restart $PROXY_UNIT'; see: ss -ltnp 'sport = :${OKTA_LISTEN##*:}'), or the nginx" \
+            "site has its own oauth2 locations pointing elsewhere" ;;
     4) warn "https://$SERVER_NAME/ doesn't redirect to Okta to sign in; check the site's Okta includes and journalctl -u $PROXY_UNIT" ;;
     2) warn "gunicorn is up but nginx didn't answer https://$SERVER_NAME/healthz (or port 80 didn't redirect to it); check the site and access rules" ;;
     *) warn "the $SERVICE service isn't answering; see: journalctl -u $SERVICE -n 50" ;;
