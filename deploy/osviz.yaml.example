@@ -16,6 +16,8 @@ networks:
   dns_servers: []
   # Whether the DHCP box starts ticked.
   dhcp: true
+  # Whether the "Disable port security" box starts ticked.
+  disable_port_security: false
   # Names when the form leaves them empty: {vlan}, {prefix} (e.g. 192.0.2.0-24)
   # and, for the subnet, {network}.
   network_name: "vlan{vlan}"

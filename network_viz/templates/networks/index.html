@@ -56,6 +56,15 @@
             <p class="hint">The Neutron physical network (bridge mapping) the VLAN is trunked on.</p>
           </div>
 
+          <span class="label">Port security</span>
+          <div>
+            <input type="hidden" name="no_port_security" value="0">
+            <label class="check"><input type="checkbox" name="no_port_security" value="1"{% if form.no_port_security %} checked{% endif %}>
+              Disable port security</label>
+            <p class="hint">New ports get no security groups and no anti-spoofing checks, e.g. for routers,
+              firewalls or VRRP appliances on the VLAN.</p>
+          </div>
+
           <label for="name">Network name</label>
           <div>
             <input id="name" name="name" type="text" value="{{ form.name }}" autocomplete="off"

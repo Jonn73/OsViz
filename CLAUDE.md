@@ -420,7 +420,7 @@ Same `backend → viewmodel → template + JS` flow and API-name dicts as the Oc
   `deploy/osviz.yaml.example`, `install.sh --settings`). `commands.defaults(section)` checks the `networks:`
   section into `Defaults` (`DefaultsError`; the page falls back to the built-in `Defaults()` with a warning).
 - `commands.form_from(args, defaults)`: a first visit (no `vlan` field) gets the default physnet and DNS;
-  `dhcp` is a hidden `0` before the checkbox's `1` (the last wins); `project` repeats. `build(form, defaults,
+  `dhcp` and `no_port_security` are a hidden `0` before the checkbox's `1` (the last wins); `project` repeats. `build(form, defaults,
   existing, projects)` → `{missing, errors (by field), warnings (clashes: VLAN on the physnet, name, overlapping
   prefix), notes, commands: [{text, note}], script}`; `commands` stays empty until the required fields are
   filled and valid. Commands come from `display.cli()` (shell-quoted); `script` is all of them with

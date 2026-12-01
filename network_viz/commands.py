@@ -32,6 +32,7 @@ class Defaults:
     physical_networks: tuple = ()          # offered as suggestions
     dns_servers: tuple = ()
     dhcp: bool = True
+    disable_port_security: bool = False
     network_name: str = "vlan{vlan}"       # {vlan}, {prefix} (dots/colons as given, "/" as "-")
     subnet_name: str = "{network}-subnet"  # also {vlan}, {prefix}
 
@@ -65,6 +66,9 @@ def defaults(section):
     dhcp = section.get("dhcp", d.dhcp)
     if not isinstance(dhcp, bool):
         problems.append("networks.dhcp: must be true or false")
+    no_port_security = section.get("disable_port_security", d.disable_port_security)
+    if not isinstance(no_port_security, bool):
+        problems.append("networks.disable_port_security: must be true or false")
     names = {}
     for key in ("network_name", "subnet_name"):
         template = str(section.get(key) or getattr(d, key))
@@ -77,7 +81,8 @@ def defaults(section):
         raise DefaultsError("; ".join(problems))
     if physnet not in physnets:
         physnets = (physnet,) + physnets
-    return Defaults(physical_network=physnet, physical_networks=physnets, dns_servers=dns, dhcp=dhcp, **names)
+    return Defaults(physical_network=physnet, physical_networks=physnets, dns_servers=dns, dhcp=dhcp,
+                    disable_port_security=no_port_security, **names)
 
 
 def _last(args, key):
@@ -89,6 +94,7 @@ def form_from(args, d):
     """The form's values from the query string; a first visit (no ``vlan`` field) gets the defaults."""
     first = "vlan" not in args
     dhcp = _last(args, "dhcp")
+    no_port_security = _last(args, "no_port_security")
     projects = args.getlist("project") if hasattr(args, "getlist") else list(args.get("project") or [])
     return {
         "vlan": (_last(args, "vlan") or "").strip(),
@@ -98,6 +104,8 @@ def form_from(args, d):
         "subnet_name": (_last(args, "subnet_name") or "").strip(),
         "gateway": (_last(args, "gateway") or "").strip(),
         "dhcp": d.dhcp if dhcp is None else dhcp == "1",
+        "no_port_security": (d.disable_port_security if no_port_security is None
+                             else no_port_security == "1"),
         "dns": ", ".join(d.dns_servers) if first else (_last(args, "dns") or "").strip(),
         "projects": list(dict.fromkeys(p.strip() for p in projects if p.strip())),
     }
@@ -248,10 +256,13 @@ def build(form, d, existing=None, projects=None):
         return out
 
     commands = out["commands"]
-    commands.append({"text": cli("network", "create", "--provider-network-type", "vlan",
-                                 "--provider-physical-network", form["physnet"], "--provider-segment", vlan,
-                                 "--description", f"VLAN {vlan} provider network ({net})", name),
-                     "note": f"The network: VLAN {vlan} on {form['physnet']}, not shared with every project."})
+    args = ["network", "create", "--provider-network-type", "vlan", "--provider-physical-network", form["physnet"],
+            "--provider-segment", vlan, "--description", f"VLAN {vlan} provider network ({net})"]
+    if form["no_port_security"]:
+        args.append("--disable-port-security")
+    commands.append({"text": cli(*args, name),
+                     "note": f"The network: VLAN {vlan} on {form['physnet']}, not shared with every project"
+                             + (", with port security disabled." if form["no_port_security"] else ".")})
     args = ["subnet", "create", "--network", name, "--subnet-range", str(net)]
     if net.version == 6:
         args += ["--ip-version", "6", "--ipv6-address-mode", "dhcpv6-stateful" if form["dhcp"] else "slaac"]
@@ -271,6 +282,10 @@ def build(form, d, existing=None, projects=None):
     if not form["projects"]:
         out["notes"].append("No projects chosen: only the admin project can use the network until it gets an "
                             "access_as_shared RBAC policy.")
+    if form["no_port_security"]:
+        out["notes"].append("Port security disabled: new ports on the network get no security groups and no "
+                            "anti-spoofing (allowed address) checks, so instances can send from any address. Ports "
+                            "can still turn it on one by one.")
     if net.version == 6 and not form["dhcp"]:
         out["notes"].append("Without DHCP, instances get IPv6 addresses by SLAAC: the router on the VLAN must "
                             "send router advertisements for the prefix.")

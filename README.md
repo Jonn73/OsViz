@@ -1243,6 +1243,9 @@ The form asks for:
   `<network>-subnet`;
 * **Gateway**, by default the prefix's first address, or `none`;
 * **DHCP**: whether Neutron runs a DHCP server on the network;
+* **Disable port security**: adds `--disable-port-security` to `network create`,
+  so new ports get no security groups or anti-spoofing checks (e.g. for
+  routers, firewalls or VRRP appliances on the VLAN);
 * **DNS servers**, which start as the defaults from the
   [settings file](#settings-file). Only those of the subnet's IP version are
   used;
@@ -1271,6 +1274,7 @@ networks:
   physical_networks: [physnet1]       # suggested in that field
   dns_servers: [10.0.0.53, 10.0.1.53] # the DNS servers field's default
   dhcp: true                          # whether the DHCP box starts ticked
+  disable_port_security: false        # whether "Disable port security" starts ticked
   network_name: "vlan{vlan}"          # {vlan}, {prefix} (e.g. 192.0.2.0-24)
   subnet_name: "{network}-subnet"     # also {network}
 ```

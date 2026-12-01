@@ -107,6 +107,23 @@ def test_options():
     assert "only the admin project" in " ".join(r["notes"])
     r = build(vlan="7", prefix="192.0.2.0/27", gateway="none")
     assert "--gateway none" in r["commands"][1]["text"]
+    assert "--disable-port-security" not in r["commands"][0]["text"]
+
+
+def test_port_security():
+    r = build(vlan="7", prefix="192.0.2.0/27", no_port_security=["0", "1"])
+    net = shlex.split(r["commands"][0]["text"])
+    assert "--disable-port-security" in net and net[-1] == "vlan7"
+    assert "port security disabled" in r["commands"][0]["note"]
+    assert any("no security groups" in n for n in r["notes"])
+    assert "--disable-port-security" not in build(vlan="7", prefix="192.0.2.0/27",
+                                                  no_port_security="0")["commands"][0]["text"]
+    # The box's default comes from the settings, on a first visit only.
+    d = commands.defaults({"disable_port_security": True})
+    assert commands.form_from(MultiDict(), d)["no_port_security"] is True
+    assert commands.form_from(MultiDict([("vlan", "7"), ("no_port_security", "0")]), d)["no_port_security"] is False
+    with pytest.raises(commands.DefaultsError, match="disable_port_security"):
+        commands.defaults({"disable_port_security": "yes"})
 
 
 def test_ipv6():
@@ -186,6 +203,7 @@ def test_page(client, tmp_path, monkeypatch):
     assert re.search(r'id="dns" name="dns"[^>]*value="10.0.0.53, 10.0.1.53"', html)  # pre-filled from the settings
     assert re.search(r'id="physnet" name="physnet"[^>]*value="datacentre"', html)
     assert 'name="dhcp" value="1" checked' in html
+    assert 'name="no_port_security" value="1">' in html  # not ticked by default
     assert html.count('name="project"') == len(PROJECTS)
     assert "Fill in VLAN tag, IP prefix to see the commands" in html
     assert "OpenStack data from" in html  # the project list's age
