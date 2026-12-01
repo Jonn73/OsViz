@@ -1242,6 +1242,10 @@ The form asks for:
 * **Network name** and **Subnet name**, by default `vlan<tag>` and
   `<network>-subnet`;
 * **Gateway**, by default the prefix's first address, or `none`;
+* **Allocation range**, the start and end of the addresses Neutron hands to
+  ports (`--allocation-pool`). Either end left empty comes from the prefix:
+  its usable addresses less the gateway (the larger side when the gateway is
+  in the middle). The gateway must be outside it;
 * **DHCP**: whether Neutron runs a DHCP server on the network;
 * **Disable port security**: adds `--disable-port-security` to `network create`,
   so new ports get no security groups or anti-spoofing checks (e.g. for
@@ -1256,7 +1260,7 @@ The form asks for:
 As soon as the required fields are filled, the commands appear below the
 form, updating as you type: `network create` (`--provider-network-type vlan
 --provider-physical-network <physnet> --provider-segment <tag>`), `subnet
-create` (IPv6 adds `--ip-version 6` and `--ipv6-address-mode slaac` without
+create` (always with `--allocation-pool`; IPv6 adds `--ip-version 6` and `--ipv6-address-mode slaac` without
 DHCP or `dhcpv6-stateful` with it), and one `network rbac create` per project.
 Each has a copy button, and **Copy all** copies them as one block with the
 projects named in comments. The page warns when the VLAN is already used on

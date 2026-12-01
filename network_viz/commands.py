@@ -103,6 +103,8 @@ def form_from(args, d):
         "name": (_last(args, "name") or "").strip(),
         "subnet_name": (_last(args, "subnet_name") or "").strip(),
         "gateway": (_last(args, "gateway") or "").strip(),
+        "pool_start": (_last(args, "pool_start") or "").strip(),
+        "pool_end": (_last(args, "pool_end") or "").strip(),
         "dhcp": d.dhcp if dhcp is None else dhcp == "1",
         "no_port_security": (d.disable_port_security if no_port_security is None
                              else no_port_security == "1"),
@@ -131,6 +133,57 @@ def _segments(network):
                  s.get("provider:segmentation_id")) for s in segments]
     return [(network.get("provider:network_type"), network.get("provider:physical_network"),
              network.get("provider:segmentation_id"))]
+
+
+def _usable(net):
+    """First and last address an instance can have: not the network address (nor IPv4's broadcast)."""
+    last = net.broadcast_address - 1 if net.version == 4 else net.broadcast_address
+    return net.network_address + 1, last
+
+
+def allocation_pool(net, gateway, start_text, end_text, errors):
+    """``(start, end)`` of the allocation pool, or None (with ``errors["pool"]``).
+
+    An empty end comes from the prefix: its usable addresses, less the gateway
+    at either end (a gateway in the middle: the larger part on either side).
+    """
+    lo, hi = _usable(net)
+    gw = None if gateway in (None, "none") else ipaddress.ip_address(gateway)
+    if gw == lo:
+        lo += 1
+    elif gw == hi:
+        hi -= 1
+    elif gw is not None and lo < gw < hi:
+        if int(gw) - int(lo) > int(hi) - int(gw):
+            hi = gw - 1
+        else:
+            lo = gw + 1
+    bounds = []
+    for text, default, which in ((start_text, lo, "start"), (end_text, hi, "end")):
+        if not text:
+            bounds.append(default)
+            continue
+        try:
+            ip = ipaddress.ip_address(text)
+        except ValueError:
+            errors["pool"] = f"The {which} of the allocation range is an IP address in the prefix."
+            return None
+        if ip not in net:
+            errors["pool"] = f"The {which} of the allocation range, {ip}, isn't in {net}."
+            return None
+        if not _usable(net)[0] <= ip <= _usable(net)[1]:
+            errors["pool"] = f"The {which} of the allocation range, {ip}, is the " \
+                             f"{'network' if ip == net.network_address else 'broadcast'} address."
+            return None
+        bounds.append(ip)
+    start, end = bounds
+    if start > end:
+        errors["pool"] = f"The allocation range starts ({start}) after it ends ({end})."
+        return None
+    if gw is not None and start <= gw <= end:
+        errors["pool"] = f"The gateway {gw} is inside the allocation range {start}-{end}; Neutron refuses that."
+        return None
+    return str(start), str(end)
 
 
 def build(form, d, existing=None, projects=None):
@@ -205,6 +258,10 @@ def build(form, d, existing=None, projects=None):
                 else:
                     gateway = str(ip)
 
+    pool = None
+    if net and "gateway" not in errors:
+        pool = allocation_pool(net, gateway, form["pool_start"], form["pool_end"], errors)
+
     dns = []
     for server in [s for s in re.split(r"[\s,;]+", form["dns"]) if s]:
         try:
@@ -266,12 +323,13 @@ def build(form, d, existing=None, projects=None):
     args = ["subnet", "create", "--network", name, "--subnet-range", str(net)]
     if net.version == 6:
         args += ["--ip-version", "6", "--ipv6-address-mode", "dhcpv6-stateful" if form["dhcp"] else "slaac"]
-    args += ["--gateway", gateway, "--dhcp" if form["dhcp"] else "--no-dhcp"]
+    args += ["--gateway", gateway, "--allocation-pool", f"start={pool[0]},end={pool[1]}",
+             "--dhcp" if form["dhcp"] else "--no-dhcp"]
     for server in dns:
         args += ["--dns-nameserver", server]
     args.append(subnet_name)
     commands.append({"text": cli(*args),
-                     "note": (f"The subnet {net}, gateway {gateway}"
+                     "note": (f"The subnet {net}, gateway {gateway}, addresses {pool[0]} to {pool[1]}"
                               + (", with DHCP" if form["dhcp"] else ", without DHCP")
                               + (f", DNS {', '.join(dns)}" if dns else ", no DNS servers") + ".")})
     for project in form["projects"]:

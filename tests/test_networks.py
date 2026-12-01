@@ -86,7 +86,8 @@ def test_commands_for_an_ipv4_network():
         "vlan200"]
     assert shlex.split(texts[1]) == [
         "openstack", "subnet", "create", "--network", "vlan200", "--subnet-range", "10.200.0.0/24",
-        "--gateway", "10.200.0.1", "--dhcp", "--dns-nameserver", "10.0.0.53", "vlan200-subnet"]
+        "--gateway", "10.200.0.1", "--allocation-pool", "start=10.200.0.2,end=10.200.0.254", "--dhcp",
+        "--dns-nameserver", "10.0.0.53", "vlan200-subnet"]
     assert shlex.split(texts[2]) == [
         "openstack", "network", "rbac", "create", "--type", "network", "--action", "access_as_shared",
         "--target-project", WEB, "vlan200"]
@@ -124,6 +125,36 @@ def test_port_security():
     assert commands.form_from(MultiDict([("vlan", "7"), ("no_port_security", "0")]), d)["no_port_security"] is False
     with pytest.raises(commands.DefaultsError, match="disable_port_security"):
         commands.defaults({"disable_port_security": "yes"})
+
+
+@pytest.mark.parametrize("fields,pool", [
+    ({}, "start=10.0.0.2,end=10.0.0.254"),                                  # after the first-address gateway
+    ({"gateway": "10.0.0.254"}, "start=10.0.0.1,end=10.0.0.253"),           # before a last-address gateway
+    ({"gateway": "10.0.0.200"}, "start=10.0.0.1,end=10.0.0.199"),           # the larger side of one in the middle
+    ({"gateway": "none"}, "start=10.0.0.1,end=10.0.0.254"),
+    ({"pool_start": "10.0.0.100"}, "start=10.0.0.100,end=10.0.0.254"),      # only one end given
+    ({"pool_start": "10.0.0.100", "pool_end": "10.0.0.150"}, "start=10.0.0.100,end=10.0.0.150"),
+    ({"prefix": "2001:db8:5::/64"}, "start=2001:db8:5::2,end=2001:db8:5:0:ffff:ffff:ffff:ffff"),
+])
+def test_allocation_pool(fields, pool):
+    r = build(**{"vlan": "10", "prefix": "10.0.0.0/24", **fields})
+    subnet = shlex.split(r["commands"][1]["text"])
+    assert subnet[subnet.index("--allocation-pool") + 1] == pool
+    start, end = pool[6:].split(",end=")
+    assert f"addresses {start} to {end}" in r["commands"][1]["note"]
+
+
+@pytest.mark.parametrize("fields,message", [
+    ({"pool_start": "10.0.1.5"}, "isn't in 10.0.0.0/24"),
+    ({"pool_end": "10.0.0.255"}, "broadcast"),
+    ({"pool_start": "10.0.0.0"}, "network"),
+    ({"pool_start": "start"}, "IP address"),
+    ({"pool_start": "10.0.0.50", "pool_end": "10.0.0.40"}, "starts (10.0.0.50) after it ends (10.0.0.40)"),
+    ({"pool_start": "10.0.0.1"}, "gateway 10.0.0.1 is inside"),
+])
+def test_bad_allocation_pool(fields, message):
+    r = build(**{"vlan": "10", "prefix": "10.0.0.0/24", **fields})
+    assert message in r["errors"]["pool"] and not r["commands"]
 
 
 def test_ipv6():
@@ -204,6 +235,7 @@ def test_page(client, tmp_path, monkeypatch):
     assert re.search(r'id="physnet" name="physnet"[^>]*value="datacentre"', html)
     assert 'name="dhcp" value="1" checked' in html
     assert 'name="no_port_security" value="1">' in html  # not ticked by default
+    assert 'name="pool_start"' in html and 'name="pool_end"' in html
     assert html.count('name="project"') == len(PROJECTS)
     assert "Fill in VLAN tag, IP prefix to see the commands" in html
     assert "OpenStack data from" in html  # the project list's age

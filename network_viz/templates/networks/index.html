@@ -91,6 +91,19 @@
             <p class="hint">The router on the VLAN. Empty for the prefix's first address; <code>none</code> for no gateway.</p>
           </div>
 
+          <label for="pool_start">Allocation range</label>
+          <div>
+            <div class="range">
+              <input id="pool_start" name="pool_start" type="text" class="mono" value="{{ form.pool_start }}"
+                     placeholder="start" aria-label="Allocation range start" autocomplete="off" spellcheck="false">
+              <span aria-hidden="true">–</span>
+              <input id="pool_end" name="pool_end" type="text" class="mono" value="{{ form.pool_end }}"
+                     placeholder="end" aria-label="Allocation range end" autocomplete="off" spellcheck="false">
+            </div>
+            <p class="hint">The addresses Neutron hands to ports (instances, DHCP). Empty: the rest of the prefix
+              after the gateway. Keep the gateway and any other fixed addresses on the VLAN outside it.</p>
+          </div>
+
           <span class="label">DHCP</span>
           <div>
             <input type="hidden" name="dhcp" value="0">

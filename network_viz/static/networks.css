@@ -50,6 +50,8 @@ main { padding: 16px 24px 48px; }
 .net-form input:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
 .group > .hint { margin: 0 0 10px; }
 .hint { margin: 4px 0 0; color: var(--muted); font-size: 12px; }
+.range { display: flex; gap: 8px; align-items: center; }
+.range input { min-width: 0; }
 .check { display: inline-flex; gap: 6px; align-items: center; font-size: 14px; }
 .actions { margin: 16px 0 0; }
 html.js .actions { display: none; }  /* the commands follow the form as it changes */
