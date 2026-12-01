@@ -17,7 +17,7 @@ code, pre, .mono { font-family: var(--mono); font-size: 12px; }
 .linkish { font: inherit; padding: 0; border: 0; background: none; color: var(--accent); cursor: pointer;
   text-decoration: underline; }
 
-main { padding: 16px 24px 48px; max-width: 1500px; }
+main { padding: 16px 24px 48px; }
 .intro {
   margin: 0 0 16px; padding: 12px 16px; border-radius: 6px; background: var(--surface);
   border: 1px solid var(--warn); border-left-width: 4px;
@@ -30,14 +30,14 @@ main { padding: 16px 24px 48px; max-width: 1500px; }
 .alert-soft { color: var(--muted); font-size: 13px; }
 .empty { color: var(--muted); font-style: italic; margin: 4px 0; }
 
-.layout { display: grid; grid-template-columns: minmax(320px, 520px) minmax(0, 1fr); gap: 16px; align-items: start; }
-@media (max-width: 1000px) { .layout { grid-template-columns: minmax(0, 1fr); } }
+/* The form across the full width (its groups side by side when there is room), the commands below. */
+.layout { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; }
+.groups { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(360px, 100%), 1fr)); gap: 16px 28px;
+  align-items: start; }
+.group { min-width: 0; padding: 4px 0; }
 .panel { background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 14px 16px;
   box-shadow: var(--shadow); }
 .panel h2 { font-size: 15px; margin: 4px 0 10px; }
-.net-form h2:not(:first-child) { margin-top: 20px; }
-.output-panel { position: sticky; top: 12px; }
-@media (max-width: 1000px) { .output-panel { position: static; } }
 
 .fields { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 10px 14px; align-items: baseline; }
 .fields > label, .fields > .label { font-weight: 600; font-size: 13px; }
@@ -48,6 +48,7 @@ main { padding: 16px 24px 48px; max-width: 1500px; }
 }
 .net-form input.mono { font-family: var(--mono); font-size: 13px; }
 .net-form input:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
+.group > .hint { margin: 0 0 10px; }
 .hint { margin: 4px 0 0; color: var(--muted); font-size: 12px; }
 .check { display: inline-flex; gap: 6px; align-items: center; font-size: 14px; }
 .actions { margin: 16px 0 0; }
@@ -58,7 +59,7 @@ html.js .actions { display: none; }  /* the commands follow the form as it chang
 .projects { border: 1px solid var(--border); border-radius: 6px; }
 .project-tools { display: flex; gap: 10px; align-items: center; padding: 8px; border-bottom: 1px solid var(--border); }
 .project-tools .project-filter { flex: 1; }
-.project-list { list-style: none; margin: 0; padding: 4px 0; max-height: 280px; overflow-y: auto; }
+.project-list { list-style: none; margin: 0; padding: 4px 0; max-height: 340px; overflow-y: auto; }
 .project-list li label { display: flex; gap: 8px; align-items: baseline; padding: 3px 10px; cursor: pointer; }
 .project-list li label:hover { background: var(--surface-2); }
 .project-list li code { margin-left: auto; font-size: 11px; overflow: hidden; text-overflow: ellipsis; }
@@ -74,9 +75,9 @@ html.js .actions { display: none; }  /* the commands follow the form as it chang
 .commands li { margin: 0 0 12px; }
 .commands .note { margin: 0 0 4px; font-size: 13px; color: var(--muted); }
 .commands .cli-line { align-items: flex-start; }
-.commands .cli-line code { white-space: pre-wrap; word-break: break-all; }
+.commands .cli-line code { white-space: pre-wrap; overflow-wrap: anywhere; }
 .script summary { cursor: pointer; color: var(--muted); font-size: 13px; }
 .script pre { margin: 8px 0 0; padding: 10px; background: var(--surface-2); border-radius: 6px;
-  white-space: pre-wrap; word-break: break-all; }
+  white-space: pre-wrap; overflow-wrap: anywhere; }
 .note-line { margin: 6px 0; font-size: 13px; color: var(--muted); }
 .working #net-output { opacity: .6; }

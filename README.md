@@ -1253,7 +1253,7 @@ The form asks for:
   gets an `access_as_shared` RBAC policy (rather than `--share`, which would
   give the network to every project).
 
-As soon as the required fields are filled, the commands appear beside the
+As soon as the required fields are filled, the commands appear below the
 form, updating as you type: `network create` (`--provider-network-type vlan
 --provider-physical-network <physnet> --provider-segment <tag>`), `subnet
 create` (IPv6 adds `--ip-version 6` and `--ipv6-address-mode slaac` without
