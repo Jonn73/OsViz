@@ -2,9 +2,10 @@
 
 ``projects(refresh)`` is the shared Keystone ``projects`` dataset (id → name)
 with its ``fetched_at`` and warnings. ``existing()`` lists the networks (with
-their provider attributes, admin only) and subnets, to warn about a VLAN,
-name or prefix already in use; it is kept for :data:`EXISTING_TTL` seconds
-per worker, since the page asks again as the form changes.
+their provider attributes, admin only), subnets and ``access_as_shared`` RBAC
+policies: a VLAN already in use means the commands modify that network, and a
+name or prefix in use is warned about. It is kept for :data:`EXISTING_TTL`
+seconds per worker, since the page asks again as the form changes.
 """
 
 import logging
@@ -17,8 +18,10 @@ log = logging.getLogger(__name__)
 
 EXISTING_TTL = 60
 NETWORK_FIELDS = ("id", "name", "provider:network_type", "provider:physical_network", "provider:segmentation_id",
-                  "segments")
-SUBNET_FIELDS = ("id", "name", "cidr", "network_id")
+                  "segments", "port_security_enabled", "shared")
+SUBNET_FIELDS = ("id", "name", "cidr", "network_id", "gateway_ip", "enable_dhcp", "dns_nameservers",
+                 "allocation_pools", "ip_version", "ipv6_address_mode")
+RBAC_FIELDS = ("id", "object_id", "target_tenant", "target_project_id")
 
 
 class NetworkBackend(Backend):
@@ -35,14 +38,16 @@ class NetworkBackend(Backend):
         return {"projects": d.value, "fetched_at": d.fetched_at, "warnings": list(d.warnings)}
 
     def existing(self, refresh=False):
-        """``{networks: [...], subnets: [...]}`` (API names, a few fields each); raises on failure."""
+        """``{networks, subnets, rbac}`` (API names, a few fields each); raises on failure."""
         with self._lock:
             if not refresh and self._existing and self._clock() - self._existing[0] < EXISTING_TTL:
                 return self._existing[1]
         conn = self.conn
         networks = [{k: v for k, v in to_plain(n).items() if k in NETWORK_FIELDS} for n in conn.network.networks()]
         subnets = [{k: v for k, v in to_plain(s).items() if k in SUBNET_FIELDS} for s in conn.network.subnets()]
-        value = {"networks": networks, "subnets": subnets}
+        rbac = [{k: v for k, v in to_plain(r).items() if k in RBAC_FIELDS}
+                for r in conn.network.rbac_policies(object_type="network", action="access_as_shared")]
+        value = {"networks": networks, "subnets": subnets, "rbac": rbac}
         with self._lock:
             self._existing = (self._clock(), value)
         return value

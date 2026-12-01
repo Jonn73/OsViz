@@ -411,8 +411,9 @@ Same `backend → viewmodel → template + JS` flow and API-name dicts as the Oc
 ### Provider network commands (`network_viz/`)
 
 - Writes commands only; OpenStack is just read. `backend.NetworkBackend`: `projects(refresh)` (the shared
-  `projects` dataset with `fetched_at`) and `existing(refresh)` (every network with its provider attributes
-  and `segments`, and every subnet, a few fields each, cached per worker for `EXISTING_TTL`, since the
+  `projects` dataset with `fetched_at`) and `existing(refresh)` (every network with its provider attributes,
+  `segments` and port security, every subnet with its settings, and the `access_as_shared` RBAC policies, a
+  few fields each, cached per worker for `EXISTING_TTL`, since the
   page asks on each form change). Both are optional in the view: failures become page warnings (projects
   also `reset()`), and the commands are still written.
 - Defaults: the suite's settings file (`osviz/settings.py`: `SettingsFile.shared()` reads `OSVIZ_CONFIG`,
@@ -423,7 +424,11 @@ Same `backend → viewmodel → template + JS` flow and API-name dicts as the Oc
   `dhcp` and `no_port_security` are a hidden `0` before the checkbox's `1` (the last wins); `project` repeats. `allocation_pool()` fills an empty start/end of the range from the prefix (usable addresses less the gateway) and checks it (`errors["pool"]`). `build(form, defaults,
   existing, projects)` → `{missing, errors (by field), warnings (clashes: VLAN on the physnet, name, overlapping
   prefix), notes, commands: [{text, note}], script}`; `commands` stays empty until the required fields are
-  filled and valid. Commands come from `display.cli()` (shell-quoted); `script` is all of them with
+  filled and valid. `_match()` finds a network already on the VLAN of the physnet: then `mode` is `modify`
+  (`_modify()`: `network set`/`subnet set` by ID with only what differs, an empty name/gateway/range keeping
+  the current one; `subnet create` when no subnet has the prefix; RBAC create for new projects and `rbac delete`
+  (`remove`) for policies of projects not chosen), else `create` (`_create()`). Commands carry `comment` for
+  the script. Commands come from `display.cli()` (shell-quoted); `script` is all of them with
   `# Share with project <name>` comments, for **Copy all**.
 - `templates/networks/_output.html` is included by `index.html` and rendered alone by `/networks/commands`;
   `static/networks.js` fetches it as the form changes (debounced), replaces `#net-output`, keeps the form in

@@ -78,6 +78,9 @@ html.js .actions { display: none; }  /* the commands follow the form as it chang
 .commands .note { margin: 0 0 4px; font-size: 13px; color: var(--muted); }
 .commands .cli-line { align-items: flex-start; }
 .commands .cli-line code { white-space: pre-wrap; overflow-wrap: anywhere; }
+.existing { margin: 6px 0 10px; padding: 10px 14px; border-radius: 6px; border: 1px solid var(--pending);
+  border-left-width: 4px; }
+.commands li.remove .note { color: var(--bad); }
 .script summary { cursor: pointer; color: var(--muted); font-size: 13px; }
 .script pre { margin: 8px 0 0; padding: 10px; background: var(--surface-2); border-radius: 6px;
   white-space: pre-wrap; overflow-wrap: anywhere; }

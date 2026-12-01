@@ -204,18 +204,84 @@ def test_unknown_projects():
 
 
 def test_clashes_with_existing_networks():
-    r = build(EXISTING, vlan="101", prefix="10.101.1.0/24")
+    r = build(EXISTING, vlan="102", prefix="10.101.1.0/24", name="vlan101")
     text = " ".join(r["warnings"])
+    assert r["mode"] == "create" and r["existing"] is None
     assert "network called vlan101 already exists" in text
-    assert "VLAN 101 on physnet1 is already network vlan101" in text
     assert "overlaps subnet vlan101-subnet (10.101.0.0/23)" in text
     assert r["commands"]  # warnings don't stop the commands
     assert build(EXISTING, vlan="101", prefix="10.250.0.0/24", physnet="physnet2", name="other")["warnings"] == []
-    # Multi-segment networks are checked segment by segment.
+
+
+NET100 = EXISTING["networks"][0]["id"]
+SUB100 = EXISTING["subnets"][0]["id"]
+DS = "9c8b7a6f5e4d43c2b1a0f9e8d7c6b5a4"
+
+
+def modify(**kw):
+    values = {"vlan": "100", "prefix": "10.100.0.0/24", "dns": "10.0.0.53", "project": [WEB, BATCH], **kw}
+    return build(EXISTING, projects=PROJECTS, **values)
+
+
+def test_an_existing_network_that_already_matches():
+    r = modify()
+    assert r["mode"] == "modify" and r["existing"] == {"id": NET100, "name": "vlan100"}
+    assert r["commands"] == [] and not r["errors"] and not r["warnings"]
+    assert "already matches the form: nothing to change" in r["notes"][0]
+    # Empty name, gateway and range fields keep the network's own, rather than the defaults.
+    assert r["network"] == "vlan100" and r["subnet"] == "vlan100-subnet"
+
+
+def test_modifying_an_existing_network():
+    r = modify(name="prod-100", subnet_name="prod-100-v4", no_port_security="1", gateway="10.100.0.254",
+               pool_start="10.100.0.10", dhcp="0", dns="10.0.0.53, 10.0.1.53", project=[WEB, DS])
+    texts = [shlex.split(c["text"]) for c in r["commands"]]
+    assert texts[0] == ["openstack", "network", "set", "--name", "prod-100", "--disable-port-security", NET100]
+    assert texts[1] == ["openstack", "subnet", "set", "--name", "prod-100-v4", "--gateway", "10.100.0.254",
+                        "--no-allocation-pool", "--allocation-pool", "start=10.100.0.10,end=10.100.0.253",
+                        "--no-dhcp", "--no-dns-nameservers", "--dns-nameserver", "10.0.0.53",
+                        "--dns-nameserver", "10.0.1.53", SUB100]
+    assert "gateway 10.100.0.1 → 10.100.0.254" in r["commands"][1]["note"]
+    assert "DNS 10.0.0.53 → 10.0.0.53, 10.0.1.53" in r["commands"][1]["note"]
+    # Shared with data-science (new, by network ID), no longer with batch-processing.
+    assert texts[2][-3:] == ["--target-project", DS, NET100]
+    assert texts[3] == ["openstack", "network", "rbac", "delete", EXISTING["rbac"][1]["id"]]
+    assert r["commands"][3]["remove"] and "batch-processing" in r["commands"][3]["note"]
+    assert "# Stop sharing with project batch-processing" in r["script"].splitlines()
+    assert len(texts) == 4
+
+
+def test_modifying_only_what_differs():
+    r = modify(dhcp="0")
+    assert [c["text"] for c in r["commands"]] == [f"openstack subnet set --no-dhcp {SUB100}"]
+    r = modify(project=[WEB, BATCH, DS])
+    assert len(r["commands"]) == 1 and "access_as_shared" in r["commands"][0]["text"]
+
+
+def test_a_new_prefix_on_an_existing_network():
+    r = modify(prefix="10.110.0.0/24")
+    subnet = shlex.split(r["commands"][0]["text"])
+    assert subnet[:5] == ["openstack", "subnet", "create", "--network", NET100]
+    assert subnet[subnet.index("--gateway") + 1] == "10.110.0.1" and subnet[-1] == "vlan100-subnet"
+    assert any("also has subnet vlan100-subnet (10.100.0.0/24)" in n for n in r["notes"])
+    assert not any("overlaps" in w for w in r["warnings"])
+
+
+def test_modify_checks():
+    # A new gateway inside the range the subnet keeps.
+    assert "inside the subnet's allocation range 10.100.0.2-10.100.0.254" in modify(gateway="10.100.0.50")["errors"]["pool"]
+    shared = {**EXISTING, "networks": [{**EXISTING["networks"][0], "shared": True}],
+              "rbac": [{"id": "p-all", "object_id": NET100, "target_tenant": "*"}]}
+    r = build(shared, projects=PROJECTS, vlan="100", prefix="10.100.0.0/24", dns="10.0.0.53")
+    assert any("shared with every project" in w for w in r["warnings"])
+    assert r["commands"][-1]["text"] == "openstack network rbac delete p-all"
+    assert "every project" in r["commands"][-1]["note"]
+    # Multi-segment networks are matched segment by segment.
     multi = {"networks": [{"id": "x", "name": "multi", "segments": [
         {"provider:network_type": "vlan", "provider:physical_network": "physnet1", "provider:segmentation_id": 55}]}],
-        "subnets": []}
-    assert "VLAN 55" in build(multi, vlan="55", prefix="10.0.0.0/24")["warnings"][0]
+        "subnets": [], "rbac": []}
+    r = build(multi, vlan="55", prefix="10.0.0.0/24")
+    assert r["mode"] == "modify" and r["commands"][0]["text"].startswith("openstack subnet create --network x ")
 
 
 # -- pages ----------------------------------------------------------------------
@@ -254,7 +320,8 @@ def test_fragment_and_api(client):
     r = client.get("/networks/commands?vlan=100&prefix=10.100.0.0/24&physnet=physnet1&dhcp=1&dns=")
     html = r.get_data(as_text=True)
     assert r.status_code == 200 and "<html" not in html
-    assert "already exists" in html and "openstack subnet create" in html
+    assert "is already network <strong>vlan100</strong>" in html and "modify it" in html
+    assert "openstack subnet set --no-dns-nameservers" in html
     r = client.get("/networks/api/commands?vlan=250&prefix=10.250.0.0/24&physnet=physnet1&dhcp=0&dns=")
     data = r.get_json()
     assert r.status_code == 200 and len(data["commands"]) == 2 and "--no-dhcp" in data["commands"][1]
@@ -313,7 +380,11 @@ class _Network:
         return [_Resource(EXISTING["networks"][0], status="ACTIVE")]
 
     def subnets(self):
-        return [_Resource(EXISTING["subnets"][0], ip_version=4)]
+        return [_Resource(EXISTING["subnets"][0], subnetpool_id=None)]
+
+    def rbac_policies(self, **query):
+        assert query == {"object_type": "network", "action": "access_as_shared"}
+        return [_Resource(EXISTING["rbac"][0], action="access_as_shared")]
 
 
 class _Conn:
@@ -327,7 +398,8 @@ def test_backend_existing_is_cached():
     b = NetworkBackend(FakeClient(conn), clock=lambda: now[0])
     first = b.existing()
     assert first["networks"][0]["provider:segmentation_id"] == 100 and "status" not in first["networks"][0]
-    assert first["subnets"][0]["cidr"] == "10.100.0.0/24" and "ip_version" not in first["subnets"][0]
+    assert first["subnets"][0]["gateway_ip"] == "10.100.0.1" and "subnetpool_id" not in first["subnets"][0]
+    assert first["rbac"] == [EXISTING["rbac"][0]]
     b.existing()
     assert conn.network.calls == 1
     now[0] = 61

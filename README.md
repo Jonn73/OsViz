@@ -95,7 +95,7 @@ needs what the most demanding **enabled** tool needs.
 | Instance Search | `admin` | Searches Neutron ports and floating IPs and Nova servers in every project; a project `reader` only finds its own project's instances. Owner (user) and project names come from Keystone and are left blank if it refuses. |
 | Migration Status | `admin` | Listing migrations (`os-migrations`) is admin-only in Nova's default policy; instance names need reading servers in every project |
 | Log search | `admin` for host suggestions | Suggests hosts from Nova compute services, Neutron agents and Cinder services, which are admin-only by default. Without them the host box still works, with no suggestions. The logs themselves are read with OpenSearch's own [settings](#settings) (and [credentials](#opensearch-credentials), if it needs any). |
-| Provider Network Commands | `admin` | Lists Keystone projects (to choose from) and every Neutron network with its provider attributes (admin-only) and subnet, to warn about a VLAN, name or prefix already in use. Without them it still writes the commands, with project IDs typed into the URL and no checks. It never creates anything; whoever runs the commands needs Neutron `admin` |
+| Provider Network Commands | `admin` | Lists Keystone projects (to choose from) and every Neutron network with its provider attributes (admin-only), subnet and RBAC policy, to modify a network already on the VLAN and warn about a name or prefix in use. Without them it still writes the commands to create one, with project IDs typed into the URL and no checks. It never creates anything; whoever runs the commands needs Neutron `admin` |
 | [Instance console](#instance-console) (every tool) | the instance's project `member`, or `admin` | Nova's default policy lets project members and admins read an instance's console log and open its VNC console; with a `reader` credential the console page shows the error |
 | Octavia Visualisation | `reader` and `load-balancer_global_observer`, or `admin` | Reads Octavia, Neutron ports and floating IPs, and Nova servers. A plain `reader` only sees its own project's load balancers. Amphora details always need `admin`. |
 
@@ -1263,9 +1263,31 @@ form, updating as you type: `network create` (`--provider-network-type vlan
 create` (always with `--allocation-pool`; IPv6 adds `--ip-version 6` and `--ipv6-address-mode slaac` without
 DHCP or `dhcpv6-stateful` with it), and one `network rbac create` per project.
 Each has a copy button, and **Copy all** copies them as one block with the
-projects named in comments. The page warns when the VLAN is already used on
-that physical network, the name is taken, or the prefix overlaps an existing
-subnet (networks and subnets are re-read at most once a minute). The form
+projects named in comments. The page warns when the name is taken or the
+prefix overlaps an existing subnet (networks, subnets and RBAC policies are
+re-read at most once a minute).
+
+**When a network already uses the VLAN** on that physical network, the page
+says so and writes the commands that **modify it** to match the form
+instead, by ID and only for what differs, each with a note of the change
+(from → to):
+
+* `network set`: `--name` (only when a name is typed), and
+  `--enable-port-security`/`--disable-port-security`;
+* `subnet set` on its subnet with the same prefix: `--name` (only when typed),
+  `--gateway`, `--no-allocation-pool --allocation-pool` (only when a range is
+  typed), `--dhcp`/`--no-dhcp` and `--no-dns-nameservers --dns-nameserver …`.
+  Empty gateway and range fields keep the subnet's own. Without a subnet for
+  the prefix, `subnet create` adds one; its other subnets are left alone;
+* `network rbac create` for each chosen project not yet sharing it, and
+  `network rbac delete` (marked in red) for each `access_as_shared` policy of
+  a project not chosen. Neutron refuses that while the project still has ports
+  on the network.
+
+When nothing differs it says so. A network shared with every project
+(`--share`) gets a warning with the `network set --no-share` command, and an
+IPv6 subnet's address mode can't be changed (a warning says it would have to
+be recreated). The form
 is kept in the URL, so a link reproduces it. `GET /networks/api/commands`
 takes the same parameters and returns the commands as JSON (400 until they
 are complete and valid).

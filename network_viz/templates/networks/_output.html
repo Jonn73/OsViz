@@ -13,6 +13,11 @@
 </ul>
 {% endif %}
 {% for w in r.warnings %}<p class="alert">{{ w }}</p>{% endfor %}
+{% if r.existing and not r.errors %}
+<p class="existing">VLAN {{ form.vlan }} on {{ form.physnet }} is already network <strong>{{ r.existing.name }}</strong>
+  (<code>{{ r.existing.id }}</code>), so these commands <strong>modify it</strong> to match the form, changing only what
+  differs. Empty name, gateway and allocation range fields keep what it has.</p>
+{% endif %}
 {% if r.commands %}
 <div class="script-head">
   <p>Run these in order, with admin credentials, in one shell:</p>
@@ -21,7 +26,7 @@
 </div>
 <ol class="commands">
   {% for c in r.commands %}
-  <li>
+  <li{% if c.remove %} class="remove"{% endif %}>
     <p class="note">{{ c.note }}</p>
     <div class="cli-line">{{ copy_button(c.text, "command") }}<code>{{ c.text }}</code></div>
   </li>

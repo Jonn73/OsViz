@@ -3,9 +3,10 @@
 Writes the ``openstack`` commands that create a VLAN provider network (the
 VLAN must already exist on the physical network), its subnet, and an
 ``access_as_shared`` RBAC policy for each chosen project, ready to paste into
-a shell with admin credentials. It creates nothing itself: OpenStack is only
-read, for the project list and to warn about a VLAN, name or prefix already in
-use.
+a shell with admin credentials. When a network already uses the VLAN, the
+commands modify it to match the form instead. It creates nothing itself:
+OpenStack is only read, for the project list, the existing network and to
+warn about a name or prefix already in use.
 
 The defaults (physical network, DNS servers, DHCP, names) come from the
 ``networks:`` section of the suite's settings file, ``OSVIZ_CONFIG`` (default
@@ -85,7 +86,8 @@ def blueprint(backend, settings=None):
         r = ctx["result"]
         return jsonify({"commands": [c["text"] for c in r["commands"]], "script": r["script"],
                         "missing": r["missing"], "errors": r["errors"], "warnings": ctx["warnings"] + r["warnings"],
-                        "notes": r["notes"]}), 200 if r["commands"] else 400
+                        "notes": r["notes"], "mode": r["mode"], "existing": r["existing"]}), \
+            400 if r["missing"] or r["errors"] else 200
 
     return bp
 
@@ -108,7 +110,7 @@ TOOL = Tool(
     nav="New network",
     description="The openstack commands that create a VLAN provider network (the VLAN must already exist on "
                 "the physical network), its subnet and RBAC sharing with chosen projects, to paste into a shell "
-                "with admin credentials. Nothing is created here.",
+                "with admin credentials, or modify the network already on that VLAN. Nothing is changed here.",
     needs="Keystone project list and Neutron network/subnet listing with provider attributes (admin); running "
           "the commands needs Neutron admin.",
     make_backend=_make_backend,
