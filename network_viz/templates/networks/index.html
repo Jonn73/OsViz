@@ -1,0 +1,133 @@
+{% from "osviz/_freshness.html" import freshness %}
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <link rel="icon" type="image/svg+xml" href="{{ url_for('static', filename='logo.svg') }}">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Provider Network Commands · OpenStack Visualiser</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='osviz.css') }}">
+  <link rel="stylesheet" href="{{ url_for('networks.static', filename='networks.css') }}">
+  <script>document.documentElement.classList.add("js");</script>
+</head>
+<body>
+  {% include "osviz/_nav.html" %}
+  <header class="topbar">
+    <h1><a href="{{ url_for('networks.index') }}">Provider Network Commands</a></h1>
+    {{ freshness(fetched_at) }}
+  </header>
+
+  <main>
+    <div class="intro">
+      <p><strong>VLAN provider networks only.</strong> This page writes the <code>openstack</code> commands
+        that create a <code>vlan</code> provider network, its subnet and the RBAC policies that share it with
+        the projects you choose. <strong>It creates nothing</strong>: copy the commands into a shell with
+        <strong>admin</strong> credentials (e.g. <code>source admin-openrc.sh</code>) and run them there.</p>
+      <p><strong>The VLAN must already exist on the physical network</strong>: created on the switches and
+        trunked to every hypervisor's (and network node's) interface for the physical network before the
+        network is used. Neutron only tags traffic with it; it doesn't configure the switches.</p>
+    </div>
+
+    {% for w in warnings %}<p class="alert alert-soft">{{ w }}</p>{% endfor %}
+
+    <div class="layout">
+      <form class="net-form panel" method="get" action="{{ url_for('networks.index') }}"
+            data-network-form data-fragment="{{ url_for('networks.commands_panel') }}" data-no-loading>
+        <h2>Network</h2>
+        <div class="fields">
+          <label for="vlan">VLAN tag <span class="req">required</span></label>
+          <div>
+            <input id="vlan" name="vlan" type="number" min="1" max="4094" step="1" inputmode="numeric"
+                   value="{{ form.vlan }}" placeholder="1–4094" required>
+          </div>
+
+          <label for="prefix">IP prefix <span class="req">required</span></label>
+          <div>
+            <input id="prefix" name="prefix" type="text" class="mono" value="{{ form.prefix }}"
+                   placeholder="192.0.2.0/24 or 2001:db8:10::/64" autocomplete="off" spellcheck="false" required>
+            <p class="hint">The subnet routed on the VLAN, IPv4 or IPv6.</p>
+          </div>
+
+          <label for="physnet">Physical network <span class="req">required</span></label>
+          <div>
+            <input id="physnet" name="physnet" type="text" class="mono" value="{{ form.physnet }}"
+                   list="physnets" autocomplete="off" spellcheck="false" required>
+            <datalist id="physnets">{% for p in defaults.physical_networks %}<option value="{{ p }}">{% endfor %}</datalist>
+            <p class="hint">The Neutron physical network (bridge mapping) the VLAN is trunked on.</p>
+          </div>
+
+          <label for="name">Network name</label>
+          <div>
+            <input id="name" name="name" type="text" value="{{ form.name }}" autocomplete="off"
+                   placeholder="{{ defaults.network_name.format(vlan='<VLAN>', prefix='<prefix>', network='') }}">
+          </div>
+
+          <label for="subnet_name">Subnet name</label>
+          <div>
+            <input id="subnet_name" name="subnet_name" type="text" value="{{ form.subnet_name }}" autocomplete="off"
+                   placeholder="{{ defaults.subnet_name.format(vlan='<VLAN>', prefix='<prefix>', network='<network>') }}">
+          </div>
+        </div>
+
+        <h2>Subnet</h2>
+        <div class="fields">
+          <label for="gateway">Gateway</label>
+          <div>
+            <input id="gateway" name="gateway" type="text" class="mono" value="{{ form.gateway }}"
+                   placeholder="first address of the prefix" autocomplete="off" spellcheck="false">
+            <p class="hint">The router on the VLAN. Empty for the prefix's first address; <code>none</code> for no gateway.</p>
+          </div>
+
+          <span class="label">DHCP</span>
+          <div>
+            <input type="hidden" name="dhcp" value="0">
+            <label class="check"><input type="checkbox" name="dhcp" value="1"{% if form.dhcp %} checked{% endif %}>
+              Neutron runs a DHCP server on the network</label>
+            <p class="hint">Without it, instances need their addresses configured some other way (config drive, SLAAC for IPv6).</p>
+          </div>
+
+          <label for="dns">DNS servers</label>
+          <div>
+            <input id="dns" name="dns" type="text" class="mono" value="{{ form.dns }}" autocomplete="off" spellcheck="false">
+            <p class="hint">Comma-separated, handed out by DHCP.
+              {% if defaults.dns_servers %}Default: {{ defaults.dns_servers | join(", ") }}{% else %}No default is set{% endif %}
+              (<code>networks.dns_servers</code> in <code>{{ settings_path }}</code>).
+              <button type="button" class="linkish" data-reset-dns="{{ defaults.dns_servers | join(', ') }}">Use the default</button></p>
+          </div>
+        </div>
+
+        <h2>Shared with projects</h2>
+        <p class="hint">Each project chosen gets an <code>access_as_shared</code> RBAC policy, so it can attach
+          instances to the network. The network isn't shared with every project.</p>
+        {% if projects %}
+        <div class="projects">
+          <div class="project-tools">
+            <input type="search" class="project-filter" placeholder="Filter projects" aria-label="Filter projects" data-project-filter>
+            <span class="muted small" data-project-count>{{ form.projects | length }} chosen</span>
+          </div>
+          <ul class="project-list" data-project-list>
+            {% for pid, pname in projects %}
+            <li data-search="{{ (pname or '') | lower }} {{ pid }}">
+              <label><input type="checkbox" name="project" value="{{ pid }}"{% if pid in form.projects %} checked{% endif %}>
+                <span>{{ pname or pid }}</span> <code class="muted">{{ pid }}</code></label>
+            </li>
+            {% endfor %}
+          </ul>
+        </div>
+        {% else %}
+        <p class="empty">No projects to choose from.</p>
+        {% endif %}
+
+        <p class="actions"><button type="submit" class="button">Write the commands</button></p>
+      </form>
+
+      <section class="panel output-panel" aria-labelledby="output-title">
+        <h2 id="output-title">Commands</h2>
+        <div id="net-output" aria-live="polite">{% include "networks/_output.html" %}</div>
+      </section>
+    </div>
+  </main>
+  <script src="{{ url_for('static', filename='copy.js') }}" defer></script>
+  <script src="{{ url_for('networks.static', filename='networks.js') }}" defer></script>
+</body>
+</html>

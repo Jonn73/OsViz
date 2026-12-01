@@ -1,0 +1,22 @@
+# /etc/osviz/osviz.yaml  (chmod 640, owned root:osviz)
+# OpenStack Visualiser settings, one section per tool. Optional: without this
+# file every tool uses its built-in defaults. It is re-read when it changes, so
+# changes need no restart. Credentials don't go here (see clouds.yaml,
+# opensearch.yaml and snmp.yaml).
+
+# Provider Network Commands (/networks/): the form's defaults.
+networks:
+  # The Neutron physical network (bridge mapping) VLANs are trunked on, and
+  # others to suggest.
+  physical_network: physnet1
+  physical_networks: [physnet1]
+  # DNS servers the subnet hands out by DHCP (the DNS field starts with
+  # these); only those of the subnet's IP version are used.
+  # e.g. dns_servers: [10.0.0.53, 10.0.1.53, "2001:db8::53"]
+  dns_servers: []
+  # Whether the DHCP box starts ticked.
+  dhcp: true
+  # Names when the form leaves them empty: {vlan}, {prefix} (e.g. 192.0.2.0-24)
+  # and, for the subnet, {network}.
+  network_name: "vlan{vlan}"
+  subnet_name: "{network}-subnet"

@@ -5,6 +5,7 @@
 #   credentials         /etc/osviz/clouds.yaml (root:osviz 0640; never overwritten)
 #   log search          /etc/osviz/opensearch.yaml (root:osviz 0640; never overwritten)
 #   SNMP                /etc/osviz/snmp.yaml (root:osviz 0640; never overwritten)
+#   settings            /etc/osviz/osviz.yaml (root:osviz 0640; never overwritten)
 #   service             /etc/systemd/system/osviz.service (gunicorn, user osviz)
 #   nginx site          sites-available/osviz or conf.d/osviz.conf (HTTPS; port 80
 #                       redirects, except ACME challenges from /var/www/letsencrypt)
@@ -31,6 +32,7 @@ SERVER_NAME=""
 CLOUDS_YAML=""
 OPENSEARCH_CONFIG=""
 SNMP_CONFIG=""
+SETTINGS=""
 OKTA_CONFIG=""
 NO_OKTA=0
 OAUTH2_PROXY=""
@@ -66,6 +68,8 @@ gunicorn under systemd behind nginx. Re-run it to deploy a new version.
                          (made by deploy/opensearch-token.py; kept like clouds.yaml)
   --snmp-config FILE     install FILE as $ETC/snmp.yaml (the SNMP community for the
                          hypervisors' kernel versions; kept like clouds.yaml)
+  --settings FILE        install FILE as $ETC/osviz.yaml (the suite's settings, e.g. the
+                         network tool's DNS servers; kept like clouds.yaml)
   --okta-config FILE     sign in with Okta: install FILE (see deploy/okta.yaml.example)
                          as $ETC/okta.yaml (kept on later runs, like clouds.yaml), and
                          run oauth2-proxy and nginx's auth_request with it (OKTA.md)
@@ -103,6 +107,7 @@ while [[ $# -gt 0 ]]; do
     --cloud) CLOUD=${2:?}; shift 2 ;;
     --opensearch-config) OPENSEARCH_CONFIG=${2:?}; shift 2 ;;
     --snmp-config) SNMP_CONFIG=${2:?}; shift 2 ;;
+    --settings) SETTINGS=${2:?}; shift 2 ;;
     --okta-config) OKTA_CONFIG=${2:?}; shift 2 ;;
     --oauth2-proxy) OAUTH2_PROXY=${2:?}; shift 2 ;;
     --no-okta) NO_OKTA=1; shift ;;
@@ -199,6 +204,9 @@ if [[ -n $OPENSEARCH_CONFIG && ! -r $OPENSEARCH_CONFIG ]]; then
 fi
 if [[ -n $SNMP_CONFIG && ! -r $SNMP_CONFIG ]]; then
   die "can't read $SNMP_CONFIG"
+fi
+if [[ -n $SETTINGS && ! -r $SETTINGS ]]; then
+  die "can't read $SETTINGS"
 fi
 if [[ -n $OKTA_CONFIG ]]; then
   (( ! NO_OKTA )) || die "--okta-config and --no-okta don't go together"
@@ -340,6 +348,20 @@ elif [[ -f $DESTDIR$ETC/snmp.yaml ]]; then
 else
   put_file "$SRC/deploy/snmp.yaml.example" "$ETC/snmp.yaml" 0640 root "$SERVICE" || true
   info "SNMP kernel versions are off until a community is set in $ETC/snmp.yaml"
+fi
+
+# ---------------------------------------------------------------------------
+step "Settings $ETC/osviz.yaml"
+# ---------------------------------------------------------------------------
+# Optional: the example only holds the built-in defaults.
+if [[ -n $SETTINGS ]]; then
+  put_file "$SETTINGS" "$ETC/osviz.yaml" 0640 root "$SERVICE" || true
+elif [[ -f $DESTDIR$ETC/osviz.yaml ]]; then
+  info "keeping existing $ETC/osviz.yaml"
+  if live; then run chown root:"$SERVICE" "$ETC/osviz.yaml"; run chmod 0640 "$ETC/osviz.yaml"; fi
+else
+  put_file "$SRC/deploy/osviz.yaml.example" "$ETC/osviz.yaml" 0640 root "$SERVICE" || true
+  info "set the network tool's DNS servers (networks.dns_servers) in $ETC/osviz.yaml"
 fi
 
 # ---------------------------------------------------------------------------

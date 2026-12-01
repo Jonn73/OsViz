@@ -27,6 +27,9 @@ credentials) with a portal at `/` and one tool per sub-path:
   match.
 - `/migrations/` (`migration_viz`): Nova migrations of the last 24 hours with source/destination
   hypervisor and status (running green, queued yellow, failed red), refreshing every 30 seconds.
+- `/networks/` (`network_viz`, "Provider Network Commands"): writes (never runs) the `openstack` commands
+  that create a VLAN provider network, its subnet and `access_as_shared` RBAC policies for chosen projects,
+  with defaults from the suite's settings file.
 - `/console/<instance id>` (`osviz/console.py`, shared by every tool): an instance's console log in a
   popup window, linked from a console icon beside every instance ID, with a link to its VNC console.
 - `/logs/` (`logs_viz`): search OpenSearch logs (Kolla's `flog-*` by default) by hypervisor or control node
@@ -56,7 +59,7 @@ There is no linter or build step configured.
 Configuration is all environment variables, documented in the module docstrings of
 `osviz/__init__.py` (suite-wide: `OSVIZ_CLOUD` overrides `OS_CLOUD`, `OSVIZ_REGION`, `OSVIZ_MOCK`,
 `OSVIZ_DEBUG`, `OSVIZ_TOOLS`, `OSVIZ_MOCK_DELAY`, `OSVIZ_HORIZON_URL`, `OSVIZ_SNMP_CONFIG`,
-`OSVIZ_STATE_DIR`, `OSVIZ_CACHE_MINUTES` (falls back to the older `OSVIZ_USAGE_CACHE_MINUTES`),
+`OSVIZ_STATE_DIR`, `OSVIZ_CONFIG`, `OSVIZ_CACHE_MINUTES` (falls back to the older `OSVIZ_USAGE_CACHE_MINUTES`),
 `OSVIZ_CACHE_DIR`) and `usage_viz/__init__.py` and `logs_viz/__init__.py` (`OSVIZ_OPENSEARCH_CONFIG`)
 and `address_viz/__init__.py` (`OSVIZ_SEARCH_CACHE_MINUTES`).
 Document new variables there and in the README.
@@ -404,6 +407,28 @@ Same `backend → viewmodel → template + JS` flow and API-name dicts as the Oc
   `index.html`/`_table.html` via `instance_id` and `table_url`; `build()` sorts it newest first. The
   instance tool's header links there when the migrations tool is enabled. The mock gives `web-01`
   (instance tool demo ID) older migrations.
+
+### Provider network commands (`network_viz/`)
+
+- Writes commands only; OpenStack is just read. `backend.NetworkBackend`: `projects(refresh)` (the shared
+  `projects` dataset with `fetched_at`) and `existing(refresh)` (every network with its provider attributes
+  and `segments`, and every subnet, a few fields each, cached per worker for `EXISTING_TTL`, since the
+  page asks on each form change). Both are optional in the view: failures become page warnings (projects
+  also `reset()`), and the commands are still written.
+- Defaults: the suite's settings file (`osviz/settings.py`: `SettingsFile.shared()` reads `OSVIZ_CONFIG`,
+  default `/etc/osviz/osviz.yaml`, optional, one section per tool, re-read on change, `SettingsError`;
+  `deploy/osviz.yaml.example`, `install.sh --settings`). `commands.defaults(section)` checks the `networks:`
+  section into `Defaults` (`DefaultsError`; the page falls back to the built-in `Defaults()` with a warning).
+- `commands.form_from(args, defaults)`: a first visit (no `vlan` field) gets the default physnet and DNS;
+  `dhcp` is a hidden `0` before the checkbox's `1` (the last wins); `project` repeats. `build(form, defaults,
+  existing, projects)` → `{missing, errors (by field), warnings (clashes: VLAN on the physnet, name, overlapping
+  prefix), notes, commands: [{text, note}], script}`; `commands` stays empty until the required fields are
+  filled and valid. Commands come from `display.cli()` (shell-quoted); `script` is all of them with
+  `# Share with project <name>` comments, for **Copy all**.
+- `templates/networks/_output.html` is included by `index.html` and rendered alone by `/networks/commands`;
+  `static/networks.js` fetches it as the form changes (debounced), replaces `#net-output`, keeps the form in
+  the URL with `replaceState`, calls `osvizCopy.refresh()`, and filters the project checkboxes (checked ones
+  stay visible). `/networks/api/commands` is the JSON form (400 until complete).
 
 ### Log search tool (`logs_viz/`)
 

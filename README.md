@@ -15,6 +15,7 @@ application credential. A portal page at `/` links to each tool:
 | `/instance/`   | [Instance Network Visualisation](#instance-network-visualisation): look up an instance by ID or name and draw its networks, routers, security groups, volumes and hypervisor |
 | `/address/`    | [Instance Search](#instance-search): find the instance(s) behind an IP address or host name, or whose names match a regular expression, with owner and project |
 | `/migrations/` | [Migration Status](#migration-status): the last 24 hours of migrations, refreshing every 30 seconds |
+| `/networks/`   | [Provider Network Commands](#provider-network-commands): write the `openstack` commands that create a VLAN provider network, its subnet and RBAC sharing with chosen projects (nothing is created) |
 | `/logs/`       | [Log search](#log-search): search the cloud's logs in OpenSearch by hypervisor or control node, program, regular expression and time range |
 
 Every page has the same navigation bar, which shows the cloud and region in
@@ -37,7 +38,8 @@ Contents:
   [Resource Inventory](#resource-inventory),
   [Instance Network Visualisation](#instance-network-visualisation), [Instance Search](#instance-search),
   [Log search](#log-search),
-  [Migration Status](#migration-status), and the
+  [Migration Status](#migration-status),
+  [Provider Network Commands](#provider-network-commands), and the
   [instance console](#instance-console) they all link to
 * [Debugging OpenStack API calls](#debugging-openstack-api-calls),
   [Troubleshooting](#troubleshooting)
@@ -93,6 +95,7 @@ needs what the most demanding **enabled** tool needs.
 | Instance Search | `admin` | Searches Neutron ports and floating IPs and Nova servers in every project; a project `reader` only finds its own project's instances. Owner (user) and project names come from Keystone and are left blank if it refuses. |
 | Migration Status | `admin` | Listing migrations (`os-migrations`) is admin-only in Nova's default policy; instance names need reading servers in every project |
 | Log search | `admin` for host suggestions | Suggests hosts from Nova compute services, Neutron agents and Cinder services, which are admin-only by default. Without them the host box still works, with no suggestions. The logs themselves are read with OpenSearch's own [settings](#settings) (and [credentials](#opensearch-credentials), if it needs any). |
+| Provider Network Commands | `admin` | Lists Keystone projects (to choose from) and every Neutron network with its provider attributes (admin-only) and subnet, to warn about a VLAN, name or prefix already in use. Without them it still writes the commands, with project IDs typed into the URL and no checks. It never creates anything; whoever runs the commands needs Neutron `admin` |
 | [Instance console](#instance-console) (every tool) | the instance's project `member`, or `admin` | Nova's default policy lets project members and admins read an instance's console log and open its VNC console; with a `reader` credential the console page shows the error |
 | Octavia Visualisation | `reader` and `load-balancer_global_observer`, or `admin` | Reads Octavia, Neutron ports and floating IPs, and Nova servers. A plain `reader` only sees its own project's load balancers. Amphora details always need `admin`. |
 
@@ -291,6 +294,7 @@ Re-run it to deploy a new version. It's safe to repeat, and it:
 | `--cloud NAME` | `clouds.yaml` entry to use (default `osviz`) |
 | `--opensearch-config FILE` | install FILE as `/etc/osviz/opensearch.yaml` (the log search tool's settings) |
 | `--snmp-config FILE` | install FILE as `/etc/osviz/snmp.yaml` (the SNMP community for [kernel versions](#kernel-versions-over-snmp)) |
+| `--settings FILE` | install FILE as `/etc/osviz/osviz.yaml` (the [settings file](#settings-file), e.g. the network tool's DNS servers) |
 | `--okta-config FILE` | require an [Okta sign-in](#okta-sign-in), with oauth2-proxy settings from FILE (see `deploy/okta.yaml.example`) |
 | `--oauth2-proxy PATH` | the oauth2-proxy binary (default: on `PATH`, else `/usr/local/bin/oauth2-proxy`) |
 | `--no-okta` | turn the Okta sign-in off again |
@@ -483,6 +487,7 @@ local runs:
 | `OSVIZ_SEARCH_CACHE_MINUTES` | How long an instance search result is kept for its CSV export (default 10; `0` = off) |
 | `OSVIZ_CACHE_DIR`       | Where the shared OpenStack data, the usage snapshot, SNMP answers and instance search results live (default: systemd `CacheDirectory`, else `~/.cache/osviz`) |
 | `OSVIZ_OPENSEARCH_CONFIG` | The log search tool's settings file (default `/etc/osviz/opensearch.yaml`) |
+| `OSVIZ_CONFIG`          | The [settings file](#settings-file) (default `/etc/osviz/osviz.yaml`) |
 | `OSVIZ_SNMP_CONFIG`     | The SNMP settings for the hypervisors' [kernel versions](#kernel-versions-over-snmp) (default `/etc/osviz/snmp.yaml`) |
 | `OSVIZ_STATE_DIR`       | Where the permanent kernel version history lives (default: systemd `StateDirectory`, `/var/lib/osviz`, else `~/.local/state/osviz`) |
 | `OSVIZ_DEBUG`           | `1` logs every OpenStack API request and OpenSearch query; `http` also logs headers and bodies |
@@ -491,6 +496,18 @@ local runs:
 
 `GET /healthz` returns `{"status": "ok", "tools": [...]}` with the enabled
 tools.
+
+### Settings file
+
+`/etc/osviz/osviz.yaml` (`OSVIZ_CONFIG`) holds settings that aren't
+credentials, one section per tool; so far only the
+[Provider Network Commands](#provider-network-commands) defaults
+(`networks:`). It is optional: without it every tool uses its built-in
+defaults. `install.sh` installs `deploy/osviz.yaml.example` the first time
+(or the file given with `--settings`) as root:osviz 0640, and keeps it on
+later runs. It is re-read when it changes, so edits need no restart. A
+section that can't be used is reported on the tool's page, which falls back
+to the built-in defaults.
 
 ### Shared OpenStack data
 
@@ -1207,6 +1224,56 @@ table (refreshing the same way). The [instance view](#instance-network-visualisa
 links to it as **Migration history**. Nova keeps migration records for as
 long as the instance exists, unless its database has been purged. `GET
 /migrations/api/instance/<instance id>` returns them as JSON.
+
+## Provider Network Commands
+
+Served at `/networks/`. It writes the `openstack` CLI commands that create a
+**VLAN provider network**, for an administrator to paste into a shell with
+**admin credentials**. **It creates nothing itself.** The VLAN **must already
+exist on the physical network**: created on the switches and trunked to every
+hypervisor (and network node, for DHCP) on the physical network. Neutron only
+tags the traffic; it doesn't configure the switches.
+
+The form asks for:
+
+* **VLAN tag** (1-4094) and **IP prefix** (IPv4 `/29` or larger, or IPv6), both required;
+* **Physical network**, the Neutron physical network (bridge mapping) the
+  VLAN is trunked on;
+* **Network name** and **Subnet name**, by default `vlan<tag>` and
+  `<network>-subnet`;
+* **Gateway**, by default the prefix's first address, or `none`;
+* **DHCP**: whether Neutron runs a DHCP server on the network;
+* **DNS servers**, which start as the defaults from the
+  [settings file](#settings-file). Only those of the subnet's IP version are
+  used;
+* **Shared with projects**: a filterable list of Keystone projects. Each one
+  gets an `access_as_shared` RBAC policy (rather than `--share`, which would
+  give the network to every project).
+
+As soon as the required fields are filled, the commands appear beside the
+form, updating as you type: `network create` (`--provider-network-type vlan
+--provider-physical-network <physnet> --provider-segment <tag>`), `subnet
+create` (IPv6 adds `--ip-version 6` and `--ipv6-address-mode slaac` without
+DHCP or `dhcpv6-stateful` with it), and one `network rbac create` per project.
+Each has a copy button, and **Copy all** copies them as one block with the
+projects named in comments. The page warns when the VLAN is already used on
+that physical network, the name is taken, or the prefix overlaps an existing
+subnet (networks and subnets are re-read at most once a minute). The form
+is kept in the URL, so a link reproduces it. `GET /networks/api/commands`
+takes the same parameters and returns the commands as JSON (400 until they
+are complete and valid).
+
+The defaults, in `/etc/osviz/osviz.yaml`:
+
+```yaml
+networks:
+  physical_network: physnet1          # the Physical network field's default
+  physical_networks: [physnet1]       # suggested in that field
+  dns_servers: [10.0.0.53, 10.0.1.53] # the DNS servers field's default
+  dhcp: true                          # whether the DHCP box starts ticked
+  network_name: "vlan{vlan}"          # {vlan}, {prefix} (e.g. 192.0.2.0-24)
+  subnet_name: "{network}-subnet"     # also {network}
+```
 
 ## Instance console
 

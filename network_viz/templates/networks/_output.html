@@ -1,0 +1,35 @@
+{# The commands for the form's values, or what is still missing. Included by index.html and
+   rendered alone by /networks/commands, which networks.js swaps into #net-output. #}
+{% from "osviz/_copy.html" import copy_button %}
+{% set r = result %}
+{% set labels = {"vlan": "VLAN tag", "prefix": "IP prefix", "physnet": "Physical network", "gateway": "Gateway",
+                 "dns": "DNS servers", "projects": "Projects"} %}
+{% if r.missing %}
+<p class="empty">Fill in {{ r.missing | join(", ") }} to see the commands.</p>
+{% endif %}
+{% if r.errors %}
+<ul class="problems">
+  {% for key, message in r.errors.items() %}<li><strong>{{ labels.get(key, key) }}:</strong> {{ message }}</li>{% endfor %}
+</ul>
+{% endif %}
+{% for w in r.warnings %}<p class="alert">{{ w }}</p>{% endfor %}
+{% if r.commands %}
+<div class="script-head">
+  <p>Run these in order, with admin credentials, in one shell:</p>
+  <span class="copy-all"><button type="button" class="copy" data-copy="{{ r.script }}" title="Copy all the commands"
+    aria-label="Copy all the commands">{% include "osviz/_copy_icon.html" %}</button> Copy all</span>
+</div>
+<ol class="commands">
+  {% for c in r.commands %}
+  <li>
+    <p class="note">{{ c.note }}</p>
+    <div class="cli-line">{{ copy_button(c.text, "command") }}<code>{{ c.text }}</code></div>
+  </li>
+  {% endfor %}
+</ol>
+<details class="script">
+  <summary>All the commands as one block</summary>
+  <pre>{{ r.script }}</pre>
+</details>
+{% endif %}
+{% for n in r.notes %}<p class="note-line">{{ n }}</p>{% endfor %}
