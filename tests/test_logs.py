@@ -17,7 +17,7 @@ from .conftest import FakeClient
 
 CONFIG = Config(url="https://os.example.com:9200", username="osviz", password="s3cret: x", index="flog-*,syslog-*")
 KEY_CONFIG = Config(url="https://os.example.com:9200", api_key="os_secret", index="flog-*")
-OPEN_CONFIG = Config(url="http://172.27.4.20:9200")
+OPEN_CONFIG = Config(url="http://opensearch.example.com:9200")
 
 
 @pytest.fixture
@@ -43,7 +43,7 @@ def test_parse_defaults_and_fields():
 
 
 def test_parse_without_credentials_and_own_programs():
-    c = parse({"url": "http://172.27.4.20:9200", "programs": ["nova*", "nova-api", "nova*"]})
+    c = parse({"url": "http://opensearch.example.com:9200", "programs": ["nova*", "nova-api", "nova*"]})
     assert (c.username, c.password, c.api_key, c.auth, c.headers()) == (None, None, None, "anonymous", {})
     assert (c.index, c.host_field, c.message_field) == ("flog-*", "Hostname", "Payload")
     assert c.programs == ("nova*", "nova-api")
@@ -241,7 +241,7 @@ def test_make_opensearch_arguments(monkeypatch, config, auth):
 def test_make_opensearch_builds_a_real_client():
     pytest.importorskip("opensearchpy")
     client = be.make_opensearch(OPEN_CONFIG)
-    assert client.transport.hosts == [{"host": "172.27.4.20", "port": 9200}]
+    assert client.transport.hosts == [{"host": "opensearch.example.com", "port": 9200}]
 
 
 @pytest.mark.parametrize("status,info,code,text", [
@@ -329,7 +329,7 @@ def test_debug_anonymous_curl_has_no_credentials(caplog):
     b.search(host="node-1-5-1")
     line = caplog.records[-1].getMessage()
     assert line.startswith("OpenSearch request as anonymous: curl -sS -X POST -H 'Content-Type: application/json' "
-                           "'http://172.27.4.20:9200/flog-*/_search'")
+                           "'http://opensearch.example.com:9200/flog-*/_search'")
 
 
 def test_no_debug_logging_by_default(caplog):
@@ -348,7 +348,7 @@ def test_make_backend_reads_osviz_debug(monkeypatch):
 
 
 def test_search_connection_and_config_errors():
-    refused = TransportError("N/A", "HTTPConnection(host='172.27.4.20', port=9200): Connection refused",
+    refused = TransportError("N/A", "HTTPConnection(host='opensearch.example.com', port=9200): Connection refused",
                              OSError("refused"))
     with pytest.raises(be.SearchError, match="Couldn't reach OpenSearch at .*: HTTPConnection.*refused") as exc:
         _backend(refused).search(pattern="x")
