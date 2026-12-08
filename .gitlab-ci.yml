@@ -1,0 +1,9 @@
+default:
+  image:
+    name: gitlab-registry.internal.sanger.ac.uk/isg/gitlab-ci-docker-docker:156037_feat-add-inspec-support
+
+stages:
+ - test
+
+include:
+  - template: Security/Secret-Detection.gitlab-ci.yml
