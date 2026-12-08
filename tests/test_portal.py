@@ -16,7 +16,7 @@ def test_portal_lists_every_tool(client):
     html = r.get_data(as_text=True)
     cards = re.findall(r'<a class="tool-card" href="([^"]+)"', html)
     assert cards == ["/octavia/", "/aggregates/", "/flavors/", "/usage/", "/resources/", "/instance/", "/address/", "/logs/",
-                     "/migrations/"]
+                     "/migrations/", "/networks/"]
     assert "Demo data" in html
 
 
@@ -28,13 +28,14 @@ def test_portal_lists_every_tool(client):
                                         ("/instance/", "Instance Network Visualisation"),
                                         ("/address/", "Instance Search"),
                                         ("/logs/", "Log search"),
-                                        ("/migrations/", "Migration Status")])
+                                        ("/migrations/", "Migration Status"),
+                                        ("/networks/", "Provider Network Commands")])
 def test_tools_share_nav_and_styles(client, path, title):
     html = client.get(path).get_data(as_text=True)
     assert title in html
     nav = html.split('<nav class="suite-nav"', 1)[1].split("</nav>", 1)[0]
     assert re.findall(r'href="([^"]+)"', nav) == ["/", "/octavia/", "/aggregates/", "/flavors/", "/usage/", "/resources/", "/instance/",
-                                                      "/address/", "/logs/", "/migrations/"]
+                                                      "/address/", "/logs/", "/migrations/", "/networks/"]
     assert re.search(rf'href="{path}"[^>]* aria-current="page"', nav)
     assert re.search(rf'href="{path}" data-loading="[^"]+"', nav)  # loading overlay message
     assert re.search(r'src="/static/loading\.js\?v=\d+"', html)
@@ -64,7 +65,7 @@ def test_one_shared_client(monkeypatch):
     app = create_app(mock=False)
     client = app.config["OSVIZ_CLIENT"]
     backends = [app.view_functions[f"{t.slug}.index"] for t in tools.load()]
-    assert client is not None and len(backends) == 9
+    assert client is not None and len(backends) == 10
     # Every tool backend holds the same client (one set of credentials, one connection).
     held = {id(cell.cell_contents.client) for fn in backends for cell in fn.__closure__
             if hasattr(cell.cell_contents, "client")}
