@@ -1,3 +1,15 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# This file is part of OpenStack Visualiser (osviz).
+#
+# osviz is free software: you can redistribute it and/or modify it under the terms of the
+# GNU General Public License as published by the Free Software Foundation, either version 3
+# of the License, or (at your option) any later version.
+#
+# osviz is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without
+# even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+# GNU General Public License for more details. You should have received a copy of it in the
+# LICENSE file; if not, see <https://www.gnu.org/licenses/>.
+
 """What the network command builder reads from OpenStack (it never changes anything).
 
 ``projects(refresh)`` is the shared Keystone ``projects`` dataset (id → name)

@@ -1,3 +1,16 @@
+/*
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ * This file is part of OpenStack Visualiser (osviz).
+ *
+ * osviz is free software: you can redistribute it and/or modify it under the terms of the
+ * GNU General Public License as published by the Free Software Foundation, either version 3
+ * of the License, or (at your option) any later version.
+ *
+ * osviz is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without
+ * even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+ * GNU General Public License for more details. You should have received a copy of it in the
+ * LICENSE file; if not, see <https://www.gnu.org/licenses/>.
+ */
 // Aggregate cards select one aggregate at a time; its hypervisor table appears below.
 // Hypervisor rows expand to a details row. The URL hash tracks the selection so links
 // such as #agg-1 or #agg-1--hv-<id> can be shared.

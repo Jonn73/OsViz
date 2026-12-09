@@ -150,6 +150,9 @@ Document new variables there and in the README.
   `hypervisor_microversion` and `openstack.utils.supports_microversion` (fake connections can't
   negotiate). Bump `shared.VERSION` when a dataset's shape changes.
 
+Licence: GPL-3.0-or-later (`LICENSE`). Every `.py`, `.js`, `.css`, `.html` (as a Jinja `{# -#}` comment) and `.sh`
+file starts with the licence notice (after any shebang); give new files the same header.
+
 Adding a tool: create the package (exposing `TOOL`, a `blueprint(backend)` factory, a `Backend`
 subclass and a `MockBackend`) and add its module name to `TOOL_MODULES`. The portal, nav,
 `install.sh` and nginx pick it up with no other change.

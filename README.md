@@ -45,6 +45,7 @@ Contents:
   [Troubleshooting](#troubleshooting)
 * [Development](#development) and [Adding a tool](#adding-a-tool)
 * [Limitations](#limitations)
+* [Licence](#licence)
 
 ## Trying it with demo data
 
@@ -1514,3 +1515,12 @@ pytest
   no paging, and the time window is relative to now.
 * The aggregates page renders every hypervisor, with its instance list, in
   one response, so it gets large on clouds with thousands of hypervisors.
+
+## Licence
+
+OpenStack Visualiser is free software, licensed under the
+[GNU General Public License, version 3 or later](LICENSE)
+(`GPL-3.0-or-later`). Each source file starts with the licence notice and an
+`SPDX-License-Identifier: GPL-3.0-or-later` line. The two icons in
+`osviz/templates/osviz/_copy_icon.html` and `_console_icon.html` are drawn from
+other sources (named in those files) and aren't covered by that notice.
