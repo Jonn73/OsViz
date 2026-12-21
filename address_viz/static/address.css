@@ -57,6 +57,12 @@ table.grid th { font-size: 11px; text-transform: uppercase; letter-spacing: .04e
 table.results td a { text-decoration: none; }
 
 .export { margin: 12px 0 0; font-size: 13px; }
+.include-deleted { display: flex; align-items: center; gap: 6px; white-space: nowrap; font-size: 13px; color: var(--muted); }
+table.results tr.deleted td { color: var(--muted); background: var(--special); }
+.badge-deleted {
+  display: inline-block; padding: 1px 7px; border-radius: 9px; font-size: 11px; font-weight: 600;
+  text-transform: uppercase; letter-spacing: .04em; border: 1px solid var(--bad); color: var(--bad);
+}
 
 @media (max-width: 700px) {
   .topbar, main { padding-left: 16px; padding-right: 16px; }

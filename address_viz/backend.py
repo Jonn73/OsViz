@@ -24,6 +24,7 @@
             "project_id", "project_name",
             "addresses": ["10.0.0.5", ...],
             "matched_by": ["fixed IP 10.0.0.5", "floating IP ...", "name"],
+            "deleted": False, "deleted_at": None,   # True and the time for a deleted instance
         }],
         "notes": ["...", ...],                 # addresses on ports that aren't instances
         "dns_error": "..." | None,             # the host name didn't resolve
@@ -41,6 +42,16 @@ sent to Nova, whose name filter is a database regex whose dialect and case
 sensitivity depend on the database. At most :data:`MAX_REGEX_MATCHES`
 instances are looked up; a note says when there were more. ``kind`` is then
 ``"regex"``.
+
+With ``deleted=True`` (**Include deleted**), deleted instances are searched
+too. Nova keeps their database rows (until an operator archives or purges
+them), which an admin can list with ``deleted=true``; Neutron keeps nothing,
+so an address is matched against the addresses Nova recorded for the
+instance (Nova's ``ip``/``ip6`` filter, a regex over its network info cache)
+rather than through ports. Names and regexes match as for live instances.
+Deleted rows come from the listing (``get_server`` no longer finds them) and
+carry ``deleted`` and ``deleted_at``. When the credential may not list deleted
+instances, a note says so and the live results still show.
 """
 
 import ipaddress
@@ -141,10 +152,25 @@ def _is_not_found(exc):
 
 
 def sort_instances(instances):
-    """Instances sorted by name, then project, then ID."""
-    return sorted(instances, key=lambda i: ((i.get("name") or "").lower(),
-                                            (i.get("project_name") or i.get("project_id") or "").lower(),
-                                            i.get("id") or ""))
+    """Instances sorted by name, then project, live before deleted, newest deleted first, then ID."""
+    def key(i):
+        deleted_at = i.get("deleted_at") or ""
+        return ((i.get("name") or "").lower(),
+                (i.get("project_name") or i.get("project_id") or "").lower(),
+                bool(i.get("deleted")),
+                "".join(chr(0x10FFFF - ord(c)) for c in deleted_at),  # descending
+                i.get("id") or "")
+    return sorted(instances, key=key)
+
+
+def address_filter(address):
+    """Nova's server-list filter for exactly this address: ``{"ipv4_address" | "ipv6_address": regex}``."""
+    parsed = ipaddress.ip_address(address)
+    return {"ipv6_address" if parsed.version == 6 else "ipv4_address": "^" + re.escape(address) + "$"}
+
+
+DELETED_FORBIDDEN = ("Deleted instances weren't searched: this credential may not list them "
+                     "(it needs the admin role).")
 
 
 class AddressBackend(Backend):
@@ -153,7 +179,7 @@ class AddressBackend(Backend):
     def resolve(self, hostname):
         return resolve_dns(hostname)
 
-    def find(self, query, mode="address"):
+    def find(self, query, mode="address", deleted=False):
         if mode not in MODES:
             raise InvalidQuery(f"Unknown search mode {mode!r}.")
         if mode == "regex":
@@ -163,6 +189,7 @@ class AddressBackend(Backend):
             kind, value = parse(query)
         result = {"query": query, "kind": kind, "addresses": [], "instances": [], "notes": [], "dns_error": None}
         matches = {}  # server id -> ["fixed IP 10.0.0.5", ...]
+        gone = {}  # deleted server id -> (server from the deleted listing, reasons)
 
         def match(server_id, reason):
             reasons = matches.setdefault(server_id, [])
@@ -182,13 +209,20 @@ class AddressBackend(Backend):
             if kind == "dns":
                 for server in self._by_name(value):
                     match(server["id"], "name")
+            if deleted:
+                self._deleted(kind, value, result, gone, rx if kind == "regex" else None)
 
             users, projects = {}, {}
             for server_id, reasons in matches.items():
-                server = self._server(server_id)
+                server = None if server_id in gone else self._server(server_id)
                 if server is None:
-                    result["notes"].append(f"Instance {server_id} (from {', '.join(reasons)}) no longer exists.")
+                    if server_id in gone:  # e.g. a port left behind by a deleted instance
+                        gone[server_id][1][:0] = [r for r in reasons if r not in gone[server_id][1]]
+                    else:
+                        result["notes"].append(f"Instance {server_id} (from {', '.join(reasons)}) no longer exists.")
                     continue
+                result["instances"].append(self._row(server, reasons, users, projects))
+            for server, reasons in gone.values():
                 result["instances"].append(self._row(server, reasons, users, projects))
         result["instances"] = sort_instances(result["instances"])
         return result
@@ -251,6 +285,42 @@ class AddressBackend(Backend):
             servers = list(compute.servers(details=False))
         return [(s.id, s.name) for s in servers]
 
+    def _deleted(self, kind, value, result, gone, rx=None):
+        """Add deleted instances matching the search to ``gone``; a note instead if they can't be listed."""
+        compute = self.conn.compute
+
+        def listing(**filters):
+            return [to_plain(s) for s in compute.servers(deleted_only=True, all_projects=True, **filters)]
+
+        def add(server, reason):
+            entry = gone.setdefault(server["id"], ({k: v for k, v in server.items() if k not in SERVER_HIDDEN}, []))
+            if reason not in entry[1]:
+                entry[1].append(reason)
+
+        try:
+            if kind == "regex":
+                names = [(s.id, s.name) for s in compute.servers(details=False, deleted_only=True, all_projects=True)]
+                notes = []
+                for server_id, _name in regex_matches(rx, names, notes):
+                    for server in listing(id=server_id):
+                        add(server, "name regex")
+                result["notes"].extend(n.replace("instances match", "deleted instances match") for n in notes)
+                return
+            for address in result["addresses"]:
+                for server in listing(**address_filter(address)):
+                    add(server, f"recorded address {address}")
+            if kind == "dns":
+                for name in name_candidates(value):
+                    for server in listing(name=name_pattern(name)):
+                        if (server.get("name") or "").lower() == name.lower():
+                            add(server, "name")
+        except Exception as exc:  # noqa: BLE001
+            if not _is_forbidden(exc):
+                raise
+            log.info("Listing deleted servers is not allowed: %s", exc)
+            gone.clear()
+            result["notes"].append(DELETED_FORBIDDEN)
+
     def _server(self, server_id):
         try:
             server = to_plain(self.conn.compute.get_server(server_id))
@@ -273,6 +343,8 @@ class AddressBackend(Backend):
             "addresses": sorted({a.get("addr") for net in (server.get("addresses") or {}).values()
                                  for a in net if a.get("addr")}),
             "matched_by": reasons,
+            "deleted": bool(server.get("deleted")) or (server.get("status") or "").upper() == "DELETED",
+            "deleted_at": server.get("OS-SRV-USG:terminated_at") or None,
         }
 
     def _name(self, kind, resource_id, cache):

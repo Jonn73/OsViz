@@ -372,6 +372,14 @@ Same `backend → viewmodel → template + JS` flow and API-name dicts as the Oc
   `compile_pattern()` (Python `re`, `IGNORECASE`, `search`, ≤ `MAX_PATTERN`; else `InvalidQuery`), applied
   locally by `regex_matches()` to `_all_names()` (`servers(details=False, all_projects=True)`, 403 → own
   project), never Nova's DB-regex name filter. Capped at `MAX_REGEX_MATCHES` with a note.
+- `find(query, mode, deleted)` (`?deleted=1`, "Include deleted"): `_deleted()` lists Nova's deleted rows
+  (`servers(deleted_only=True, all_projects=True, ...)`): addresses via `address_filter()` (Nova's `ip`/`ip6`
+  regex over the info cache, anchored and escaped; Neutron has no ports left), names like `_by_name()`, regex
+  via an ID-and-name listing then `id=` per match. Rows come from the listing (`get_server` 404s) and every row
+  has `deleted`/`deleted_at` (`OS-SRV-USG:terminated_at`); a port whose device is a found deleted instance
+  merges into its row instead of the "no longer exists" note. 403 → `DELETED_FORBIDDEN` note, live results
+  kept. `sort_instances()` puts live before deleted, newest deleted first. Deleted rows get no instance-tool
+  or console link. The result cache key includes `deleted`; the CSV has `deleted_at`.
 - `/address/export.csv` (`to_csv()`, `CSV_COLUMNS`, formula-neutralising `_cell()`): header-only CSV when
   nothing matched, plain-text error for 400/502. The link has `download`, which `loading.js` skips.
   Instance IDs have the suite's copy buttons (`osviz/_copy.html`, `copy.js`).

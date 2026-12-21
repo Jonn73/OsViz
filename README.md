@@ -93,7 +93,7 @@ needs what the most demanding **enabled** tool needs.
 | Hypervisor usage | `admin` | Lists every server in every project, hypervisors, aggregates, Keystone projects and Placement inventories |
 | Resource Inventory | `admin` | Reads every Placement resource provider with its inventories and usages (admin-only in Placement's default policy), and Nova hypervisors for their state; each host's instance list needs Nova admin (all projects), and Glance read for image names |
 | Instance Network Visualisation | `reader`, or `admin` for every project | Reads the instance, its ports, networks, subnets, routers, security groups, floating IPs and volumes. A project `reader` only finds its own project's instances, and sees no hypervisor, L3 or DHCP agents, or port bindings (the nodes running routers and DHCP), which are admin-only. |
-| Instance Search | `admin` | Searches Neutron ports and floating IPs and Nova servers in every project; a project `reader` only finds its own project's instances. Owner (user) and project names come from Keystone and are left blank if it refuses. |
+| Instance Search | `admin` | Searches Neutron ports and floating IPs and Nova servers in every project; a project `reader` only finds its own project's instances. Owner (user) and project names come from Keystone and are left blank if it refuses. **Include deleted** needs `admin` (Nova lists deleted instances only to admins); without it a note says they weren't searched. |
 | Migration Status | `admin` | Listing migrations (`os-migrations`) is admin-only in Nova's default policy; instance names need reading servers in every project |
 | Log search | `admin` for host suggestions | Suggests hosts from Nova compute services, Neutron agents and Cinder services, which are admin-only by default. Without them the host box still works, with no suggestions. The logs themselves are read with OpenSearch's own [settings](#settings) (and [credentials](#opensearch-credentials), if it needs any). |
 | Provider Network Commands | `admin` | Lists Keystone projects (to choose from) and every Neutron network with its provider attributes (admin-only), subnet and RBAC policy, to modify a network already on the VLAN and warn about a name or prefix in use. Without them it still writes the commands to create one, with project IDs typed into the URL and no checks. It never creates anything; whoever runs the commands needs Neutron `admin` |
@@ -965,6 +965,18 @@ instance it belongs to:
   Nova's own name filter, whose regex dialect and case handling depend on
   Nova's database. At most 100 instances are listed, by name, with a note
   when more match. An invalid expression is reported as such.
+* **Include deleted**, the checkbox beside the search field, also searches
+  **deleted instances**. Nova keeps a deleted instance's record (name,
+  owner, project, addresses, deletion time) until an operator archives or
+  purges it (`nova-manage db archive_deleted_rows` / `purge`); after that
+  it can't be found here (try the [log search](#log-search)). Neutron
+  removes a deleted instance's ports, so an address is matched against the
+  addresses Nova recorded for it instead. Addresses are reused, so one
+  address can match several deleted instances as well as a live one. Deleted
+  instances are greyed out, marked **Deleted** with the time they were
+  deleted, listed after a live instance of the same name, newest first,
+  and not linked to the instance tool or console. It needs the `admin` role
+  and makes more Nova calls, so it is off by default.
 
 Each match is listed with its **instance ID** (a link to the
 [instance tool](#instance-network-visualisation) when that is enabled), **name**,
@@ -972,17 +984,18 @@ Each match is listed with its **instance ID** (a link to the
 it matched by. When the address or name isn't unique, every matching
 instance is listed. `GET /address/api/lookup?q=<address or name>` returns
 the same as JSON (404 when nothing matched); add `&mode=regex` for a name
-regex.
+regex and `&deleted=1` to include deleted instances (each row then has
+`deleted` and `deleted_at`).
 
 Each instance ID has a **copy** button (a clipboard icon) that puts the ID on
 the clipboard (it needs JavaScript, and the clipboard works best over HTTPS).
 The button of the ID you copied last stays highlighted in green, so you can
 see which one is on the clipboard (until you copy something else); it flashes
 red if copying failed.
-**Export to CSV**, below the results, downloads them (`/address/export.csv`, same `q` and `mode`)
+**Export to CSV**, below the results, downloads them (`/address/export.csv`, same `q`, `mode` and `deleted`)
 with the columns `instance_id`, `instance_name`, `owner`, `owner_id`,
-`project`, `project_id`, `status`, `addresses` (space-separated) and
-`matched_by`. Values starting with `=`, `+`, `-` or `@` get a leading `'` so
+`project`, `project_id`, `status`, `deleted_at` (empty for a live instance),
+`addresses` (space-separated) and `matched_by`. Values starting with `=`, `+`, `-` or `@` get a leading `'` so
 spreadsheets don't treat them as formulas.
 
 The export uses the result the page has just shown, so it downloads at once

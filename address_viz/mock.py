@@ -23,6 +23,9 @@ instances, so their links open there:
 * ``10.10.0.1``: a router interface, not an instance
 * regex mode: ``^app$`` or ``^(web|app)`` match the instances above (and
   ``.`` also the extra ``batch-*`` instances, which only regex mode finds)
+* with **Include deleted**: ``10.10.0.15`` and ``web-01`` also find an older,
+  deleted ``web-01`` that had the same address; ``10.50.0.7`` or ``legacy-db``
+  only a deleted instance; regex ``^batch`` also the deleted ``batch-00``
 """
 
 import time
@@ -49,6 +52,23 @@ INSTANCES.update({
         "id": f"b0b0b0b0-0000-4000-8000-00000000000{n}", "name": f"batch-{n:02d}", "status": "ACTIVE",
         "user_id": "u-0002", "project_id": _BATCH, "addresses": [f"10.40.0.{10 + n}"]}
     for n in range(1, 5)})
+for _inst in INSTANCES.values():
+    _inst.update(deleted=False, deleted_at=None)
+# Deleted instances Nova still keeps: found only with Include deleted, by name or recorded address.
+DELETED = {
+    "d0d0d0d0-0000-4000-8000-000000000001": {
+        "id": "d0d0d0d0-0000-4000-8000-000000000001", "name": "web-01", "status": "DELETED",
+        "user_id": "u-0002", "project_id": _WEB, "addresses": ["10.10.0.15"],
+        "deleted": True, "deleted_at": "2026-11-02T14:05:11.000000"},
+    "d0d0d0d0-0000-4000-8000-000000000002": {
+        "id": "d0d0d0d0-0000-4000-8000-000000000002", "name": "legacy-db", "status": "DELETED",
+        "user_id": "u-0001", "project_id": _BATCH, "addresses": ["10.50.0.7"],
+        "deleted": True, "deleted_at": "2026-06-18T09:41:57.000000"},
+    "d0d0d0d0-0000-4000-8000-000000000003": {
+        "id": "d0d0d0d0-0000-4000-8000-000000000003", "name": "batch-00", "status": "DELETED",
+        "user_id": "u-0002", "project_id": _BATCH, "addresses": ["10.40.0.10"],
+        "deleted": True, "deleted_at": "2026-12-01T23:12:40.000000"},
+}
 FIXED = {"10.10.0.15": [_WEB01], "10.30.0.21": [_WEB01], "fd00:10::15": [_WEB01], "10.20.0.8": [_APP_A, _APP_B]}
 FLOATING = {"203.0.113.40": _WEB01}
 OTHER_PORTS = {"10.10.0.1": ("r0r0r0r0-0000-4000-8000-000000000001", "network:router_interface")}
@@ -59,7 +79,7 @@ class MockBackend:
     def reset(self):
         pass
 
-    def find(self, query, mode="address"):
+    def find(self, query, mode="address", deleted=False):
         time.sleep(mock_delay())
         if mode not in MODES:
             raise InvalidQuery(f"Unknown search mode {mode!r}.")
@@ -94,10 +114,31 @@ class MockBackend:
             for sid, inst in INSTANCES.items():
                 if inst["name"].lower() in names and "name" not in matches.get(sid, []):
                     matches.setdefault(sid, []).append("name")
+        if deleted:
+            self._deleted(kind, value, result, matches)
         for sid, reasons in matches.items():
-            inst = INSTANCES[sid]
+            inst = INSTANCES.get(sid) or DELETED[sid]
             result["instances"].append({**inst, "user_name": USERS.get(inst["user_id"]),
                                         "project_name": PROJECTS.get(inst["project_id"]),
                                         "matched_by": reasons})
         result["instances"] = sort_instances(result["instances"])
         return result
+
+    @staticmethod
+    def _deleted(kind, value, result, matches):
+        if kind == "regex":
+            rx = compile_pattern(value)
+            notes = []
+            for sid, _name in regex_matches(rx, [(sid, i["name"]) for sid, i in DELETED.items()], notes):
+                matches.setdefault(sid, []).append("name regex")
+            result["notes"].extend(n.replace("instances match", "deleted instances match") for n in notes)
+            return
+        for address in result["addresses"]:
+            for sid, inst in DELETED.items():
+                if address in inst["addresses"]:
+                    matches.setdefault(sid, []).append(f"recorded address {address}")
+        if kind == "dns":
+            names = [n.lower() for n in name_candidates(value)]
+            for sid, inst in DELETED.items():
+                if inst["name"].lower() in names:
+                    matches.setdefault(sid, []).append("name")
