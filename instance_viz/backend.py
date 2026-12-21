@@ -24,6 +24,7 @@ and ``topology()`` the whole picture for one of them::
         "project": {"id", "name"},
         "image": {"id", "name"} | None,
         "hypervisor": {...} | None,            # Nova hypervisor (admin only)
+        "baremetal": {"node", "inventory"} | None,  # the Ironic node, when on bare metal
         "aggregates": ["name", ...],           # host aggregates of its compute host
         "ports": [{..., "floating_ips": [...]}],
         "networks": [{..., "subnets": [...], "dhcp_ports": [...], "dhcp_agents": [...] | None}],
@@ -44,6 +45,7 @@ import logging
 import re
 
 from osviz.client import Backend, to_plain
+from osviz.ironic import node_of
 
 log = logging.getLogger(__name__)
 
@@ -137,6 +139,7 @@ class InstanceBackend(Backend):
             "project_name": self.project_name(pid, projects),
             "created": server.get("created"),
             "hypervisor": server.get("OS-EXT-SRV-ATTR:hypervisor_hostname"),
+            "baremetal_node": node_of(server),
             "addresses": sorted(a.get("addr") for net in (server.get("addresses") or {}).values()
                                 for a in net if a.get("addr")),
         }
@@ -181,6 +184,7 @@ class InstanceBackend(Backend):
             result["project"] = {"id": pid, "name": self.project_name(pid, {})}
             result["image"] = self._image(server, optional)
             result["hypervisor"], result["aggregates"] = self._hypervisor(server, optional)
+            result["baremetal"] = self._baremetal(server, result["hypervisor"], optional)
 
             ports = [to_plain(p) for p in net.ports(device_id=server_id)]
             ports.sort(key=lambda p: (p.get("network_id") or "", p.get("id")))
@@ -257,6 +261,27 @@ class InstanceBackend(Backend):
                 "Host aggregates",
                 lambda: sorted(a.name for a in compute.aggregates() if host in (a.hosts or [])), [])
         return hypervisor, aggregates
+
+    def _baremetal(self, server, hypervisor, optional):
+        """``{"node", "inventory"}`` for an instance on an Ironic node, else None.
+
+        The inventory (the machine's make, model and serial number from inspection) is
+        optional and often absent, so its failure is not a warning.
+        """
+        from baremetal_viz.backend import sanitise
+
+        node_id = node_of(server, (hypervisor or {}).get("hypervisor_type"))
+        if not node_id:
+            return None
+        bm = self.conn.baremetal
+        node = optional("Bare metal node (Ironic)", lambda: sanitise(to_plain(bm.get_node(node_id))))
+        inventory = None
+        if node:
+            try:
+                inventory = sanitise((bm.get_node_inventory(node_id) or {}).get("inventory")) or None
+            except Exception as exc:  # noqa: BLE001 - not inspected, or an older Ironic
+                log.info("No inventory for node %s: %s", node_id, exc)
+        return {"node": node or {"uuid": node_id}, "inventory": inventory}
 
     def _network(self, network_id, optional):
         net = self.conn.network

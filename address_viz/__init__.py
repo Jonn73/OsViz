@@ -51,7 +51,8 @@ log = logging.getLogger(__name__)
 
 CSV_COLUMNS = (("instance_id", "id"), ("instance_name", "name"), ("owner", "user_name"), ("owner_id", "user_id"),
                ("project", "project_name"), ("project_id", "project_id"), ("status", "status"),
-               ("deleted_at", "deleted_at"), ("addresses", "addresses"), ("matched_by", "matched_by"))
+               ("deleted_at", "deleted_at"), ("baremetal_node", "baremetal_node"), ("addresses", "addresses"),
+               ("matched_by", "matched_by"))
 
 
 def _cell(value):

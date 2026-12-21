@@ -186,6 +186,8 @@ def create_app(backends=None, mock=None, tools=None, console=None):
         app.register_blueprint(console_mod.blueprint(console), url_prefix="/console")
     # A Jinja global, not only a context variable, so macros imported without context see it.
     app.jinja_env.globals["osviz_console"] = console is not None
+    # Bare metal icons beside instances on Ironic nodes (osviz/_baremetal.html), when that tool is on.
+    app.jinja_env.globals["osviz_baremetal"] = any(t.slug == "baremetal" for t in enabled)
     app.jinja_env.globals["osviz_data_age"] = data_age
     app.jinja_env.globals["osviz_refresh_url"] = refresh_url
 

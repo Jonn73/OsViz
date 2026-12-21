@@ -27,8 +27,8 @@ import importlib
 from typing import Callable
 
 # Order is the order on the portal page and in the navigation bar.
-TOOL_MODULES = ("octavia_viz", "aggregate_viz", "flavor_viz", "usage_viz", "resource_viz", "instance_viz", "address_viz", "logs_viz", "migration_viz",
-                "network_viz")
+TOOL_MODULES = ("octavia_viz", "aggregate_viz", "flavor_viz", "usage_viz", "resource_viz", "instance_viz", "address_viz",
+                "baremetal_viz", "logs_viz", "migration_viz", "network_viz")
 
 
 @dataclasses.dataclass(frozen=True)

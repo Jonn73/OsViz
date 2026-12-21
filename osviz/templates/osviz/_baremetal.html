@@ -1,0 +1,22 @@
+{#
+  SPDX-License-Identifier: GPL-3.0-or-later
+  This file is part of OpenStack Visualiser (osviz).
+
+  osviz is free software: you can redistribute it and/or modify it under the terms of the
+  GNU General Public License as published by the Free Software Foundation, either version 3
+  of the License, or (at your option) any later version.
+
+  osviz is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without
+  even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+  GNU General Public License for more details. You should have received a copy of it in the
+  LICENSE file; if not, see <https://www.gnu.org/licenses/>.
+-#}
+{# A bare metal icon for an instance on an Ironic node (or the node itself): links to the node's
+   card in the bare metal tool (/baremetal/node/<node>). Renders nothing when that tool isn't
+   enabled (the osviz_baremetal Jinja global) or there is no node, so it is safe to use in any
+   template, imported with or without context. osviz.ironic.node_of() finds the node. #}
+{% macro baremetal_link(node_id, name=None) -%}
+{% if osviz_baremetal and node_id %}<a class="baremetal-link" href="{{ url_for('baremetal.node', node_id=node_id) }}"
+   data-loading="Reading the bare metal node from Ironic…" title="Bare metal node{% if name %} of {{ name }}{% endif %}: hardware and BMC"
+   aria-label="Bare metal node{% if name %} of {{ name }}{% endif %}">{% include "osviz/_baremetal_icon.html" %}</a>{% endif %}
+{%- endmacro %}

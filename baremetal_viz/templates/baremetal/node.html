@@ -1,0 +1,222 @@
+{#
+  SPDX-License-Identifier: GPL-3.0-or-later
+  This file is part of OpenStack Visualiser (osviz).
+
+  osviz is free software: you can redistribute it and/or modify it under the terms of the
+  GNU General Public License as published by the Free Software Foundation, either version 3
+  of the License, or (at your option) any later version.
+
+  osviz is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without
+  even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+  GNU General Public License for more details. You should have received a copy of it in the
+  LICENSE file; if not, see <https://www.gnu.org/licenses/>.
+-#}
+{% from "osviz/_copy.html" import copy_button, cli_lines %}
+{% from "osviz/_console.html" import console_link %}
+{% set instance_tool = osviz_tools | selectattr("slug", "equalto", "instance") | list %}
+{% macro kv(rows) -%}
+<table class="kv">
+  {% for r in rows %}<tr><th>{{ r.key }}</th><td>{% if r.copy_text %}{{ copy_button(r.copy_text) }}{% endif %}{% if r.pre %}<pre>{{ r.value }}</pre>{% else %}{{ r.value }}{% endif %}</td></tr>{% endfor %}
+</table>
+{%- endmacro %}
+{% macro dash(v) %}{{ v if v not in (none, "") else "—" }}{% endmacro %}
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <link rel="icon" type="image/svg+xml" href="{{ url_for('static', filename='logo.svg') }}">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{ view.name if view else node_id }} · Bare Metal · OpenStack Visualiser</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='osviz.css') }}">
+  <link rel="stylesheet" href="{{ url_for('baremetal.static', filename='baremetal.css') }}">
+  <script>document.documentElement.classList.add("js");</script>
+</head>
+<body>
+  {% include "osviz/_nav.html" %}
+  {% set query = "" %}
+  {% include "baremetal/_search.html" %}
+
+  <main>
+    {% if error %}<div class="alert">{{ error }}</div>{% endif %}
+    {% if view %}
+    {% set v = view %}
+    <article class="card st-{{ v.status }}" aria-labelledby="node-title">
+      <header class="card-head">
+        <div>
+          <div class="card-kind">Bare metal node</div>
+          <h2 id="node-title">{{ v.name }}</h2>
+          <div class="mono muted small">{{ copy_button(v.uuid, "node UUID") }}{{ v.uuid }}</div>
+        </div>
+        <span class="badges">{% for b in v.badges %}<span class="badge b-{{ b.status }}">{{ b.text }}</span>{% endfor %}</span>
+      </header>
+
+      {% if v.last_error %}<div class="alert"><strong>Last error:</strong> {{ v.last_error }}</div>{% endif %}
+      {% if v.maintenance_reason %}<div class="alert alert-warn"><strong>Maintenance:</strong> {{ v.maintenance_reason }}</div>{% endif %}
+      {% for w in v.warnings %}<div class="alert alert-soft">{{ w }}</div>{% endfor %}
+      {% for n in v.notes %}<div class="alert alert-soft note">{{ n }}</div>{% endfor %}
+
+      <div class="hero">
+        <section class="panel hardware" aria-labelledby="hw-title">
+          <h3 id="hw-title">Hardware</h3>
+          <p class="hw-title">{{ v.hardware.title or "Unidentified hardware" }}</p>
+          {% set serial = v.hardware.rows | selectattr("key", "equalto", "serial number") | list %}
+          {% if serial %}<p class="hw-serial">Serial {{ copy_button(serial[0].value, "serial number") }}<span class="mono">{{ serial[0].value }}</span></p>{% endif %}
+          {{ kv(v.hardware.rows | rejectattr("key", "in", ["manufacturer", "model", "serial number"]) | list) }}
+          <p class="source">From {{ v.hardware.source }}{% if v.inventory_source %} ({{ "Ironic" if v.inventory_source == "ironic" else "ironic-inspector" }}){% endif %}.</p>
+        </section>
+
+        <section class="panel bmc" aria-labelledby="bmc-title">
+          <h3 id="bmc-title">Management controller (BMC)</h3>
+          {% if v.bmc %}
+            <p class="bmc-address">{{ v.bmc.protocol }}
+              <span class="mono">{{ copy_button(v.bmc.host, "BMC address") }}{{ v.bmc.host }}</span></p>
+            {% if v.bmc.web_url %}
+            <p><a class="button" href="{{ v.bmc.web_url }}" target="_blank" rel="noopener noreferrer" data-no-loading>Open the BMC web interface ↗</a>
+              <span class="muted small mono">{{ v.bmc.web_url }}</span></p>
+            {% endif %}
+            {% if v.bmc.mismatch %}<div class="alert alert-warn">{{ v.bmc.mismatch }}</div>{% endif %}
+            {{ kv(v.bmc_rows) }}
+            {% if v.bmc.commands %}
+            <div class="cli">
+              <div class="cli-title">Reach the BMC directly (replace &lt;password&gt;; Ironic never reveals it)</div>
+              {% for c in v.bmc.commands %}<div class="cli-line">{{ copy_button(c, "command") }}<code>{{ c }}</code></div>{% endfor %}
+            </div>
+            {% endif %}
+          {% else %}
+            <p class="empty">Ironic has no BMC address for this node (no <code>*_address</code> in its driver_info), and no
+              inspection reported one.</p>
+          {% endif %}
+        </section>
+      </div>
+
+      <section class="panel" aria-labelledby="inst-title">
+        <h3 id="inst-title">Instance</h3>
+        {% if v.instance %}
+          {% set i = v.instance %}
+          <p class="instance-line">
+            {% if instance_tool %}<a href="{{ url_for('instance.index', q=i.id) }}" data-loading="Querying Nova, Neutron and Cinder for {{ i.name or i.id }}…"><strong>{{ i.name or i.id }}</strong></a>
+            {% else %}<strong>{{ i.name or i.id }}</strong>{% endif %}
+            {% if i.status %}<span class="badge b-{{ 'ok' if i.status == 'ACTIVE' else 'info' }}">{{ i.status }}</span>{% endif %}
+          </p>
+          <table class="kv">
+            <tr><th>instance ID</th><td>{{ copy_button(i.id, "instance ID") }}{{ console_link(i.id, i.name) }}<span class="mono">{{ i.id }}</span></td></tr>
+            {% if i.project_id %}<tr><th>project</th><td>{{ i.project_name or "—" }} <span class="mono muted small">{{ i.project_id }}</span></td></tr>{% endif %}
+            {% if i.flavor %}<tr><th>flavor</th><td>{{ i.flavor }}</td></tr>{% endif %}
+            {% if i.addresses %}<tr><th>addresses</th><td class="mono">{{ i.addresses | join(", ") }}</td></tr>{% endif %}
+          </table>
+          {% if v.instance_info %}<div class="section-title">Deployment (instance_info)</div>{{ kv(v.instance_info) }}{% endif %}
+        {% else %}
+          <p class="empty">No instance is deployed on this node.</p>
+        {% endif %}
+      </section>
+
+      <div class="panels">
+        <section class="panel"><h3>State</h3>{{ kv(v.state) }}</section>
+        <section class="panel"><h3>Identity and scheduling</h3>{{ kv(v.identity) }}</section>
+        <section class="panel"><h3>Conductor</h3>{% if v.conductor %}{{ kv(v.conductor) }}{% else %}<p class="empty">No conductor.</p>{% endif %}</section>
+        <section class="panel"><h3>Driver and interfaces</h3>{{ kv(v.interfaces) }}</section>
+      </div>
+
+      <section class="panel" aria-labelledby="net-title">
+        <h3 id="net-title">Network ports and cabling</h3>
+        {% if v.ports %}
+        <div class="table-scroll"><table class="grid">
+          <thead><tr><th>MAC</th><th>PXE</th><th>Physical network</th><th>Switch</th><th>Switch port</th><th>Port group</th><th>Neutron port (VIF)</th><th>Network</th><th>IPs</th></tr></thead>
+          <tbody>{% for p in v.ports %}
+            <tr>
+              <td class="mono nowrap">{{ copy_button(p.mac, "MAC address") }}{{ p.mac }}</td>
+              <td>{{ "yes" if p.pxe else "no" }}</td>
+              <td>{{ dash(p.physnet) }}</td>
+              <td>{{ dash(p.switch) }}{% if p.switch_id and p.switch_id != p.switch %}<div class="mono muted small">{{ p.switch_id }}</div>{% endif %}</td>
+              <td class="mono">{{ dash(p.switch_port) }}</td>
+              <td>{{ dash(p.group) }}</td>
+              <td class="mono small">{% if p.vif %}{{ copy_button(p.vif, "port ID") }}{{ p.vif }}{% if p.vif_status %} <span class="muted">{{ p.vif_status }}</span>{% endif %}{% else %}—{% endif %}</td>
+              <td>{{ dash(p.network) }}</td>
+              <td class="mono">{{ dash(p.ips) }}</td>
+            </tr>{% endfor %}
+          </tbody>
+        </table></div>
+        {% else %}<p class="empty">No Ironic ports.</p>{% endif %}
+        {% if v.port_groups %}
+        <div class="section-title">Port groups (bonds)</div>
+        <div class="table-scroll"><table class="grid">
+          <thead><tr><th>Name</th><th>MAC</th><th>Mode</th><th>Standalone ports</th><th>Properties</th><th>VIF</th></tr></thead>
+          <tbody>{% for g in v.port_groups %}
+            <tr><td>{{ dash(g.name) }}<div class="mono muted small">{{ g.uuid }}</div></td><td class="mono">{{ dash(g.mac) }}</td>
+              <td>{{ dash(g.mode) }}</td><td>{{ dash(g.standalone) }}</td>
+              <td class="mono small">{{ g.properties | tojson if g.properties else "—" }}</td><td class="mono small">{{ dash(g.vif) }}</td></tr>{% endfor %}
+          </tbody>
+        </table></div>
+        {% endif %}
+      </section>
+
+      {% if v.hardware.nics %}
+      <section class="panel"><h3>NICs (inspection)</h3>
+        <div class="table-scroll"><table class="grid">
+          <thead><tr><th>Name</th><th>MAC</th><th>IP at inspection</th><th>Speed</th><th>Hardware</th><th>Driver</th><th>Switch (LLDP)</th><th>Switch port</th><th>Ironic port</th></tr></thead>
+          <tbody>{% for n in v.hardware.nics %}
+            <tr><td class="mono">{{ dash(n.name) }}</td><td class="mono nowrap">{{ dash(n.mac) }}</td><td class="mono">{{ dash(n.ip) }}</td>
+              <td class="nowrap">{{ dash(n.speed) }}</td><td>{{ dash(n.hardware) }}</td><td>{{ dash(n.driver) }}</td>
+              <td>{{ dash(n.switch) }}</td><td class="mono">{{ dash(n.switch_port) }}</td>
+              <td>{% if n.ironic_port %}yes{% if n.pxe %} (PXE){% endif %}{% else %}<span class="muted">no</span>{% endif %}</td></tr>{% endfor %}
+          </tbody>
+        </table></div>
+      </section>
+      {% endif %}
+
+      {% if v.hardware.disks %}
+      <section class="panel"><h3>Disks (inspection)</h3>
+        <div class="table-scroll"><table class="grid">
+          <thead><tr><th>Device</th><th>Model</th><th>Size</th><th>Type</th><th>Serial</th><th>WWN</th><th>HCTL</th></tr></thead>
+          <tbody>{% for d in v.hardware.disks %}
+            <tr><td class="mono">{{ dash(d.name) }}{% if d.by_path %}<div class="muted small">{{ d.by_path }}</div>{% endif %}</td><td>{{ dash(d.model) }}</td>
+              <td class="nowrap">{{ dash(d.size) }}</td><td>{{ dash(d.type) }}</td>
+              <td class="mono">{% if d.serial %}{{ copy_button(d.serial, "disk serial") }}{{ d.serial }}{% else %}—{% endif %}</td>
+              <td class="mono">{{ dash(d.wwn) }}</td><td class="mono">{{ dash(d.hctl) }}</td></tr>{% endfor %}
+          </tbody>
+        </table></div>
+      </section>
+      {% endif %}
+
+      <div class="panels">
+        {% if v.hardware.properties %}<section class="panel"><h3>Properties (scheduling)</h3>{{ kv(v.hardware.properties) }}</section>{% endif %}
+        {% if v.firmware %}
+        <section class="panel"><h3>Firmware</h3>
+          <table class="grid"><thead><tr><th>Component</th><th>Current</th><th>Initial</th><th>Last flashed</th><th>Updated</th></tr></thead>
+            <tbody>{% for f in v.firmware %}<tr><td>{{ dash(f.component) }}</td><td class="mono">{{ dash(f.current_version) }}</td><td class="mono">{{ dash(f.initial_version) }}</td>
+              <td class="mono">{{ dash(f.last_version_flashed) }}</td><td class="small">{{ dash(f.updated_at) }}</td></tr>{% endfor %}</tbody></table>
+        </section>
+        {% endif %}
+      </div>
+
+      {% if v.bios %}
+      <details class="panel raw">
+        <summary>BIOS settings ({{ v.bios|length }})</summary>
+        <table class="grid"><thead><tr><th>Setting</th><th>Value</th><th>Type</th><th>Read-only</th></tr></thead>
+          <tbody>{% for b in v.bios | sort(attribute="name") %}<tr><td class="mono">{{ b.name }}</td><td class="mono">{{ dash(b.value) }}</td>
+            <td>{{ dash(b.attribute_type) }}</td><td>{{ dash(b.read_only) }}</td></tr>{% endfor %}</tbody></table>
+      </details>
+      {% endif %}
+
+      {% if v.volume_connectors or v.volume_targets %}
+      <section class="panel"><h3>Storage (boot from volume)</h3>
+        {% for c in v.volume_connectors %}<div class="mono small">connector {{ c.type }} {{ c.connector_id }}</div>{% endfor %}
+        {% for t in v.volume_targets %}<div class="mono small">target {{ t.volume_type }} volume {{ t.volume_id }} boot index {{ t.boot_index }}</div>{% endfor %}
+      </section>
+      {% endif %}
+
+      <section class="panel">{{ cli_lines(v.commands) }}</section>
+
+      {% for title, rows in v.raw %}
+      <details class="panel raw"><summary>{{ title }} ({{ rows|length }})</summary>{{ kv(rows) }}</details>
+      {% endfor %}
+      {% for p in v.ports %}
+      <details class="panel raw"><summary>Port {{ p.mac }}: all fields ({{ p.raw|length }})</summary>{{ kv(p.raw) }}</details>
+      {% endfor %}
+    </article>
+    {% endif %}
+  </main>
+  <p id="copy-status" class="visually-hidden" aria-live="polite"></p>
+  <script src="{{ url_for('static', filename='copy.js') }}" defer></script>
+</body>
+</html>

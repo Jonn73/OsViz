@@ -13,6 +13,7 @@
 -#}
 {% from "osviz/_copy.html" import copy_button %}
 {% from "osviz/_console.html" import console_link %}
+{% from "osviz/_baremetal.html" import baremetal_link %}
 <!doctype html>
 <html lang="en">
 <head>
@@ -86,7 +87,7 @@
               {% for i in result.instances %}
               <tr{% if i.deleted %} class="deleted"{% endif %}>
                 <td class="mono nowrap">
-                  {{ copy_button(i.id, "instance ID") }}{% if not i.deleted %}{{ console_link(i.id, i.name) }}{% endif %}
+                  {{ copy_button(i.id, "instance ID") }}{% if not i.deleted %}{{ console_link(i.id, i.name) }}{% endif %}{{ baremetal_link(i.baremetal_node, i.name) }}
                   {% if instance_tool and not i.deleted %}<a href="{{ url_for('instance.index', q=i.id) }}"
                      data-loading="Querying Nova, Neutron and Cinder for {{ i.name or i.id }}…">{{ i.id }}</a>
                   {% else %}{{ i.id }}{% endif %}

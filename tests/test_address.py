@@ -144,7 +144,7 @@ def test_fixed_ip_maps_to_instance_with_owner_and_project():
     assert r["instances"] == [{
         "id": "s1", "name": "web", "status": "ACTIVE", "user_id": "u1", "user_name": "alice",
         "project_id": "proj1", "project_name": "web-team", "addresses": ["10.0.0.5"],
-        "matched_by": ["fixed IP 10.0.0.5"], "deleted": False, "deleted_at": None}]
+        "matched_by": ["fixed IP 10.0.0.5"], "deleted": False, "deleted_at": None, "baremetal_node": None}]
     assert conn.name_queries == []  # no name search for an IP
 
 

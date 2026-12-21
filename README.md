@@ -14,6 +14,7 @@ application credential. A portal page at `/` links to each tool:
 | `/resources/`  | [Resource Inventory](#resource-inventory): the Placement inventory of every hypervisor in a grid sorted by name, with a filter |
 | `/instance/`   | [Instance Network Visualisation](#instance-network-visualisation): look up an instance by ID or name and draw its networks, routers, security groups, volumes and hypervisor |
 | `/address/`    | [Instance Search](#instance-search): find the instance(s) behind an IP address or host name, or whose names match a regular expression, with owner and project |
+| `/baremetal/`  | [Bare Metal](#bare-metal): every Ironic node, and a card per node with the real hardware, its BMC (with a link to its web interface), state, instance and switch cabling |
 | `/migrations/` | [Migration Status](#migration-status): the last 24 hours of migrations, refreshing every 30 seconds |
 | `/networks/`   | [Provider Network Commands](#provider-network-commands): write the `openstack` commands that create a VLAN provider network, its subnet and RBAC sharing with chosen projects (nothing is created) |
 | `/logs/`       | [Log search](#log-search): search the cloud's logs in OpenSearch by hypervisor or control node, program, regular expression and time range |
@@ -37,7 +38,7 @@ Contents:
   [Aggregate Capacity](#aggregate-capacity), [Flavours](#flavours), [Hypervisor usage](#hypervisor-usage),
   [Resource Inventory](#resource-inventory),
   [Instance Network Visualisation](#instance-network-visualisation), [Instance Search](#instance-search),
-  [Log search](#log-search),
+  [Bare Metal](#bare-metal), [Log search](#log-search),
   [Migration Status](#migration-status),
   [Provider Network Commands](#provider-network-commands), and the
   [instance console](#instance-console) they all link to
@@ -63,7 +64,8 @@ Open http://127.0.0.1:5000/ and try
 http://127.0.0.1:5000/octavia/?q=203.0.113.25 and
 http://127.0.0.1:5000/instance/?q=web-01 (or `?q=app`, a name two demo
 instances share), http://127.0.0.1:5000/address/?q=203.0.113.40 (or `?q=10.20.0.8`,
-an address two demo instances have), http://127.0.0.1:5000/logs/?host=ctl-01&program=nova*&q=No+valid+host
+an address two demo instances have), http://127.0.0.1:5000/baremetal/node/bm-node-01,
+http://127.0.0.1:5000/logs/?host=ctl-01&program=nova*&q=No+valid+host
 and http://127.0.0.1:5000/migrations/.
 
 To point a local run at a real cloud, use any openstacksdk configuration,
@@ -94,6 +96,7 @@ needs what the most demanding **enabled** tool needs.
 | Resource Inventory | `admin` | Reads every Placement resource provider with its inventories and usages (admin-only in Placement's default policy), and Nova hypervisors for their state; each host's instance list needs Nova admin (all projects), and Glance read for image names |
 | Instance Network Visualisation | `reader`, or `admin` for every project | Reads the instance, its ports, networks, subnets, routers, security groups, floating IPs and volumes. A project `reader` only finds its own project's instances, and sees no hypervisor, L3 or DHCP agents, or port bindings (the nodes running routers and DHCP), which are admin-only. |
 | Instance Search | `admin` | Searches Neutron ports and floating IPs and Nova servers in every project; a project `reader` only finds its own project's instances. Owner (user) and project names come from Keystone and are left blank if it refuses. **Include deleted** needs `admin` (Nova lists deleted instances only to admins); without it a note says they weren't searched. |
+| Bare Metal | `admin` | Ironic shows nodes to admins. With Ironic's newer secure-RBAC policy, a project-scoped `admin` may see only the nodes its project owns or leases, so seeing every node may need a system-scoped reader or the legacy policy. Inspection data from ironic-inspector needs its admin. The instance on a node, its Neutron ports and project name come from Nova, Neutron and Keystone. The instance tool also reads an instance's Ironic node (a warning if refused). |
 | Migration Status | `admin` | Listing migrations (`os-migrations`) is admin-only in Nova's default policy; instance names need reading servers in every project |
 | Log search | `admin` for host suggestions | Suggests hosts from Nova compute services, Neutron agents and Cinder services, which are admin-only by default. Without them the host box still works, with no suggestions. The logs themselves are read with OpenSearch's own [settings](#settings) (and [credentials](#opensearch-credentials), if it needs any). |
 | Provider Network Commands | `admin` | Lists Keystone projects (to choose from) and every Neutron network with its provider attributes (admin-only), subnet and RBAC policy, to modify a network already on the VLAN and warn about a name or prefix in use. Without them it still writes the commands to create one, with project IDs typed into the URL and no checks. It never creates anything; whoever runs the commands needs Neutron `admin` |
@@ -420,7 +423,7 @@ These are the steps the installer automates:
 ```bash
 sudo useradd --system --home-dir /opt/osviz --shell /usr/sbin/nologin osviz
 sudo mkdir -p /opt/osviz /etc/osviz
-sudo cp -r wsgi.py osviz octavia_viz aggregate_viz usage_viz instance_viz address_viz logs_viz migration_viz requirements.txt /opt/osviz/
+sudo cp -r wsgi.py osviz octavia_viz aggregate_viz usage_viz instance_viz address_viz baremetal_viz logs_viz migration_viz requirements.txt /opt/osviz/
 sudo python3 -m venv /opt/osviz/venv
 sudo /opt/osviz/venv/bin/pip install -r /opt/osviz/requirements.txt
 
@@ -438,7 +441,7 @@ sudo ln -s /etc/nginx/sites-available/osviz /etc/nginx/sites-enabled/
 sudo nginx -t && sudo systemctl reload nginx
 
 curl -sk https://localhost/healthz -H 'Host: osviz.example.com'
-# {"status":"ok","tools":["octavia","aggregates","usage","instance","address","logs","migrations"]}
+# {"status":"ok","tools":["octavia","aggregates","usage","instance","address","baremetal","logs","migrations"]}
 ```
 
 Copy `osviz` and **every package listed in `TOOL_MODULES`**
@@ -1004,6 +1007,79 @@ minutes (`OSVIZ_SEARCH_CACHE_MINUTES`; `0` turns this off) in
 `instance-search/` under the cache directory, which all gunicorn workers
 share. After that, or for a search the page hasn't run, the export searches
 afresh. The page itself always searches afresh.
+
+## Bare Metal
+
+Served at `/baremetal/`. It lists every **Ironic node** (name and UUID,
+provision and power state, maintenance, the instance on it, the BMC with a
+link to its web interface, resource class, vendor, conductor and driver),
+with totals by provision state. The search box finds a node by its **name
+or UUID**, the **UUID of the instance** on it, a **MAC address** of one of
+its ports (any common spelling) or its **BMC address**; one match opens its
+card at once.
+
+Each node has a **card** (`/baremetal/node/<UUID or name>`):
+
+* **Hardware**: what the machine really is: manufacturer and model, serial
+  number (with a copy button), SKU, firmware (BIOS) version, CPU model and
+  count, memory, disks, NICs, boot mode and PXE interface. It comes from
+  the hardware **inventory** collected when the node was inspected:
+  Ironic's own store (Ironic 2023.1 or later, `openstack baremetal node
+  inventory save`), else ironic-inspector's data. A node that was never
+  inspected only has its scheduling properties (CPUs, memory, root disk,
+  vendor), and a note says so.
+* **Management controller (BMC)**, derived from the node's `driver_info`:
+  the first of `ipmi_address`, `redfish_address`, `drac_address`,
+  `ilo_address`, `irmc_address`, `xclarity_address`, `ibmc_address` and
+  `snmp_address` that is set gives the protocol and address, with its port
+  and username. **Open the BMC web interface** links to `https://<address>/`
+  (a Redfish address keeps its own scheme and port). Beside it are
+  `ipmitool` commands (power status, `fru print`, `mc info`, `lan print`,
+  the event log and Serial-over-LAN) or Redfish `curl` commands, with
+  copy buttons and `<password>` in place of the password, which Ironic
+  never reveals. The BMC address and MAC the inspection reported are shown
+  too, with a warning when they differ from what Ironic manages. When
+  `driver_info` has no address, the inspected one is used.
+* **Instance**: the instance deployed on the node (linked to the
+  [instance tool](#instance-network-visualisation), with its console icon),
+  project, flavor and addresses, and what Ironic deployed (`instance_info`).
+* **State**, **identity and scheduling** (resource class, traits, owner and
+  lessee, conductor group, chassis), **conductor** (alive or not) and the
+  **driver** with every hardware interface.
+* **Network ports and cabling**: each Ironic port's MAC, PXE, physical
+  network, the **switch and switch port** it is cabled to
+  (`local_link_connection`), its port group (bond) and the Neutron port
+  bound to it with network and IPs. The inspected NICs show their speed,
+  hardware and the switch ports LLDP reported.
+* Disks (model, size, SSD or HDD, serial, WWN), firmware components and
+  BIOS settings, when Ironic has them.
+* The `openstack baremetal ...` commands that show the same, and every raw
+  field (node, `driver_info`, `driver_internal_info`, `instance_info`,
+  properties, `extra`, the inventory and each port).
+
+Passwords, keys, tokens, SNMP communities and the instance's config drive
+(its user data) are never shown: Ironic masks its own password fields as
+`******`, and the tool hides any other field that looks like a secret.
+
+**Links from the other tools.** Nova's Ironic driver names each node's
+hypervisor after the node's UUID, so wherever a tool shows an instance that
+runs on bare metal, a **bare metal icon** (a server chassis) beside its ID
+opens the node's card: Instance Search (deleted instances too: the node
+they ran on), the instance tool (its header and list, and its hypervisor
+card, which becomes a **Bare metal node** card with the machine's model,
+serial number and BMC), Octavia members, and the instances of Ironic
+hypervisors in Aggregate Capacity, Hypervisor usage and Resource Inventory.
+`/baremetal/instance/<instance UUID>` redirects to the card of the node
+running that instance. The icons appear only when this tool is enabled.
+
+`GET /baremetal/api/nodes` (add `?q=` to search) and
+`GET /baremetal/api/node/<UUID or name>` return the same as JSON, the node
+with the derived `bmc`.
+
+In demo mode, `bm-node-01` runs the instance `bm-db-01`
+(http://127.0.0.1:5000/instance/?q=bm-db-01), `bm-node-02` is managed over
+Redfish, and `bm-node-03` is in maintenance after a failed clean and was
+never inspected.
 
 ## Log search
 

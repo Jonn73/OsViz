@@ -163,15 +163,16 @@ html.js .copy { display: inline-flex; }
   border-color: var(--bad); }
 .kv .copy { margin-right: 4px; }
 
-/* Console icons (osviz/_console.html, console.js): a link, so shown without JavaScript too. */
-.console-link {
+/* Console icons (osviz/_console.html, console.js) and bare metal icons (osviz/_baremetal.html):
+   links, so shown without JavaScript too. */
+.console-link, .baremetal-link {
   display: inline-flex; align-items: center; margin-right: 6px; padding: 3px 5px; border-radius: 5px;
   vertical-align: -3px; line-height: 1; color: var(--muted); border: 1px solid transparent;
 }
-.console-link .icon { display: block; }
-.console-link:hover { color: var(--accent); border-color: var(--border); }
-.console-link:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
-.kv .console-link { margin-right: 4px; }
+.console-link .icon, .baremetal-link .icon { display: block; }
+.console-link:hover, .baremetal-link:hover { color: var(--accent); border-color: var(--border); }
+.console-link:focus-visible, .baremetal-link:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.kv .console-link, .kv .baremetal-link { margin-right: 4px; }
 
 /* The openstack commands that show a pane's details (cli_lines in osviz/_copy.html). */
 .cli { margin: 8px 0 10px; }

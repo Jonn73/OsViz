@@ -19,6 +19,7 @@ buttons.
 
 from osviz import display
 from osviz.display import cli, fmt, identifier
+from osviz.ironic import node_of
 
 OPERATING_CLASS = {
     "ONLINE": "ok",
@@ -139,7 +140,8 @@ def instance_summary(server):
         text, pre = fmt(value, key)
         copy = identifier(value) if key in _SUMMARY_COPY else None
         out.append({"key": key, "value": text, "pre": pre or "\n" in text, "copy_text": copy,
-                    "console_id": server.get("id") if key == "id" else None})
+                    "console_id": server.get("id") if key == "id" else None,
+                    "baremetal_id": node_of(server) if key in ("id", "hypervisor") else None})
     return out
 
 

@@ -509,8 +509,61 @@ class _Builder:
 
     # -- hypervisor and volumes -------------------------------------------------
 
+    def baremetal(self):
+        """The Ironic node an instance on bare metal runs on, in place of the hypervisor card."""
+        from baremetal_viz.viewmodel import badges, bmc, hardware
+
+        s = self.t["server"]
+        node = self.t["baremetal"]["node"]
+        inventory = self.t["baremetal"].get("inventory")
+        uuid = node.get("uuid")
+        controller = bmc(node, inventory)
+        hw = hardware(node, inventory)
+        serial = next((r["value"] for r in hw["rows"] if r["key"] == "serial number"), None)
+        node_badges, status = badges(node) if node.get("provision_state") else ([], "info")
+        chips = [self.chip(f"AZ {s['OS-EXT-AZ:availability_zone']}", "info")] if s.get(
+            "OS-EXT-AZ:availability_zone") else []
+        if controller and controller.get("host"):
+            chips.append(self.chip(f"{controller['protocol']} {controller['host']}", "info",
+                                   title="Management controller (BMC)"))
+        pop = self.pop(
+            "Bare metal node", node.get("name") or uuid,
+            self.rows_section("Hardware", [
+                ("machine", hw["title"]), ("serial number", serial, serial),
+                *[(r["key"], r["value"]) for r in hw["rows"]
+                  if r["key"] in ("CPU", "memory", "disks", "firmware (BIOS)")],
+                ("hardware from", hw["source"]),
+            ]),
+            self.rows_section("Management controller (BMC)", [
+                ("protocol", controller and controller["protocol"]),
+                ("address", controller and controller["host"], controller and controller["host"]),
+                ("web interface", controller and controller["web_url"]),
+                ("username", controller and controller["username"]),
+            ]) if controller else self.text_section("Management controller (BMC)", "Ironic has no BMC address."),
+            self.rows_section("Ironic node", [
+                ("id", uuid), ("name", node.get("name")),
+                ("provision state", node.get("provision_state")), ("power state", node.get("power_state")),
+                ("maintenance", node.get("maintenance_reason") or (node.get("maintenance") or None)),
+                ("last error", node.get("last_error")),
+                ("resource class", node.get("resource_class")), ("driver", node.get("driver")),
+                ("conductor", node.get("conductor"), node.get("conductor")),
+                ("compute host", s.get("OS-EXT-SRV-ATTR:host")),
+                ("details", None if node.get("provision_state") else "unavailable (see the warnings)"),
+            ]),
+            cli=[cli("baremetal", "node", "show", uuid), cli("baremetal", "port", "list", "--node", uuid, "--long")],
+        )
+        popup = next(p for p in self.pops if p["id"] == pop)
+        popup["baremetal_node"] = uuid
+        if controller and controller.get("web_url"):
+            popup["links"] = [{"label": "Open the BMC web interface", "href": controller["web_url"]}]
+        sub = " · ".join(x for x in (hw["title"], serial and f"S/N {serial}") if x) or "bare metal"
+        return self.node("baremetal", "Bare metal node", uuid, node.get("name") or uuid, sub, status,
+                         node_badges[:3], chips, pop)
+
     def hypervisor(self):
         s = self.t["server"]
+        if self.t.get("baremetal"):
+            return self.baremetal()
         hv = self.t.get("hypervisor")
         hostname = s.get("OS-EXT-SRV-ATTR:hypervisor_hostname")
         host = s.get("OS-EXT-SRV-ATTR:host")
@@ -652,6 +705,7 @@ class _Builder:
 
         return {
             "id": t["server"]["id"],
+            "baremetal_node": (t.get("baremetal") or {}).get("node", {}).get("uuid"),
             "instance": instance,
             "routers": routers,
             "networks": networks,

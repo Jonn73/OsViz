@@ -21,6 +21,7 @@ instances, so their links open there:
 * ``10.20.0.8``: the fixed IP of both ``app`` instances, on different networks
 * ``app``: two instances share the name
 * ``10.10.0.1``: a router interface, not an instance
+* ``172.16.20.40`` or ``bm-db-01``: an instance on bare metal (the bare metal tool's ``bm-node-01``)
 * regex mode: ``^app$`` or ``^(web|app)`` match the instances above (and
   ``.`` also the extra ``batch-*`` instances, which only regex mode finds)
 * with **Include deleted**: ``10.10.0.15`` and ``web-01`` also find an older,
@@ -30,6 +31,7 @@ instances, so their links open there:
 
 import time
 
+from baremetal_viz.mock import BM_INSTANCE, BM_IP, NODE_1, NODE_3
 from instance_viz.mock import _APP_A, _APP_B, _WEB01, PROJECTS
 from osviz import mock_delay
 
@@ -52,8 +54,11 @@ INSTANCES.update({
         "id": f"b0b0b0b0-0000-4000-8000-00000000000{n}", "name": f"batch-{n:02d}", "status": "ACTIVE",
         "user_id": "u-0002", "project_id": _BATCH, "addresses": [f"10.40.0.{10 + n}"]}
     for n in range(1, 5)})
+INSTANCES[BM_INSTANCE] = {"id": BM_INSTANCE, "name": "bm-db-01", "status": "ACTIVE", "user_id": "u-0001",
+                          "project_id": _WEB, "addresses": [BM_IP], "baremetal_node": NODE_1}
 for _inst in INSTANCES.values():
     _inst.update(deleted=False, deleted_at=None)
+    _inst.setdefault("baremetal_node", None)
 # Deleted instances Nova still keeps: found only with Include deleted, by name or recorded address.
 DELETED = {
     "d0d0d0d0-0000-4000-8000-000000000001": {
@@ -63,13 +68,16 @@ DELETED = {
     "d0d0d0d0-0000-4000-8000-000000000002": {
         "id": "d0d0d0d0-0000-4000-8000-000000000002", "name": "legacy-db", "status": "DELETED",
         "user_id": "u-0001", "project_id": _BATCH, "addresses": ["10.50.0.7"],
-        "deleted": True, "deleted_at": "2026-06-18T09:41:57.000000"},
+        "deleted": True, "deleted_at": "2026-06-18T09:41:57.000000", "baremetal_node": NODE_3},
     "d0d0d0d0-0000-4000-8000-000000000003": {
         "id": "d0d0d0d0-0000-4000-8000-000000000003", "name": "batch-00", "status": "DELETED",
         "user_id": "u-0002", "project_id": _BATCH, "addresses": ["10.40.0.10"],
         "deleted": True, "deleted_at": "2026-12-01T23:12:40.000000"},
 }
-FIXED = {"10.10.0.15": [_WEB01], "10.30.0.21": [_WEB01], "fd00:10::15": [_WEB01], "10.20.0.8": [_APP_A, _APP_B]}
+for _inst in DELETED.values():
+    _inst.setdefault("baremetal_node", None)
+FIXED = {"10.10.0.15": [_WEB01], "10.30.0.21": [_WEB01], "fd00:10::15": [_WEB01], "10.20.0.8": [_APP_A, _APP_B],
+         BM_IP: [BM_INSTANCE]}
 FLOATING = {"203.0.113.40": _WEB01}
 OTHER_PORTS = {"10.10.0.1": ("r0r0r0r0-0000-4000-8000-000000000001", "network:router_interface")}
 DNS = {"web-01.cloud.example.com": ["10.10.0.15"], "app.cloud.example.com": ["10.20.0.8"]}

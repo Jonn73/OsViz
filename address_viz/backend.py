@@ -25,6 +25,7 @@
             "addresses": ["10.0.0.5", ...],
             "matched_by": ["fixed IP 10.0.0.5", "floating IP ...", "name"],
             "deleted": False, "deleted_at": None,   # True and the time for a deleted instance
+            "baremetal_node": "<uuid>" | None,      # the Ironic node it runs (or ran) on
         }],
         "notes": ["...", ...],                 # addresses on ports that aren't instances
         "dns_error": "..." | None,             # the host name didn't resolve
@@ -61,6 +62,7 @@ import socket
 
 from instance_viz.backend import SERVER_HIDDEN, name_pattern
 from osviz.client import Backend, to_plain
+from osviz.ironic import node_of
 
 log = logging.getLogger(__name__)
 
@@ -345,6 +347,7 @@ class AddressBackend(Backend):
             "matched_by": reasons,
             "deleted": bool(server.get("deleted")) or (server.get("status") or "").upper() == "DELETED",
             "deleted_at": server.get("OS-SRV-USG:terminated_at") or None,
+            "baremetal_node": node_of(server),
         }
 
     def _name(self, kind, resource_id, cache):

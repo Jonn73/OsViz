@@ -14,13 +14,16 @@
 
 Enabled with ``OSVIZ_MOCK=1``. ``web-01`` is a unique name with the full
 picture (two networks, an HA router, DHCP agents, two volumes); ``app`` is
-shared by instances in two projects, so it shows the selection list. Any
-other name returns nothing.
+shared by instances in two projects, so it shows the selection list.
+``bm-db-01`` runs on a bare metal (Ironic) node, the bare metal tool's
+``bm-node-01``. Any other name returns nothing.
 """
 
 import copy
 import time
 
+from baremetal_viz.mock import BM_INSTANCE, BM_IP, BM_MAC, BM_VIF, INVENTORY_1, NODE_1, NODES as BM_NODES
+from baremetal_viz.backend import sanitise
 from osviz import mock_delay
 
 _TS = "2026-10-01T09:30:00Z"
@@ -120,6 +123,12 @@ SERVERS = {
     _WEB01: _server(_WEB01, "web-01", _WEB, "compute-03", volumes=(_VOL_ROOT, _VOL_DATA), image=False),
     _APP_A: _server(_APP_A, "app", _WEB, "compute-01"),
     _APP_B: _server(_APP_B, "app", _BATCH, "compute-02", status="SHUTOFF"),
+    BM_INSTANCE: dict(_server(BM_INSTANCE, "bm-db-01", _WEB, "ironic-compute"),
+                      **{"OS-EXT-SRV-ATTR:hypervisor_hostname": NODE_1,
+                         "flavor": {"original_name": "bm.gold", "vcpus": 64, "ram": 524288, "disk": 1780,
+                                    "ephemeral": 0, "swap": 0,
+                                    "extra_specs": {"resources:CUSTOM_BAREMETAL_GOLD": "1", "resources:VCPU": "0"}},
+                         "security_groups": [{"name": "default"}]}),
 }
 
 _NETWORKS = {
@@ -190,6 +199,12 @@ def topology(server_id):
         volumes = [_volume(_VOL_ROOT, "web-01-root", server_id, "/dev/vda", 40, "ssd", bootable=True),
                    _volume(_VOL_DATA, "web-01-data", server_id, "/dev/vdb", 500, "encrypted")]
         aggregates = ["ssd-hosts"]
+    elif server_id == BM_INSTANCE:
+        port = _port(BM_VIF, server_id, NET_DB, [(SUB_DB, BM_IP)], BM_MAC, NODE_1, groups=(SG_DEFAULT,))
+        port.update({"device_owner": "baremetal:none", "binding:vif_type": "other", "binding:vnic_type": "baremetal"})
+        ports = [port]
+        networks = [copy.deepcopy(_NETWORKS[NET_DB])]
+        routers, volumes, aggregates = [], [], ["baremetal"]
     else:
         n = int(server_id[-1])
         ports = [_port(f"c0c0c0c0-0000-4000-8000-00000000001{n}", server_id, NET_APP,
@@ -214,7 +229,10 @@ def topology(server_id):
         "project": {"id": server["tenant_id"], "name": PROJECTS[server["tenant_id"]]},
         "image": None if not server["image"] else {"id": server["image"]["id"], "name": "ubuntu-24.04"},
         "hypervisor": dict(_HYPERVISOR, id=f"hv-{host}", hypervisor_hostname=server["OS-EXT-SRV-ATTR:hypervisor_hostname"],
-                           host_ip=f"192.168.10.{host[-1]}", service={"host": host, "disabled_reason": None}),
+                           host_ip=f"192.168.10.{host[-1]}", service={"host": host, "disabled_reason": None},
+                           **({"hypervisor_type": "ironic", "hypervisor_version": 1} if server_id == BM_INSTANCE else {})),
+        "baremetal": {"node": sanitise(copy.deepcopy(BM_NODES[NODE_1])), "inventory": copy.deepcopy(INVENTORY_1)}
+        if server_id == BM_INSTANCE else None,
         "aggregates": aggregates,
         "ports": ports,
         "networks": networks,
@@ -238,6 +256,7 @@ class MockBackend:
         return [{"id": s["id"], "name": s["name"], "status": s["status"], "project_id": s["tenant_id"],
                  "project_name": PROJECTS[s["tenant_id"]], "created": s["created"],
                  "hypervisor": s["OS-EXT-SRV-ATTR:hypervisor_hostname"],
+                 "baremetal_node": NODE_1 if s["id"] == BM_INSTANCE else None,
                  "addresses": sorted(a["addr"] for net in topology(s["id"])["server"]["addresses"].values()
                                      for a in net)}
                 for s in found]
