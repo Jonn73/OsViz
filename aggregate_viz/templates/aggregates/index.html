@@ -1,6 +1,20 @@
+{#
+  SPDX-License-Identifier: GPL-3.0-or-later
+  This file is part of OpenStack Visualiser (osviz).
+
+  osviz is free software: you can redistribute it and/or modify it under the terms of the
+  GNU General Public License as published by the Free Software Foundation, either version 3
+  of the License, or (at your option) any later version.
+
+  osviz is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without
+  even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+  GNU General Public License for more details. You should have received a copy of it in the
+  LICENSE file; if not, see <https://www.gnu.org/licenses/>.
+-#}
 {% from "osviz/_freshness.html" import freshness %}
 {% from "osviz/_copy.html" import copy_button, cli_lines %}
 {% from "osviz/_console.html" import console_link %}
+{% from "osviz/_baremetal.html" import baremetal_link %}
 {% macro bar(u, label) -%}
   {%- if u -%}
   <div class="usage" title="{{ label }}: {{ u.text }}">
@@ -199,7 +213,7 @@
                       <div class="section-title">Instances ({{ r.servers|length if r.servers_known else "unknown" }})</div>
                       {% if r.servers %}
                       <table class="kv servers">
-                        {% for s in r.servers %}<tr><th>{{ s.name or "—" }}</th><td class="mono">{% if s.uuid %}{{ copy_button(s.uuid, "instance ID") }}{{ console_link(s.uuid, s.name) }}{% endif %}{{ s.uuid }}</td></tr>{% endfor %}
+                        {% for s in r.servers %}<tr><th>{{ s.name or "—" }}</th><td class="mono">{% if s.uuid %}{{ copy_button(s.uuid, "instance ID") }}{{ console_link(s.uuid, s.name) }}{{ baremetal_link(r.baremetal_node, s.name) }}{% endif %}{{ s.uuid }}</td></tr>{% endfor %}
                       </table>
                       {% elif r.servers_known %}<p class="empty">No instances.</p>
                       {% else %}<p class="empty">This cloud's API does not list instances per hypervisor.</p>{% endif %}

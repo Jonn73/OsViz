@@ -1,15 +1,31 @@
+{#
+  SPDX-License-Identifier: GPL-3.0-or-later
+  This file is part of OpenStack Visualiser (osviz).
+
+  osviz is free software: you can redistribute it and/or modify it under the terms of the
+  GNU General Public License as published by the Free Software Foundation, either version 3
+  of the License, or (at your option) any later version.
+
+  osviz is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without
+  even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+  GNU General Public License for more details. You should have received a copy of it in the
+  LICENSE file; if not, see <https://www.gnu.org/licenses/>.
+-#}
 {#- One hypervisor's instances and flavours. Rendered inside the floating panel
     (hypervisor_panel.html) and as a page (hypervisor.html). Needs: snap, hv,
     flavors, member_of, ram_total, disk_total, cli. -#}
 {% from "usage/_macros.html" import stat, history_table, status with context %}
 {% from "osviz/_copy.html" import copy_button, cli_lines %}
 {% from "osviz/_console.html" import console_link %}
+{% from "osviz/_baremetal.html" import baremetal_link %}
 {% macro th(label, num=false, initial="none") -%}
   <th{% if num %} class="num"{% endif %} aria-sort="{{ initial }}"><button type="button" class="sort" data-sort-table>{{ label }}</button></th>
 {%- endmacro %}
+{# An Ironic hypervisor is a bare metal node (its name is the node's UUID). #}
+{% set bm_node = hv.name if (hv.hypervisor_type or "") | lower == "ironic" else none %}
 <div class="hv-detail">
   <p class="meta">
-    {{ hv.host or "unknown host" }}{% if hv.hypervisor_type %} · {{ hv.hypervisor_type }}{% endif %} ·
+    {{ hv.host or "unknown host" }}{% if hv.hypervisor_type %} · {{ hv.hypervisor_type }}{% endif %}{% if bm_node %} {{ baremetal_link(bm_node, hv.name) }}{% endif %} ·
     <span class="{{ 'up' if hv.state == 'up' else 'down' }}">{{ hv.state or "?" }}</span> / {{ status(hv.status, hv.disabled_reason) }}
   </p>
   {% if hv.kernel_address %}
@@ -79,7 +95,7 @@
     <tbody>
       {% for i in hv.instances %}
       <tr>
-        <td data-sort="{{ i.name|lower }} {{ i.id }}">{{ i.name }}<br>{{ copy_button(i.id, "instance ID") }}{{ console_link(i.id, i.name) }}<span class="id">{{ i.id }}</span></td>
+        <td data-sort="{{ i.name|lower }} {{ i.id }}">{{ i.name }}<br>{{ copy_button(i.id, "instance ID") }}{{ console_link(i.id, i.name) }}{{ baremetal_link(bm_node, i.name) }}<span class="id">{{ i.id }}</span></td>
         <td data-sort="{{ i.status }}">{{ i.status }}</td>
         <td data-sort="{{ i.flavor_name|lower }}">{{ i.flavor_name }}</td>
         <td class="num" data-sort="{{ i.vcpus if i.vcpus is not none else '' }}">{{ fmt.num(i.vcpus) }}</td>

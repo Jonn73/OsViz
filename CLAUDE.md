@@ -25,6 +25,10 @@ credentials) with a portal at `/` and one tool per sub-path:
 - `/address/` (`address_viz`, "Instance Search"): map an IP address or host name, or a regular expression
   on instance names, to instance(s) (ID linked to the instance tool, name, owner, project), listing every
   match.
+- `/baremetal/` (`baremetal_viz`, "Bare Metal"): every Ironic node, and a card per node (`/baremetal/node/<id>`):
+  the real hardware from the inspection inventory, its BMC derived from `driver_info` with a link to the BMC's
+  web interface and `ipmitool`/Redfish commands, state, instance, ports with switch cabling, firmware, BIOS.
+  Instances on bare metal link there from every tool.
 - `/migrations/` (`migration_viz`): Nova migrations of the last 24 hours with source/destination
   hypervisor and status (running green, queued yellow, failed red), refreshing every 30 seconds.
 - `/networks/` (`network_viz`, "Provider Network Commands"): writes (never runs) the `openstack` commands
@@ -122,6 +126,15 @@ Document new variables there and in the README.
   without a console. `static/console.js` (loaded by `_nav.html` only with a console) opens the links in
   one `osviz-console` popup window (delegated, so later content works; `stopPropagation` so a card
   doesn't toggle). The link has `data-no-loading`.
+- Bare metal links (`osviz/ironic.py`, `templates/osviz/_baremetal.html`): `node_of(server, hypervisor_type=None)`
+  is the Ironic node UUID of an instance on bare metal (Nova's Ironic driver uses the node UUID as
+  `OS-EXT-SRV-ATTR:hypervisor_hostname`; a known hypervisor type settles it, else a UUID-shaped host name);
+  `node_from_hostname()` for hypervisors. `baremetal_link(node_id, name)` (icon `_baremetal_icon.html`,
+  `.baremetal-link` styled with `.console-link` in `osviz.css`) links to `baremetal.node`, rendering nothing
+  without a node or when the tool is off (the `osviz_baremetal` **Jinja global**). Rows carry it as
+  `baremetal_node` (address search rows and its CSV, instance candidates, resource instances, aggregate
+  hypervisor rows) or `baremetal_id` on kv rows (Octavia `instance_summary()`, rendered by the kv macros);
+  `usage/_hypervisor.html` uses `hv.name` for Ironic hypervisors.
 - `static/loading.js` (loaded by `_nav.html`, so on every page): a `window`-level click/submit listener
   that runs after the page's own handlers and skips anything `defaultPrevented`. It shows a loading
   overlay 250 ms into same-site navigation. The message comes from the nearest `data-loading`
@@ -149,6 +162,9 @@ Document new variables there and in the README.
   `osviz.without_refresh()`. Mocks take `refresh` and return `fetched_at`. `tests/conftest.py` patches
   `hypervisor_microversion` and `openstack.utils.supports_microversion` (fake connections can't
   negotiate). Bump `shared.VERSION` when a dataset's shape changes.
+
+Licence: GPL-3.0-or-later (`LICENSE`). Every `.py`, `.js`, `.css`, `.html` (as a Jinja `{# -#}` comment) and `.sh`
+file starts with the licence notice (after any shebang); give new files the same header.
 
 Adding a tool: create the package (exposing `TOOL`, a `blueprint(backend)` factory, a `Backend`
 subclass and a `MockBackend`) and add its module name to `TOOL_MODULES`. The portal, nav,
@@ -369,6 +385,14 @@ Same `backend → viewmodel → template + JS` flow and API-name dicts as the Oc
   `compile_pattern()` (Python `re`, `IGNORECASE`, `search`, ≤ `MAX_PATTERN`; else `InvalidQuery`), applied
   locally by `regex_matches()` to `_all_names()` (`servers(details=False, all_projects=True)`, 403 → own
   project), never Nova's DB-regex name filter. Capped at `MAX_REGEX_MATCHES` with a note.
+- `find(query, mode, deleted)` (`?deleted=1`, "Include deleted"): `_deleted()` lists Nova's deleted rows
+  (`servers(deleted_only=True, all_projects=True, ...)`): addresses via `address_filter()` (Nova's `ip`/`ip6`
+  regex over the info cache, anchored and escaped; Neutron has no ports left), names like `_by_name()`, regex
+  via an ID-and-name listing then `id=` per match. Rows come from the listing (`get_server` 404s) and every row
+  has `deleted`/`deleted_at` (`OS-SRV-USG:terminated_at`); a port whose device is a found deleted instance
+  merges into its row instead of the "no longer exists" note. 403 → `DELETED_FORBIDDEN` note, live results
+  kept. `sort_instances()` puts live before deleted, newest deleted first. Deleted rows get no instance-tool
+  or console link. The result cache key includes `deleted`; the CSV has `deleted_at`.
 - `/address/export.csv` (`to_csv()`, `CSV_COLUMNS`, formula-neutralising `_cell()`): header-only CSV when
   nothing matched, plain-text error for 400/502. The link has `download`, which `loading.js` skips.
   Instance IDs have the suite's copy buttons (`osviz/_copy.html`, `copy.js`).
@@ -381,6 +405,34 @@ Same `backend → viewmodel → template + JS` flow and API-name dicts as the Oc
   `tests/conftest.py` points `OSVIZ_CACHE_DIR` at a temporary directory for every test.
 - The template links the ID to `instance.index` only when the instance tool is enabled (`osviz_tools`).
 - `mock.py` reuses the instance tool's demo server IDs so the links work in demo mode.
+
+### Bare metal tool (`baremetal_viz/`)
+
+- `backend.BaremetalBackend`: `nodes()` (`baremetal.nodes(details=True)`), `find(query)` (`classify()`: `uuid` →
+  `get_node`, else `nodes(instance_id=)`; `mac` (`normalise_mac()`) → `ports`/`port_groups(address=)` → node;
+  `address`/`name` → `get_node(name)`, else nodes whose `viewmodel.bmc()` host matches; `{nodes, matched_by}`),
+  `by_instance(server_id)`, and `node(node_id)` (None if absent): ports (with `vif`, the Neutron port from
+  `internal_info.tenant_vif_port_id`), port groups, conductor, chassis, `_inventory()` (`get_node_inventory`, else
+  `baremetal_introspection.get_introspection_data`, else a **note**), firmware, `_bios()` (raw GET at
+  `BIOS_MICROVERSION`, `raise_from_response`), volume connectors/targets, instance (Nova + Keystone),
+  `networks`; all but the node go through `optional()` (one warning per label). `sanitise()` hides values of
+  `SECRET_RE` keys at any depth (passwords, tokens, keys, SNMP community, `configdrive`), keeps Ironic's
+  `******`, drops `links`; everything from Ironic passes through it.
+- `viewmodel.bmc(node, inventory)`: the first `BMC_FIELDS` `driver_info` address (`_split_address()`: URL,
+  host, `host:port`, `[v6]:port`), `<prefix>_port`/`_username`, `web_url` (`https://host/`, a URL keeps its
+  scheme and non-default port), the inspected `bmc_address`/`bmc_v6address`/`bmc_mac`, `mismatch`, and
+  `commands` (`ipmitool` for IPMI, Redfish `curl` otherwise; `PASSWORD` placeholder, `shlex.join`). Falls back
+  to the inspected address. `hardware()`: `system_vendor` etc. from the inventory, else `properties`; NICs
+  joined to Ironic ports by MAC and to LLDP (`parsed_lldp` or `all_interfaces[].lldp_processed`). `badges()`
+  (`PROVISION`/`POWER`), `list_rows()`, `totals()`, `card()`.
+- Routes: `/` (list, or `?q=`: one match redirects to the card, none 404, invalid 400), `/node/<id>`
+  (`NODE_ID_RE`), `/instance/<uuid>` (redirect), `/api/nodes[?q=]`, `/api/node/<id>` (adds `bmc`). Failures
+  `reset()` and 502. `node.html` is the card; `_search.html` the shared header.
+- The instance tool's `topology()` adds `baremetal` (`{node, inventory}`, `_baremetal()`; the inventory is
+  silent when missing) and `viewmodel.baremetal()` replaces the hypervisor card with a "Bare metal node" card
+  (model, serial, BMC chip; popup `baremetal_node` renders the card link, the BMC web UI is a pop link).
+- The mock's `bm-node-01` runs `BM_INSTANCE` (`bm-db-01`), shared with the instance and address mocks
+  (its VIF is on the instance mock's `db-net`); the address mock's deleted `legacy-db` ran on `bm-node-03`.
 
 ### Migrations tool (`migration_viz/`)
 

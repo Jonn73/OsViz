@@ -1,3 +1,15 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# This file is part of OpenStack Visualiser (osviz).
+#
+# osviz is free software: you can redistribute it and/or modify it under the terms of the
+# GNU General Public License as published by the Free Software Foundation, either version 3
+# of the License, or (at your option) any later version.
+#
+# osviz is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without
+# even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+# GNU General Public License for more details. You should have received a copy of it in the
+# LICENSE file; if not, see <https://www.gnu.org/licenses/>.
+
 """Hypervisor kernel versions over SNMP (``SNMPv2-MIB::sysDescr.0``).
 
 A minimal SNMPv2c ``GET`` client with no dependencies: :func:`get_many` sends

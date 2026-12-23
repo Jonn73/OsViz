@@ -1,6 +1,20 @@
+{#
+  SPDX-License-Identifier: GPL-3.0-or-later
+  This file is part of OpenStack Visualiser (osviz).
+
+  osviz is free software: you can redistribute it and/or modify it under the terms of the
+  GNU General Public License as published by the Free Software Foundation, either version 3
+  of the License, or (at your option) any later version.
+
+  osviz is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without
+  even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+  GNU General Public License for more details. You should have received a copy of it in the
+  LICENSE file; if not, see <https://www.gnu.org/licenses/>.
+-#}
 {% from "osviz/_freshness.html" import freshness %}
 {% from "osviz/_copy.html" import copy_button, cli_lines %}
 {% from "osviz/_console.html" import console_link %}
+{% from "osviz/_baremetal.html" import baremetal_link %}
 {% set instance_tool = osviz_tools | selectattr("slug", "equalto", "instance") | list %}
 <!doctype html>
 <html lang="en">
@@ -41,7 +55,7 @@
           <tbody>
             {% for r in view.rows %}
             <tr>
-              <td class="nowrap">{{ copy_button(r.id, "instance ID") }}{{ console_link(r.id, r.name) }}<span class="mono">{{ r.id }}</span></td>
+              <td class="nowrap">{{ copy_button(r.id, "instance ID") }}{{ console_link(r.id, r.name) }}{{ baremetal_link(r.baremetal_node, r.name) }}<span class="mono">{{ r.id }}</span></td>
               <td>{% if instance_tool %}<a href="{{ url_for('instance.index', q=r.id) }}"
                      data-loading="Querying Nova, Neutron and Cinder for {{ r.name or r.id }}…">{{ r.name or r.id }}</a>{% else %}{{ r.name }}{% endif %}</td>
               <td><span class="status st-{{ r.state }}"><span class="dot"></span>{{ r.status }}</span></td>

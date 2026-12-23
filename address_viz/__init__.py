@@ -1,3 +1,15 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# This file is part of OpenStack Visualiser (osviz).
+#
+# osviz is free software: you can redistribute it and/or modify it under the terms of the
+# GNU General Public License as published by the Free Software Foundation, either version 3
+# of the License, or (at your option) any later version.
+#
+# osviz is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without
+# even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+# GNU General Public License for more details. You should have received a copy of it in the
+# LICENSE file; if not, see <https://www.gnu.org/licenses/>.
+
 """Instance search tool, mounted at ``/address/``.
 
 Enter an IP address or host name and get the Nova instance(s) it belongs to:
@@ -6,6 +18,8 @@ instance ID (linked to the instance tool when that is enabled), name, owner
 ports (fixed and floating IPs); a host name is resolved through DNS and also
 matched against instance names. The ``regex`` mode instead matches instance
 names against a regular expression. Every match is listed when there are several.
+``deleted=1`` (**Include deleted**) also searches deleted instances that Nova
+still keeps (see :mod:`.backend`).
 Uses the suite's shared OpenStack connection (see :mod:`osviz` for
 configuration).
 
@@ -37,7 +51,8 @@ log = logging.getLogger(__name__)
 
 CSV_COLUMNS = (("instance_id", "id"), ("instance_name", "name"), ("owner", "user_name"), ("owner_id", "user_id"),
                ("project", "project_name"), ("project_id", "project_id"), ("status", "status"),
-               ("addresses", "addresses"), ("matched_by", "matched_by"))
+               ("deleted_at", "deleted_at"), ("baremetal_node", "baremetal_node"), ("addresses", "addresses"),
+               ("matched_by", "matched_by"))
 
 
 def _cell(value):
@@ -62,7 +77,7 @@ def csv_filename(query):
     return f"instances-{slug or 'search'}.csv"
 
 
-def lookup(backend, query, mode="address"):
+def lookup(backend, query, mode="address", deleted=False):
     """Return ``(result, status)``.
 
     ``result`` is the backend's output plus ``error``. Status is 400 for
@@ -71,7 +86,7 @@ def lookup(backend, query, mode="address"):
     """
     empty = {"query": query, "kind": None, "addresses": [], "instances": [], "notes": [], "dns_error": None}
     try:
-        result = backend.find(query, mode)
+        result = backend.find(query, mode, deleted=deleted)
     except InvalidQuery as exc:
         return {**empty, "error": str(exc)}, 400
     except Exception as exc:  # noqa: BLE001 - surface any SDK/auth failure to the user
@@ -101,23 +116,24 @@ def blueprint(backend, cache=None):
                    static_folder="static", static_url_path="/static")
     cache = make_cache(backend) if cache is None else cache
 
-    def search(query, mode):
+    def search(query, mode, deleted):
         """A fresh lookup, cached (when it worked) for the CSV export."""
-        result, status = lookup(backend, query, mode)
+        result, status = lookup(backend, query, mode, deleted)
         if status in (200, 404):
-            cache.put(mode, query, {"result": result, "status": status})
+            cache.put(mode, query, {"result": result, "status": status}, deleted=deleted)
         return result, status
 
     def args():
-        return request.args.get("q", "").strip(), request.args.get("mode", "address")
+        return (request.args.get("q", "").strip(), request.args.get("mode", "address"),
+                request.args.get("deleted") in ("1", "on", "true"))
 
     @bp.get("/")
     def index():
-        query, mode = args()
-        page = {"query": query, "mode": mode, "modes": MODES}
+        query, mode, deleted = args()
+        page = {"query": query, "mode": mode, "modes": MODES, "deleted": deleted}
         if not query:
             return render_template("address/index.html", result=None, **page)
-        result, status = search(query, mode)
+        result, status = search(query, mode, deleted)
         return render_template("address/index.html", result=result, **page), status
 
     @bp.get("/export.csv")
@@ -126,9 +142,9 @@ def blueprint(backend, cache=None):
 
         Uses the result the page just showed when it is still cached, else searches again.
         """
-        query, mode = args()
-        cached = cache.get(mode, query)
-        result, status = (cached["result"], cached["status"]) if cached else search(query, mode)
+        query, mode, deleted = args()
+        cached = cache.get(mode, query, deleted=deleted)
+        result, status = (cached["result"], cached["status"]) if cached else search(query, mode, deleted)
         if status not in (200, 404):
             return Response(result["error"] + "\n", status=status, mimetype="text/plain")
         return Response(to_csv(result["instances"]), mimetype="text/csv", headers={
@@ -136,8 +152,8 @@ def blueprint(backend, cache=None):
 
     @bp.get("/api/lookup")
     def api_lookup():
-        query, mode = args()
-        result, status = search(query, mode)
+        query, mode, deleted = args()
+        result, status = search(query, mode, deleted)
         return jsonify(result), status
 
     return bp
@@ -160,9 +176,10 @@ TOOL = Tool(
     title="Instance Search",
     nav="Address",
     description="Find the instance behind an IP address or host name, or the instances whose names match "
-                "a regular expression: ID, name, owner and project. Every match is listed.",
+                "a regular expression: ID, name, owner and project. Every match is listed, deleted "
+                "instances too if you ask.",
     needs="Neutron and Nova read access in every project (admin) to search the whole cloud, and Keystone "
-          "user and project reads for the owner and project names.",
+          "user and project reads for the owner and project names. Including deleted instances needs admin.",
     make_backend=_make_backend,
     make_mock=_make_mock,
     blueprint=blueprint,

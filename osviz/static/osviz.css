@@ -1,3 +1,16 @@
+/*
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ * This file is part of OpenStack Visualiser (osviz).
+ *
+ * osviz is free software: you can redistribute it and/or modify it under the terms of the
+ * GNU General Public License as published by the Free Software Foundation, either version 3
+ * of the License, or (at your option) any later version.
+ *
+ * osviz is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without
+ * even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+ * GNU General Public License for more details. You should have received a copy of it in the
+ * LICENSE file; if not, see <https://www.gnu.org/licenses/>.
+ */
 /* Shared by the portal and every tool: colour tokens (light/dark), base page, suite navigation. */
 :root {
   --bg: #f5f6f8;
@@ -150,15 +163,16 @@ html.js .copy { display: inline-flex; }
   border-color: var(--bad); }
 .kv .copy { margin-right: 4px; }
 
-/* Console icons (osviz/_console.html, console.js): a link, so shown without JavaScript too. */
-.console-link {
+/* Console icons (osviz/_console.html, console.js) and bare metal icons (osviz/_baremetal.html):
+   links, so shown without JavaScript too. */
+.console-link, .baremetal-link {
   display: inline-flex; align-items: center; margin-right: 6px; padding: 3px 5px; border-radius: 5px;
   vertical-align: -3px; line-height: 1; color: var(--muted); border: 1px solid transparent;
 }
-.console-link .icon { display: block; }
-.console-link:hover { color: var(--accent); border-color: var(--border); }
-.console-link:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
-.kv .console-link { margin-right: 4px; }
+.console-link .icon, .baremetal-link .icon { display: block; }
+.console-link:hover, .baremetal-link:hover { color: var(--accent); border-color: var(--border); }
+.console-link:focus-visible, .baremetal-link:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.kv .console-link, .kv .baremetal-link { margin-right: 4px; }
 
 /* The openstack commands that show a pane's details (cli_lines in osviz/_copy.html). */
 .cli { margin: 8px 0 10px; }

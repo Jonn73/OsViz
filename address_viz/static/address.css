@@ -1,3 +1,16 @@
+/*
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ * This file is part of OpenStack Visualiser (osviz).
+ *
+ * osviz is free software: you can redistribute it and/or modify it under the terms of the
+ * GNU General Public License as published by the Free Software Foundation, either version 3
+ * of the License, or (at your option) any later version.
+ *
+ * osviz is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without
+ * even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+ * GNU General Public License for more details. You should have received a copy of it in the
+ * LICENSE file; if not, see <https://www.gnu.org/licenses/>.
+ */
 /* Tool styles; colour tokens and base page styles come from the shared osviz.css. */
 code, .mono { font-family: var(--mono); font-size: 12px; }
 .muted { color: var(--muted); }
@@ -44,6 +57,12 @@ table.grid th { font-size: 11px; text-transform: uppercase; letter-spacing: .04e
 table.results td a { text-decoration: none; }
 
 .export { margin: 12px 0 0; font-size: 13px; }
+.include-deleted { display: flex; align-items: center; gap: 6px; white-space: nowrap; font-size: 13px; color: var(--muted); }
+table.results tr.deleted td { color: var(--muted); background: var(--special); }
+.badge-deleted {
+  display: inline-block; padding: 1px 7px; border-radius: 9px; font-size: 11px; font-weight: 600;
+  text-transform: uppercase; letter-spacing: .04em; border: 1px solid var(--bad); color: var(--bad);
+}
 
 @media (max-width: 700px) {
   .topbar, main { padding-left: 16px; padding-right: 16px; }

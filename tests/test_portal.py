@@ -1,3 +1,15 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# This file is part of OpenStack Visualiser (osviz).
+#
+# osviz is free software: you can redistribute it and/or modify it under the terms of the
+# GNU General Public License as published by the Free Software Foundation, either version 3
+# of the License, or (at your option) any later version.
+#
+# osviz is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without
+# even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+# GNU General Public License for more details. You should have received a copy of it in the
+# LICENSE file; if not, see <https://www.gnu.org/licenses/>.
+
 import re
 
 import pytest
@@ -15,8 +27,8 @@ def test_portal_lists_every_tool(client):
     assert r.status_code == 200
     html = r.get_data(as_text=True)
     cards = re.findall(r'<a class="tool-card" href="([^"]+)"', html)
-    assert cards == ["/octavia/", "/aggregates/", "/flavors/", "/usage/", "/resources/", "/instance/", "/address/", "/logs/",
-                     "/migrations/", "/networks/"]
+    assert cards == ["/octavia/", "/aggregates/", "/flavors/", "/usage/", "/resources/", "/instance/", "/address/",
+                     "/baremetal/", "/logs/", "/migrations/", "/networks/"]
     assert "Demo data" in html
 
 
@@ -27,6 +39,7 @@ def test_portal_lists_every_tool(client):
                                         ("/resources/", "Resource Inventory"),
                                         ("/instance/", "Instance Network Visualisation"),
                                         ("/address/", "Instance Search"),
+                                        ("/baremetal/", "Bare Metal"),
                                         ("/logs/", "Log search"),
                                         ("/migrations/", "Migration Status"),
                                         ("/networks/", "Provider Network Commands")])
@@ -35,7 +48,7 @@ def test_tools_share_nav_and_styles(client, path, title):
     assert title in html
     nav = html.split('<nav class="suite-nav"', 1)[1].split("</nav>", 1)[0]
     assert re.findall(r'href="([^"]+)"', nav) == ["/", "/octavia/", "/aggregates/", "/flavors/", "/usage/", "/resources/", "/instance/",
-                                                      "/address/", "/logs/", "/migrations/", "/networks/"]
+                                                      "/address/", "/baremetal/", "/logs/", "/migrations/", "/networks/"]
     assert re.search(rf'href="{path}"[^>]* aria-current="page"', nav)
     assert re.search(rf'href="{path}" data-loading="[^"]+"', nav)  # loading overlay message
     assert re.search(r'src="/static/loading\.js\?v=\d+"', html)
@@ -65,7 +78,7 @@ def test_one_shared_client(monkeypatch):
     app = create_app(mock=False)
     client = app.config["OSVIZ_CLIENT"]
     backends = [app.view_functions[f"{t.slug}.index"] for t in tools.load()]
-    assert client is not None and len(backends) == 10
+    assert client is not None and len(backends) == 11
     # Every tool backend holds the same client (one set of credentials, one connection).
     held = {id(cell.cell_contents.client) for fn in backends for cell in fn.__closure__
             if hasattr(cell.cell_contents, "client")}

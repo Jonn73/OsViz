@@ -1,3 +1,15 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# This file is part of OpenStack Visualiser (osviz).
+#
+# osviz is free software: you can redistribute it and/or modify it under the terms of the
+# GNU General Public License as published by the Free Software Foundation, either version 3
+# of the License, or (at your option) any later version.
+#
+# osviz is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without
+# even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+# GNU General Public License for more details. You should have received a copy of it in the
+# LICENSE file; if not, see <https://www.gnu.org/licenses/>.
+
 """OpenStack Visualiser: a portal page plus one tool per sub-path.
 
 ``create_app()`` builds one Flask app with one shared OpenStack connection,
@@ -174,6 +186,8 @@ def create_app(backends=None, mock=None, tools=None, console=None):
         app.register_blueprint(console_mod.blueprint(console), url_prefix="/console")
     # A Jinja global, not only a context variable, so macros imported without context see it.
     app.jinja_env.globals["osviz_console"] = console is not None
+    # Bare metal icons beside instances on Ironic nodes (osviz/_baremetal.html), when that tool is on.
+    app.jinja_env.globals["osviz_baremetal"] = any(t.slug == "baremetal" for t in enabled)
     app.jinja_env.globals["osviz_data_age"] = data_age
     app.jinja_env.globals["osviz_refresh_url"] = refresh_url
 

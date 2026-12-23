@@ -1,3 +1,15 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# This file is part of OpenStack Visualiser (osviz).
+#
+# osviz is free software: you can redistribute it and/or modify it under the terms of the
+# GNU General Public License as published by the Free Software Foundation, either version 3
+# of the License, or (at your option) any later version.
+#
+# osviz is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without
+# even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+# GNU General Public License for more details. You should have received a copy of it in the
+# LICENSE file; if not, see <https://www.gnu.org/licenses/>.
+
 """The registry of tools mounted under the portal.
 
 A tool is a package exposing ``TOOL = Tool(...)``. To add one:
@@ -15,8 +27,8 @@ import importlib
 from typing import Callable
 
 # Order is the order on the portal page and in the navigation bar.
-TOOL_MODULES = ("octavia_viz", "aggregate_viz", "flavor_viz", "usage_viz", "resource_viz", "instance_viz", "address_viz", "logs_viz", "migration_viz",
-                "network_viz")
+TOOL_MODULES = ("octavia_viz", "aggregate_viz", "flavor_viz", "usage_viz", "resource_viz", "instance_viz", "address_viz",
+                "baremetal_viz", "logs_viz", "migration_viz", "network_viz")
 
 
 @dataclasses.dataclass(frozen=True)

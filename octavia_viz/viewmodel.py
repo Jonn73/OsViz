@@ -1,3 +1,15 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# This file is part of OpenStack Visualiser (osviz).
+#
+# osviz is free software: you can redistribute it and/or modify it under the terms of the
+# GNU General Public License as published by the Free Software Foundation, either version 3
+# of the License, or (at your option) any later version.
+#
+# osviz is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without
+# even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+# GNU General Public License for more details. You should have received a copy of it in the
+# LICENSE file; if not, see <https://www.gnu.org/licenses/>.
+
 """Turn a backend topology into diagram nodes, tiers and edges for rendering.
 
 Each section lists in ``cli`` the ``openstack`` commands that show the same
@@ -7,6 +19,7 @@ buttons.
 
 from osviz import display
 from osviz.display import cli, fmt, identifier
+from osviz.ironic import node_of
 
 OPERATING_CLASS = {
     "ONLINE": "ok",
@@ -127,7 +140,8 @@ def instance_summary(server):
         text, pre = fmt(value, key)
         copy = identifier(value) if key in _SUMMARY_COPY else None
         out.append({"key": key, "value": text, "pre": pre or "\n" in text, "copy_text": copy,
-                    "console_id": server.get("id") if key == "id" else None})
+                    "console_id": server.get("id") if key == "id" else None,
+                    "baremetal_id": node_of(server) if key in ("id", "hypervisor") else None})
     return out
 
 

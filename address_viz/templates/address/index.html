@@ -1,5 +1,19 @@
+{#
+  SPDX-License-Identifier: GPL-3.0-or-later
+  This file is part of OpenStack Visualiser (osviz).
+
+  osviz is free software: you can redistribute it and/or modify it under the terms of the
+  GNU General Public License as published by the Free Software Foundation, either version 3
+  of the License, or (at your option) any later version.
+
+  osviz is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without
+  even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+  GNU General Public License for more details. You should have received a copy of it in the
+  LICENSE file; if not, see <https://www.gnu.org/licenses/>.
+-#}
 {% from "osviz/_copy.html" import copy_button %}
 {% from "osviz/_console.html" import console_link %}
+{% from "osviz/_baremetal.html" import baremetal_link %}
 <!doctype html>
 <html lang="en">
 <head>
@@ -25,6 +39,9 @@
       <label for="q" class="visually-hidden">IP address, host name or name regex</label>
       <input id="q" name="q" type="text" value="{{ query }}" placeholder="10.10.0.15, web-01.example.com, or ^web-\d+$ as a regex"
              autocomplete="off" spellcheck="false" required autofocus>
+      <label class="include-deleted" title="Also search deleted instances that Nova still keeps (until they are archived). Addresses are matched against what Nova recorded, since Neutron removes a deleted instance's ports. Needs the admin role; slower on a busy cloud.">
+        <input type="checkbox" name="deleted" value="1"{% if deleted %} checked{% endif %}> Include deleted
+      </label>
       <button type="submit">Look up</button>
     </form>
   </header>
@@ -41,6 +58,10 @@
         <p>A name regex is a Python regular expression searched for anywhere in the name, ignoring case:
           <code>web</code> matches <code>web-01</code> and <code>old-web</code>, <code>^web-\d+$</code> only
           <code>web-</code> and digits. At most 100 instances are listed.</p>
+        <p><strong>Include deleted</strong> also searches deleted instances, as long as Nova still keeps their
+          records (operators may archive or purge them). Their addresses are the ones Nova recorded, so an
+          address can match several instances that had it at different times; the deletion time tells them
+          apart.</p>
       </section>
     {% else %}
       {% if result.error %}<div class="alert">{{ result.error }}</div>{% endif %}
@@ -57,22 +78,26 @@
           {% else %}{{ result.instances|length }} instances match “{{ query }}”{% endif %}
         </h2>
         {% if result.instances|length > 1 %}<p class="hint">The address or name isn't unique, so every match is listed.</p>{% endif %}
+        {% set deleted_count = result.instances | selectattr("deleted") | list | length %}
+        {% if deleted_count %}<p class="hint">{{ deleted_count }} of them {{ "is" if deleted_count == 1 else "are" }} deleted, shown greyed out with when {{ "it was" if deleted_count == 1 else "they were" }} deleted.</p>{% endif %}
         <div class="table-scroll">
           <table class="grid results">
             <thead><tr><th>Instance ID</th><th>Instance name</th><th>Owner</th><th>Project</th><th>Status</th><th>Addresses</th><th>Matched by</th></tr></thead>
             <tbody>
               {% for i in result.instances %}
-              <tr>
+              <tr{% if i.deleted %} class="deleted"{% endif %}>
                 <td class="mono nowrap">
-                  {{ copy_button(i.id, "instance ID") }}{{ console_link(i.id, i.name) }}
-                  {% if instance_tool %}<a href="{{ url_for('instance.index', q=i.id) }}"
+                  {{ copy_button(i.id, "instance ID") }}{% if not i.deleted %}{{ console_link(i.id, i.name) }}{% endif %}{{ baremetal_link(i.baremetal_node, i.name) }}
+                  {% if instance_tool and not i.deleted %}<a href="{{ url_for('instance.index', q=i.id) }}"
                      data-loading="Querying Nova, Neutron and Cinder for {{ i.name or i.id }}…">{{ i.id }}</a>
                   {% else %}{{ i.id }}{% endif %}
                 </td>
                 <td>{{ i.name or "—" }}</td>
                 <td>{{ i.user_name or "—" }}<div class="mono muted small">{{ i.user_id }}</div></td>
                 <td>{{ i.project_name or "—" }}<div class="mono muted small">{{ i.project_id }}</div></td>
-                <td>{{ i.status or "—" }}</td>
+                <td>{% if i.deleted %}<span class="badge-deleted">Deleted</span>
+                  {% if i.deleted_at %}<div class="mono muted small nowrap">{{ i.deleted_at | replace("T", " ") }}</div>{% endif %}
+                  {% else %}{{ i.status or "—" }}{% endif %}</td>
                 <td class="mono">{{ i.addresses | join(", ") or "—" }}</td>
                 <td class="small">{{ i.matched_by | join(", ") }}</td>
               </tr>
@@ -80,7 +105,7 @@
             </tbody>
           </table>
         </div>
-        <p class="export"><a href="{{ url_for('address.export_csv', q=query, mode=mode) }}" download>Export to CSV</a></p>
+        <p class="export"><a href="{{ url_for('address.export_csv', q=query, mode=mode, deleted=1 if deleted else None) }}" download>Export to CSV</a></p>
       </section>
       {% endif %}
     {% endif %}

@@ -1,6 +1,20 @@
+{#
+  SPDX-License-Identifier: GPL-3.0-or-later
+  This file is part of OpenStack Visualiser (osviz).
+
+  osviz is free software: you can redistribute it and/or modify it under the terms of the
+  GNU General Public License as published by the Free Software Foundation, either version 3
+  of the License, or (at your option) any later version.
+
+  osviz is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without
+  even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+  GNU General Public License for more details. You should have received a copy of it in the
+  LICENSE file; if not, see <https://www.gnu.org/licenses/>.
+-#}
 {% from "instance/_macros.html" import card, pop %}
 {% from "osviz/_copy.html" import copy_button %}
 {% from "osviz/_console.html" import console_link %}
+{% from "osviz/_baremetal.html" import baremetal_link %}
 <!doctype html>
 <html lang="en">
 <head>
@@ -49,7 +63,7 @@
             {% for c in result.candidates %}
             <tr>
               <td><a href="{{ url_for('instance.index', q=c.id) }}" data-loading="Querying Nova, Neutron and Cinder for {{ c.name }}…">{{ c.name }}</a></td>
-              <td class="mono nowrap">{{ copy_button(c.id, "instance ID") }}{{ console_link(c.id, c.name) }}{{ c.id }}</td>
+              <td class="mono nowrap">{{ copy_button(c.id, "instance ID") }}{{ console_link(c.id, c.name) }}{{ baremetal_link(c.baremetal_node, c.name) }}{{ c.id }}</td>
               <td>{{ c.project_name or "—" }}<div class="mono muted small">{{ c.project_id }}</div></td>
               <td>{{ c.status }}</td>
               <td class="mono">{{ c.addresses | join(", ") or "—" }}</td>
@@ -68,7 +82,11 @@
     <section class="result" data-instance="{{ d.id }}">
       <div class="result-head">
         <h2>{{ d.instance.title }}</h2>
-        <span class="muted">{% if d.project.name %}project <strong>{{ d.project.name }}</strong> · {% endif %}{{ copy_button(d.id, "instance ID") }}{{ console_link(d.id, d.instance.title) }}<code>{{ d.id }}</code></span>
+        <span class="muted">{% if d.project.name %}project <strong>{{ d.project.name }}</strong> · {% endif %}{{ copy_button(d.id, "instance ID") }}{{ console_link(d.id, d.instance.title) }}{{ baremetal_link(d.baremetal_node, d.instance.title) }}<code>{{ d.id }}</code></span>
+        {% if d.baremetal_node and osviz_baremetal %}
+        <a class="history-link" href="{{ url_for('baremetal.node', node_id=d.baremetal_node) }}"
+           data-loading="Reading the bare metal node from Ironic…">Bare metal node</a>
+        {% endif %}
         {% if osviz_tools | selectattr("slug", "equalto", "migrations") | list %}
         <a class="history-link" href="{{ url_for('migrations.instance', instance_id=d.id) }}"
            data-loading="Reading the instance's migrations from Nova…">Migration history</a>
@@ -125,7 +143,7 @@
                 {% if d.nova_only_groups %}<p class="empty small">Nova also lists {{ d.nova_only_groups | join(", ") }}, not on a visible port.</p>{% endif %}
               </div>
               <div class="cluster">
-                <div class="cluster-title">Hypervisor</div>
+                <div class="cluster-title">{{ "Bare metal node" if d.baremetal_node else "Hypervisor" }}</div>
                 <div class="cluster-children">{{ card(d.hypervisor) }}</div>
               </div>
               <div class="cluster">
