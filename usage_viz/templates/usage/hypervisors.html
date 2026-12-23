@@ -20,7 +20,7 @@
 {% block content %}
 <h2>All hypervisors</h2>
 <div class="stats">
-  {{ stat(rows|length, "hypervisors" if not kernel_filter else "hypervisors shown") }}
+  {{ stat(rows|length, "hypervisors shown" if kernel_filter or empty_only else "hypervisors") }}
   {{ stat(instance_total, "instances") }}
   {{ stat(vcpu_total, "vCPUs used") }}
   {% if snap.kernels_known %}
@@ -29,8 +29,8 @@
   {% endif %}
 </div>
 
-{% if snap.kernels_known %}
 <form class="toolbar kernel-filter" method="get" action="{{ url_for('usage.hypervisors') }}">
+  {% if snap.kernels_known %}
   <label>Kernel
     <select name="kernel" data-autosubmit aria-label="Show only hypervisors running this kernel version">
       <option value="">All versions ({{ snap.hypervisors|length }})</option>
@@ -38,9 +38,15 @@
       {% if no_kernel_count %}<option value="{{ no_kernel }}"{% if kernel_filter == no_kernel %} selected{% endif %}>No version reported ({{ no_kernel_count }})</option>{% endif %}
     </select>
   </label>
+  {% endif %}
+  <label class="check"><input type="checkbox" name="empty" value="1" data-autosubmit{% if empty_only %} checked{% endif %}>
+    Only empty hypervisors ({{ empty_count }})</label>
   <noscript><button type="submit">Show</button></noscript>
-  {% if kernel_filter %}<a href="{{ url_for('usage.hypervisors') }}">Show all</a>{% endif %}
+  {% if kernel_filter or empty_only %}<a href="{{ url_for('usage.hypervisors') }}">Show all</a>{% endif %}
+  <a class="export" href="{{ url_for('usage.hypervisors_export', kernel=kernel_filter or None, empty=1 if empty_only else None) }}"
+     download data-no-loading>Export to CSV</a>
 </form>
+{% if snap.kernels_known %}
 <p class="meta">Kernel versions come from each hypervisor's SNMP sysDescr.0 and every version discovered is
   recorded. A hypervisor marked <span class="tag tag-warn">changed</span> has run more than one; open its
   history for when each was last seen.</p>
@@ -93,6 +99,9 @@
   </tbody>
 </table></div>
 {% else %}
-<p class="empty">{{ "No hypervisor runs this kernel version." if kernel_filter else "No hypervisors found." }}</p>
+<p class="empty">{% if empty_only and kernel_filter %}No empty hypervisor runs this kernel version.
+  {%- elif empty_only %}Every hypervisor runs at least one instance.
+  {%- elif kernel_filter %}No hypervisor runs this kernel version.
+  {%- else %}No hypervisors found.{% endif %}</p>
 {% endif %}
 {% endblock %}

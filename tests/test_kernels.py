@@ -148,6 +148,38 @@ def test_kernel_filter(client):
     assert len(re.findall(r'data-title="', client.get("/usage/hypervisors?kernel=9.9").get_data(as_text=True))) == 7
 
 
+def test_empty_hypervisors_filter(client):
+    html = client.get("/usage/hypervisors?empty=1").get_data(as_text=True)
+    names = re.findall(r'data-title="([^"]+)"', html)
+    assert "compute-03.example.com" in names and "compute-02.example.com" not in names
+    assert 'name="empty" value="1" data-autosubmit checked' in html
+    assert f"Only empty hypervisors ({len(names)})" in html
+    assert 'href="/usage/hypervisors.csv?empty=1"' in html
+    # Combined with the kernel filter: gpu-02 (no version) runs an instance.
+    html = client.get("/usage/hypervisors?empty=1&kernel=-").get_data(as_text=True)
+    assert not re.findall(r'data-title="', html) and "No empty hypervisor runs this kernel version." in html
+
+
+def test_hypervisors_csv_export(client):
+    import csv
+    import io
+
+    r = client.get("/usage/hypervisors.csv")
+    assert r.status_code == 200 and r.mimetype == "text/csv"
+    assert r.headers["Content-Disposition"] == 'attachment; filename="hypervisors.csv"'
+    rows = list(csv.DictReader(io.StringIO(r.get_data(as_text=True))))
+    assert len(rows) == 7 and [x["hypervisor"] for x in rows] == sorted(x["hypervisor"] for x in rows)
+    gpu = next(x for x in rows if x["hypervisor"] == "gpu-02.example.com")
+    assert gpu["instances"] == "1" and gpu["vcpus_used"] == "16" and gpu["kernel"] == ""
+    assert gpu["aggregates"] == "gpu-a100; maintenance"
+    # The same filters as the page.
+    r = client.get("/usage/hypervisors.csv?empty=1&kernel=6.8.0-45-generic")
+    assert 'filename="hypervisors-empty-kernel-6.8.0-45-generic.csv"' in r.headers["Content-Disposition"]
+    rows = list(csv.DictReader(io.StringIO(r.get_data(as_text=True))))
+    assert [(x["hypervisor"], x["instances"], x["disabled_reason"]) for x in rows] == [
+        ("compute-03.example.com", "0", "Memory DIMM replacement, ticket OPS-4412")]
+
+
 def test_kernel_versions_sort_numerically():
     from usage_viz.model import version_key
 

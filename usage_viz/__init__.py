@@ -15,7 +15,8 @@
 Hypervisors grouped by host aggregate with their instances and vCPU use
 (oversubscription against Placement shaded red), every hypervisor in one list
 with its aggregates and kernel version (over SNMP, with the history of
-versions when it has changed; filterable by version), instances not on any
+versions when it has changed; filterable by version and to the hypervisors
+running no instances, and exported as CSV), instances not on any
 hypervisor, and instances grouped by flavor. Ported from the standalone
 ``hypervisor_usage.py`` report.
 
@@ -35,13 +36,16 @@ starts a collection and returns a "collecting" page (HTTP 202) that polls
 """
 
 import collections
+import csv
+import io
 import logging
 import math
+import re
 import time
 
-from flask import Blueprint, abort, jsonify, redirect, render_template, request, url_for
+from flask import Blueprint, Response, abort, jsonify, redirect, render_template, request, url_for
 
-from osviz.display import cli
+from osviz.display import cli, csv_cell
 from osviz.kernel_history import view as history_view
 from osviz.tools import Tool
 
@@ -100,10 +104,15 @@ def hypervisor_context(snap, slug):
 NO_KERNEL = "-"  # the kernel filter's value for hypervisors with no version reported
 
 
-def all_hypervisor_rows(snap, kernel_filter=""):
-    """One row per hypervisor for the "All hypervisors" view, by name, optionally of one kernel version."""
+def all_hypervisor_rows(snap, kernel_filter="", empty_only=False):
+    """One row per hypervisor for the "All hypervisors" view, by name.
+
+    Optionally only those of one kernel version, or (``empty_only``) those running no instances.
+    """
     rows = []
     for hv in sorted(snap.hypervisors, key=lambda h: h.name.lower()):
+        if empty_only and hv.instances:
+            continue
         if kernel_filter == NO_KERNEL and hv.kernel:
             continue
         if kernel_filter not in ("", NO_KERNEL) and hv.kernel != kernel_filter:
@@ -117,6 +126,41 @@ def all_hypervisor_rows(snap, kernel_filter=""):
             "history": history_view(hv.kernel_history),
         })
     return rows
+
+
+def _number(value):
+    """A number for CSV: no thousands separators, an integer when whole."""
+    if value is None:
+        return None
+    return int(value) if value == int(value) else round(value, 1)
+
+
+# The "All hypervisors" CSV export: (header, value of a row).
+CSV_COLUMNS = [
+    ("hypervisor", lambda r: r["hv"].name),
+    ("host", lambda r: r["hv"].host),
+    ("type", lambda r: r["hv"].hypervisor_type),
+    ("host_ip", lambda r: r["hv"].host_ip),
+    ("state", lambda r: r["hv"].state),
+    ("status", lambda r: r["hv"].status),
+    ("disabled_reason", lambda r: r["hv"].disabled_reason),
+    ("aggregates", lambda r: "; ".join(a.name for a in r["aggregates"])),
+    ("instances", lambda r: len(r["hv"].instances)),
+    ("vcpus_used", lambda r: r["hv"].vcpus_used),
+    ("vcpu_limit", lambda r: _number(r["hv"].vcpu_limit)),
+    ("kernel", lambda r: r["hv"].kernel),
+    ("kernel_changed", lambda r: "yes" if r["hv"].kernel_changed else "no"),
+    ("sys_descr", lambda r: r["hv"].sys_descr),
+]
+
+
+def hypervisors_csv(rows):
+    out = io.StringIO()
+    writer = csv.writer(out, lineterminator="\r\n")
+    writer.writerow([name for name, _value in CSV_COLUMNS])
+    for r in rows:
+        writer.writerow([csv_cell(value(r)) for _name, value in CSV_COLUMNS])
+    return out.getvalue()
 
 
 def blueprint(backend):
@@ -180,23 +224,42 @@ def blueprint(backend):
         return render_template("usage/aggregate.html", snap=snap, agg=agg, rows=hypervisor_rows(agg),
                                any_limits=any(h.vcpu_limit is not None for h in agg.hypervisors))
 
+    def hypervisor_filters(snap):
+        """The "All hypervisors" filters from the query string: (kernel version, empty only)."""
+        kernel_filter = request.args.get("kernel", "").strip()
+        if kernel_filter not in {"", NO_KERNEL, *(v for v, _ in snap.kernel_versions())}:
+            kernel_filter = ""  # a version no hypervisor reports any more: show them all
+        return kernel_filter, request.args.get("empty") == "1"
+
     @bp.get("/hypervisors")
     def hypervisors():
         snap, error = load()
         if error:
             return error
         versions = snap.kernel_versions()
-        kernel_filter = request.args.get("kernel", "").strip()
-        if kernel_filter not in {"", NO_KERNEL, *(v for v, _ in versions)}:
-            kernel_filter = ""  # a version no hypervisor reports any more: show them all
-        rows = all_hypervisor_rows(snap, kernel_filter)
+        kernel_filter, empty_only = hypervisor_filters(snap)
+        rows = all_hypervisor_rows(snap, kernel_filter, empty_only)
         return render_template(
             "usage/hypervisors.html", snap=snap, rows=rows, versions=versions, kernel_filter=kernel_filter,
+            empty_only=empty_only, empty_count=sum(1 for h in snap.hypervisors if not h.instances),
             no_kernel=NO_KERNEL, no_kernel_count=sum(1 for h in snap.hypervisors if not h.kernel),
             changed=sum(1 for r in rows if r["hv"].kernel_changed),
             instance_total=sum(len(r["hv"].instances) for r in rows),
             vcpu_total=sum(r["hv"].vcpus_used for r in rows),
             any_limits=any(r["hv"].vcpu_limit is not None for r in rows))
+
+    @bp.get("/hypervisors.csv")
+    def hypervisors_export():
+        """The "All hypervisors" rows, with the same filters, as CSV."""
+        snap, error = load()
+        if error:
+            return error
+        kernel_filter, empty_only = hypervisor_filters(snap)
+        kernel = "none" if kernel_filter == NO_KERNEL else re.sub(r"[^A-Za-z0-9._-]+", "_", kernel_filter)[:60]
+        name = "hypervisors" + ("-empty" if empty_only else "") + (f"-kernel-{kernel}" if kernel_filter else "")
+        return Response(hypervisors_csv(all_hypervisor_rows(snap, kernel_filter, empty_only)),
+                        mimetype="text/csv",
+                        headers={"Content-Disposition": f'attachment; filename="{name}.csv"'})
 
     @bp.get("/unplaced")
     def unplaced():

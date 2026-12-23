@@ -43,6 +43,7 @@ import re
 
 from flask import Blueprint, Response, jsonify, render_template, request
 
+from osviz.display import csv_cell
 from osviz.tools import Tool
 
 from .backend import MODES, InvalidQuery
@@ -55,20 +56,12 @@ CSV_COLUMNS = (("instance_id", "id"), ("instance_name", "name"), ("owner", "user
                ("matched_by", "matched_by"))
 
 
-def _cell(value):
-    """A CSV cell; lists joined with spaces, and a leading = + - @ neutralised so spreadsheets don't run it."""
-    if isinstance(value, (list, tuple)):
-        value = " ".join(str(v) for v in value)
-    value = "" if value is None else str(value)
-    return "'" + value if value[:1] in ("=", "+", "-", "@", "\t", "\r") else value
-
-
 def to_csv(instances):
     out = io.StringIO()
     writer = csv.writer(out, lineterminator="\r\n")
     writer.writerow([name for name, _key in CSV_COLUMNS])
     for inst in instances:
-        writer.writerow([_cell(inst.get(key)) for _name, key in CSV_COLUMNS])
+        writer.writerow([csv_cell(inst.get(key)) for _name, key in CSV_COLUMNS])
     return out.getvalue()
 
 

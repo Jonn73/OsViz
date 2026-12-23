@@ -191,6 +191,9 @@ table.compact th, table.compact td { padding: 5px 8px; }
 .mono { font-family: var(--mono); font-size: 0.85rem; }
 .kernel-filter { align-items: center; flex-wrap: wrap; gap: 12px; }
 .kernel-filter select { font: inherit; font-size: 0.85rem; padding: 3px 6px; margin-left: 6px; }
+.kernel-filter label { margin-left: 0; }
+.kernel-filter .check { display: inline-flex; align-items: center; gap: 6px; }
+.kernel-filter .export { margin-left: auto; font-size: 0.85rem; }
 table.all-hvs td.wrap { white-space: normal; }
 table.all-hvs tr.over td { background: var(--over-bg); }
 details.kernel-history { margin-top: 4px; font-size: 0.8rem; }

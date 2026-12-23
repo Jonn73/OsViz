@@ -291,7 +291,9 @@ background collection and sets `Hypervisor.host_ip`/`kernel_address`/`kernel`/`s
 `kernel_history` (a copy taken at collection time); `Snapshot.kernels_known` and `kernel_versions()`
 (numeric `version_key()` order). `/usage/hypervisors` ("All hypervisors" tab, `all_hypervisor_rows()`)
 lists every hypervisor with aggregates, instances, vCPUs and kernel, `?kernel=<version>` (or `-`, none
-reported; unknown values show all) filters, and `select[data-autosubmit]` submits on change.
+reported; unknown values show all) and `?empty=1` (no instances) filter, and `[data-autosubmit]` submits on change.
+`/usage/hypervisors.csv` exports the same rows (`hypervisors_csv()`, `CSV_COLUMNS`, cells via
+`display.csv_cell()`, the formula-neutralising helper the address tool's CSV uses too).
 
 `Snapshot.hypervisor_slug()` and `hypervisor_by_slug()` (cached per snapshot, never
 written to the cache file) and `model.flavor_summary()` feed `templates/usage/_hypervisor.html` (via `hypervisor_context()`, which also
@@ -393,7 +395,7 @@ Same `backend → viewmodel → template + JS` flow and API-name dicts as the Oc
   merges into its row instead of the "no longer exists" note. 403 → `DELETED_FORBIDDEN` note, live results
   kept. `sort_instances()` puts live before deleted, newest deleted first. Deleted rows get no instance-tool
   or console link. The result cache key includes `deleted`; the CSV has `deleted_at`.
-- `/address/export.csv` (`to_csv()`, `CSV_COLUMNS`, formula-neutralising `_cell()`): header-only CSV when
+- `/address/export.csv` (`to_csv()`, `CSV_COLUMNS`, formula-neutralising `display.csv_cell()`): header-only CSV when
   nothing matched, plain-text error for 400/502. The link has `download`, which `loading.js` skips.
   Instance IDs have the suite's copy buttons (`osviz/_copy.html`, `copy.js`).
 - `cache.ResultCache`: the page and `/api/lookup` always search afresh and `put()` 200/404 results; the

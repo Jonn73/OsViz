@@ -43,6 +43,14 @@ def cli(*args):
     return "openstack " + " ".join(shlex.quote(str(a)) for a in args)
 
 
+def csv_cell(value):
+    """A CSV cell; lists joined with spaces, and a leading = + - @ neutralised so spreadsheets don't run it."""
+    if isinstance(value, (list, tuple)):
+        value = " ".join(str(v) for v in value)
+    value = "" if value is None else str(value)
+    return "'" + value if value[:1] in ("=", "+", "-", "@", "\t", "\r") else value
+
+
 def human_bytes(n):
     size = float(n)
     for unit in ("B", "KiB", "MiB", "GiB", "TiB"):

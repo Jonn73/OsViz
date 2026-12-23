@@ -802,7 +802,9 @@ Served at `/usage/`, with four views:
   kernel has changed is marked **changed**, with the history of every version
   recorded and when each was first and last seen. The **Kernel** list shows
   only the hypervisors running one discovered version (or with none
-  reported). Each name opens the hypervisor frame described below.
+  reported), and **Only empty hypervisors** those running no instances.
+  **Export to CSV** downloads the hypervisors shown, with the same filters.
+  Each name opens the hypervisor frame described below.
 * **By flavor**: flavors grouped by type (names are `<type>.<size>`), with
   sizes in vCPU order and a page per type. Each size expands to its
   instances, with sorting on any column and a state filter. Each instance's
