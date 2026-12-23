@@ -144,7 +144,7 @@ def test_fixed_ip_maps_to_instance_with_owner_and_project():
     assert r["instances"] == [{
         "id": "s1", "name": "web", "status": "ACTIVE", "user_id": "u1", "user_name": "alice",
         "project_id": "proj1", "project_name": "web-team", "addresses": ["10.0.0.5"],
-        "matched_by": ["fixed IP 10.0.0.5"]}]
+        "matched_by": ["fixed IP 10.0.0.5"], "deleted": False, "deleted_at": None, "baremetal_node": None}]
     assert conn.name_queries == []  # no name search for an IP
 
 
@@ -259,7 +259,7 @@ def test_openstack_failure_resets_connection():
     class Broken(MockBackend):
         resets = 0
 
-        def find(self, query, mode="address"):
+        def find(self, query, mode="address", deleted=False):
             raise RuntimeError("boom")
 
         def reset(self):
@@ -406,9 +406,9 @@ class CountingMock(MockBackend):
     def __init__(self):
         self.calls = []
 
-    def find(self, query, mode="address"):
-        self.calls.append((query, mode))
-        return super().find(query, mode)
+    def find(self, query, mode="address", deleted=False):
+        self.calls.append((query, mode) + (("deleted",) if deleted else ()))
+        return super().find(query, mode, deleted)
 
 
 def test_csv_export_uses_the_cached_search(tmp_path, monkeypatch):
@@ -440,6 +440,10 @@ def test_csv_export_uses_the_cached_search(tmp_path, monkeypatch):
     export_worker.get("/address/export.csv?q=web(&mode=regex")
     export_worker.get("/address/export.csv?q=web(&mode=regex")
     assert backend.calls.count(("web(", "regex")) == 2
+    # Include deleted is a different search, cached separately.
+    page_worker.get("/address/?q=10.20.0.8&deleted=1")
+    export_worker.get("/address/export.csv?q=10.20.0.8&mode=address&deleted=1")
+    assert backend.calls.count(("10.20.0.8", "address", "deleted")) == 1
 
 
 def test_cache_expiry_scope_and_files(tmp_path):
@@ -490,3 +494,121 @@ def test_cache_minutes(monkeypatch, value, minutes):
     else:
         monkeypatch.setenv("OSVIZ_SEARCH_CACHE_MINUTES", value)
     assert cache_minutes() == minutes
+
+
+# -- include deleted ---------------------------------------------------------------
+
+def _deleted_server(sid, name, addrs, deleted_at="2026-11-02T14:05:11.000000", **extra):
+    server = _server(sid, name, "proj1", "u1", addrs, **{"OS-SRV-USG:terminated_at": deleted_at, **extra})
+    server._data["status"] = server.status = "DELETED"
+    return server
+
+
+class DeletedCompute:
+    """Wraps a FakeConn's compute: ``deleted_only`` listings come from ``deleted`` and are recorded."""
+
+    def __init__(self, live, deleted, forbidden=False):
+        self.live, self.deleted, self.forbidden, self.queries = live, deleted, forbidden, []
+
+    def get_server(self, sid):
+        return self.live.get_server(sid)
+
+    def servers(self, details=True, deleted_only=False, **filters):
+        if not deleted_only:
+            return self.live.servers(**filters)
+        self.queries.append({"details": details, **filters})
+        if self.forbidden:
+            raise ForbiddenException("forbidden")
+        found = list(self.deleted)
+        for key, value in filters.items():
+            if key == "all_projects":
+                assert value is True
+            elif key == "id":
+                found = [s for s in found if s.id == value]
+            elif key == "name":
+                found = [s for s in found if re.search(value, s.name)]
+            else:  # ipv4_address / ipv6_address: Nova's regex over the recorded addresses
+                found = [s for s in found if any(re.search(value, a["addr"]) for a in s.addresses["net"])]
+        return [NS(id=s.id, name=s.name) for s in found] if not details else found
+
+
+def _with_deleted(conn, deleted, forbidden=False):
+    conn.compute = DeletedCompute(conn.compute, deleted, forbidden)
+    return conn
+
+
+def test_address_finds_live_and_deleted_instances_that_had_it():
+    conn = _with_deleted(FakeConn(ports=[_port("p1", "10.0.0.5")], servers=[_server("s1", "web", "proj1", "u1",
+                                                                                     ["10.0.0.5"])],
+                                  users={"u1": "alice"}, projects={"proj1": "web-team"}),
+                         [_deleted_server("d1", "web", ["10.0.0.5"], "2026-01-01T00:00:00.000000"),
+                          _deleted_server("d2", "web", ["10.0.0.5"], "2026-06-01T00:00:00.000000"),
+                          _deleted_server("d3", "web", ["10.0.0.50"])])
+    b = _backend(conn)
+    assert [i["id"] for i in b.find("10.0.0.5")["instances"]] == ["s1"]
+    assert conn.compute.queries == []  # not asked for
+    r = b.find("10.0.0.5", deleted=True)
+    assert [i["id"] for i in r["instances"]] == ["s1", "d2", "d1"]  # live first, then newest deleted
+    d2 = r["instances"][1]
+    assert d2["deleted"] is True and d2["deleted_at"] == "2026-06-01T00:00:00.000000"
+    assert d2["matched_by"] == ["recorded address 10.0.0.5"] and d2["user_name"] == "alice"
+    assert "secret" not in repr(r)
+    assert conn.compute.queries == [{"details": True, "all_projects": True, "ipv4_address": r"^10\.0\.0\.5$"}]
+
+
+def test_ipv6_address_and_names_of_deleted_instances():
+    conn = _with_deleted(FakeConn(), [_deleted_server("d1", "DB", ["fd00::5"])])
+    assert [i["id"] for i in _backend(conn).find("fd00::5", deleted=True)["instances"]] == ["d1"]
+    assert "ipv6_address" in conn.compute.queries[0]
+    r = _backend(conn, dns={"db.example.com": ["10.9.9.9"]}).find("db.example.com", deleted=True)
+    assert [(i["id"], i["matched_by"]) for i in r["instances"]] == [("d1", ["name"])]
+
+
+def test_port_of_a_deleted_instance_shows_its_row_not_a_note():
+    conn = _with_deleted(FakeConn(ports=[_port("p1", "10.0.0.5", device="d1")]),
+                         [_deleted_server("d1", "web", ["10.0.0.5"])])
+    r = _backend(conn).find("10.0.0.5", deleted=True)
+    assert r["notes"] == []
+    assert r["instances"][0]["matched_by"] == ["fixed IP 10.0.0.5", "recorded address 10.0.0.5"]
+
+
+def test_regex_includes_deleted_instances():
+    b, compute = _regex_backend(["web-01"])
+    deleted = DeletedCompute(compute, [_deleted_server("d1", "web-00", []), _deleted_server("d2", "db", [])])
+    b.conn.compute = deleted
+    r = b.find("^web", "regex", deleted=True)
+    assert [(i["name"], i["deleted"]) for i in r["instances"]] == [("web-00", True), ("web-01", False)]
+    assert deleted.queries == [{"details": False, "all_projects": True},
+                               {"details": True, "all_projects": True, "id": "d1"}]
+
+
+def test_deleted_listing_forbidden_becomes_a_note():
+    conn = _with_deleted(FakeConn(ports=[_port("p1", "10.0.0.5")], servers=[_server("s1", "web", "p", "u", [])]),
+                         [], forbidden=True)
+    r = _backend(conn).find("10.0.0.5", deleted=True)
+    assert [i["id"] for i in r["instances"]] == ["s1"]
+    assert r["notes"] == [addr_backend.DELETED_FORBIDDEN]
+
+
+def test_include_deleted_pages(client):
+    html = client.get("/address/?q=10.10.0.15").get_data(as_text=True)
+    assert "d0d0d0d0-0000-4000-8000-000000000001" not in html and 'name="deleted" value="1">' in html
+    r = client.get("/address/?q=10.10.0.15&deleted=1")
+    html = r.get_data(as_text=True)
+    assert r.status_code == 200 and "2 instances match" in html and 'value="1" checked>' in html
+    assert html.count('class="deleted"') == 1 and "2026-11-02 14:05:11" in html
+    # The deleted row links to neither the instance tool nor the console.
+    assert "/instance/?q=d0d0d0d0" not in html and "/console/d0d0d0d0" not in html
+    assert "export.csv?q=10.10.0.15&amp;mode=address&amp;deleted=1" in html
+    only = client.get("/address/api/lookup?q=legacy-db&deleted=1").get_json()
+    assert [(i["name"], i["deleted"]) for i in only["instances"]] == [("legacy-db", True)]
+    assert client.get("/address/api/lookup?q=legacy-db").status_code == 404
+    csv_text = client.get("/address/export.csv?q=10.10.0.15&deleted=1").get_data(as_text=True)
+    assert "deleted_at" in csv_text.splitlines()[0] and "2026-11-02T14:05:11" in csv_text
+
+
+def test_mock_deleted_rows_match_backend_keys():
+    conn = _with_deleted(FakeConn(), [_deleted_server("d1", "web", ["10.0.0.5"])])
+    real = _backend(conn).find("10.0.0.5", deleted=True)
+    mock = MockBackend().find("10.50.0.7", deleted=True)
+    assert set(real["instances"][0]) == set(mock["instances"][0])

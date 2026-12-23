@@ -33,6 +33,7 @@ show the same details, and identifier rows carry ``copy_text`` (from
 from collections import defaultdict
 
 from osviz.display import cli, rows
+from osviz.ironic import node_from_hostname
 from osviz.kernel_history import view as history_view
 
 UNASSIGNED = "unassigned"
@@ -128,6 +129,8 @@ def _hypervisor_row(hv, group_dom, service, memberships, current, kernels=None):
         "cpu_info": rows({"cpu_info": hv.get("cpu_info")}) if hv.get("cpu_info") else [],
         "servers": sorted(servers, key=lambda s: (s.get("name") or "").lower()),
         "servers_known": "servers" in hv,
+        # An Ironic hypervisor is a bare metal node: its instances run on it (osviz/_baremetal.html).
+        "baremetal_node": node_from_hostname(hv.get("hypervisor_hostname"), hv.get("hypervisor_type") or None),
         "cli": [c for c in (
             cli("hypervisor", "show", hv["id"]),
             cli("compute", "service", "list", "--host", _host(hv), "--service", "nova-compute"),

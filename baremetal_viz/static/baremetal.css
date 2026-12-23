@@ -1,0 +1,114 @@
+/*
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ * This file is part of OpenStack Visualiser (osviz).
+ *
+ * osviz is free software: you can redistribute it and/or modify it under the terms of the
+ * GNU General Public License as published by the Free Software Foundation, either version 3
+ * of the License, or (at your option) any later version.
+ *
+ * osviz is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without
+ * even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+ * GNU General Public License for more details. You should have received a copy of it in the
+ * LICENSE file; if not, see <https://www.gnu.org/licenses/>.
+ */
+/* Tool styles; colour tokens and base page styles come from the shared osviz.css. */
+code, pre, .mono { font-family: var(--mono); font-size: 12px; }
+pre { margin: 0; white-space: pre-wrap; }
+.muted { color: var(--muted); }
+.small { font-size: 12px; }
+.nowrap { white-space: nowrap; }
+.visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+
+.topbar {
+  display: flex; flex-wrap: wrap; gap: 12px 24px; align-items: center;
+  padding: 14px 24px; background: var(--surface); border-bottom: 1px solid var(--border);
+}
+.topbar h1 { margin: 0; font-size: 17px; white-space: nowrap; }
+.topbar h1 a { color: inherit; text-decoration: none; }
+.search { display: flex; gap: 8px; flex: 1 1 420px; max-width: 720px; }
+.search input {
+  flex: 1; min-width: 0; padding: 8px 12px; font: inherit; color: var(--text);
+  background: var(--bg); border: 1px solid var(--border); border-radius: 6px;
+}
+.search input:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
+.search button, .button {
+  display: inline-block; font: inherit; padding: 8px 14px; border-radius: 6px; cursor: pointer;
+  text-decoration: none; border: 1px solid var(--accent); background: var(--accent); color: #fff;
+}
+
+main { padding: 16px 24px 48px; }
+.intro { max-width: 80ch; color: var(--muted); margin-top: 0; }
+.page-title { font-size: 18px; margin: 4px 0 10px; }
+.alert {
+  margin: 10px 0; padding: 10px 14px; border-radius: 6px; overflow-wrap: anywhere;
+  border: 1px solid var(--bad); border-left-width: 4px; background: var(--surface);
+}
+.alert-warn { border-color: var(--warn); }
+.alert-soft { border-color: var(--warn); color: var(--muted); font-size: 13px; }
+.alert-soft.note { border-color: var(--border); }
+.empty { color: var(--muted); font-style: italic; font-size: 13px; margin: 4px 0; }
+.error-text { color: var(--bad); max-width: 40ch; }
+.totals { display: flex; flex-wrap: wrap; gap: 4px 16px; margin: 0 0 12px; color: var(--muted); }
+.totals strong { color: var(--text); }
+.totals .t-warn strong { color: var(--warn); }
+
+.st-ok { --c: var(--ok); } .st-warn { --c: var(--warn); } .st-bad { --c: var(--bad); }
+.st-info { --c: var(--info); } .st-off { --c: var(--off); } .st-pending { --c: var(--pending); }
+.badges { display: inline-flex; flex-wrap: wrap; gap: 4px; }
+.badge {
+  font-size: 11px; font-weight: 600; padding: 1px 7px; border-radius: 10px; white-space: nowrap;
+  color: var(--c, var(--muted)); border: 1px solid var(--c, var(--border));
+}
+.b-ok { --c: var(--ok); } .b-warn { --c: var(--warn); } .b-bad { --c: var(--bad); }
+.b-info { --c: var(--info); } .b-off { --c: var(--off); } .b-pending { --c: var(--pending); }
+
+.table-scroll { overflow-x: auto; }
+table.grid { border-collapse: collapse; font-size: 13px; }
+table.grid th, table.grid td { text-align: left; vertical-align: top; padding: 5px 12px 5px 0; border-bottom: 1px solid var(--border); }
+table.grid th { font-size: 11px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); font-weight: 600; }
+table.nodes { width: 100%; background: var(--surface); }
+table.nodes td:first-child, table.nodes th:first-child { padding-left: 10px; border-left: 4px solid var(--c, transparent); }
+table.nodes thead th:first-child { border-left-color: transparent; }
+.node-name { font-weight: 600; text-decoration: none; }
+
+/* The node card */
+.card {
+  --c: var(--info);
+  background: var(--surface); border: 1px solid var(--border); border-top: 5px solid var(--c);
+  border-radius: 10px; box-shadow: var(--shadow); padding: 16px 20px 20px; max-width: 1400px;
+}
+.card-head { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 10px 20px; align-items: flex-start; }
+.card-kind { font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
+.card-head h2 { margin: 2px 0; font-size: 22px; overflow-wrap: anywhere; }
+.hero { display: grid; gap: 14px; grid-template-columns: repeat(auto-fit, minmax(min(420px, 100%), 1fr)); margin-top: 14px; }
+.panels { display: grid; gap: 14px; grid-template-columns: repeat(auto-fit, minmax(min(380px, 100%), 1fr)); align-items: start; }
+.panel {
+  background: var(--bg); border: 1px solid var(--border); border-radius: 8px; padding: 10px 14px 12px;
+  margin-top: 14px; min-width: 0;
+}
+.hero .panel, .panels .panel { margin-top: 14px; }
+.panel h3 { margin: 0 0 6px; font-size: 13px; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); }
+.panel.hardware, .panel.bmc { border-left: 4px solid var(--accent); }
+.hw-title { margin: 2px 0; font-size: 20px; font-weight: 600; }
+.hw-serial { margin: 2px 0 6px; font-size: 14px; color: var(--muted); }
+.hw-serial .mono { font-size: 14px; color: var(--text); }
+.bmc-address { margin: 2px 0 8px; font-size: 16px; font-weight: 600; }
+.bmc-address .mono { font-size: 16px; }
+.source { color: var(--muted); font-size: 12px; margin: 6px 0 0; }
+.instance-line { display: flex; align-items: center; gap: 8px; margin: 2px 0 6px; font-size: 16px; }
+.section-title {
+  font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .05em;
+  color: var(--muted); margin: 12px 0 4px;
+}
+.kv { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+.kv th, .kv td { text-align: left; vertical-align: top; padding: 3px 8px 3px 0; border-bottom: 1px solid var(--border); }
+.kv th { width: 34%; font-weight: 500; color: var(--muted); }
+.kv td { overflow-wrap: anywhere; }
+details.raw summary { cursor: pointer; color: var(--accent); font-size: 13px; }
+details.raw[open] summary { margin-bottom: 6px; }
+
+@media (max-width: 700px) {
+  .topbar, main { padding-left: 16px; padding-right: 16px; }
+  .search { flex-basis: 100%; }
+  .card { padding: 12px; }
+}

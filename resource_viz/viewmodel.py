@@ -25,6 +25,7 @@ which is what Placement lets consumers allocate, and a usage bar against it.
 import re
 
 from osviz.display import cli
+from osviz.ironic import node_of
 
 # Shown first, in this order; other resource classes follow alphabetically.
 CLASS_ORDER = ("VCPU", "PCPU", "MEMORY_MB", "DISK_GB")
@@ -213,6 +214,7 @@ def instances(listing):
             "networks": networks(s),
             "image": (images.get(image) or image) if image else "N/A (booted from volume)",
             "flavor": flavor.get("original_name") or flavor.get("name") or flavor.get("id") or "",
+            "baremetal_node": node_of(s),
         })
     rows.sort(key=lambda r: (natural_key(r["name"]), r["id"] or ""))
     counts = {}

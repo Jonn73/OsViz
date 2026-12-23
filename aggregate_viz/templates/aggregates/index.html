@@ -14,6 +14,7 @@
 {% from "osviz/_freshness.html" import freshness %}
 {% from "osviz/_copy.html" import copy_button, cli_lines %}
 {% from "osviz/_console.html" import console_link %}
+{% from "osviz/_baremetal.html" import baremetal_link %}
 {% macro bar(u, label) -%}
   {%- if u -%}
   <div class="usage" title="{{ label }}: {{ u.text }}">
@@ -212,7 +213,7 @@
                       <div class="section-title">Instances ({{ r.servers|length if r.servers_known else "unknown" }})</div>
                       {% if r.servers %}
                       <table class="kv servers">
-                        {% for s in r.servers %}<tr><th>{{ s.name or "—" }}</th><td class="mono">{% if s.uuid %}{{ copy_button(s.uuid, "instance ID") }}{{ console_link(s.uuid, s.name) }}{% endif %}{{ s.uuid }}</td></tr>{% endfor %}
+                        {% for s in r.servers %}<tr><th>{{ s.name or "—" }}</th><td class="mono">{% if s.uuid %}{{ copy_button(s.uuid, "instance ID") }}{{ console_link(s.uuid, s.name) }}{{ baremetal_link(r.baremetal_node, s.name) }}{% endif %}{{ s.uuid }}</td></tr>{% endfor %}
                       </table>
                       {% elif r.servers_known %}<p class="empty">No instances.</p>
                       {% else %}<p class="empty">This cloud's API does not list instances per hypervisor.</p>{% endif %}

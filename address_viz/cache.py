@@ -66,8 +66,8 @@ class ResultCache:
         log.warning("Instance search cache directory %s unusable (%s); caching in memory", self.directory, error)
         return error
 
-    def _key(self, mode, query):
-        raw = json.dumps([self.scope, mode, query])
+    def _key(self, mode, query, deleted=False):
+        raw = json.dumps([self.scope, mode, query] + (["deleted"] if deleted else []))
         return hashlib.sha256(raw.encode()).hexdigest()
 
     def _path(self, key):
@@ -77,11 +77,11 @@ class ResultCache:
     def on_disk(self):
         return bool(self.directory and not self.problem)
 
-    def get(self, mode, query):
+    def get(self, mode, query, deleted=False):
         """The cached result for this search, or None if missing or older than the TTL."""
         if not self.ttl:
             return None
-        key = self._key(mode, query)
+        key = self._key(mode, query, deleted)
         if not self.on_disk:
             with self._lock:
                 stored = self._memory.get(key)
@@ -95,10 +95,10 @@ class ResultCache:
         except (OSError, ValueError):
             return None
 
-    def put(self, mode, query, result):
+    def put(self, mode, query, result, deleted=False):
         if not self.ttl:
             return
-        key = self._key(mode, query)
+        key = self._key(mode, query, deleted)
         if not self.on_disk:
             with self._lock:
                 self._memory[key] = (time.time(), result)

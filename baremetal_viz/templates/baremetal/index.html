@@ -1,0 +1,90 @@
+{#
+  SPDX-License-Identifier: GPL-3.0-or-later
+  This file is part of OpenStack Visualiser (osviz).
+
+  osviz is free software: you can redistribute it and/or modify it under the terms of the
+  GNU General Public License as published by the Free Software Foundation, either version 3
+  of the License, or (at your option) any later version.
+
+  osviz is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without
+  even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+  GNU General Public License for more details. You should have received a copy of it in the
+  LICENSE file; if not, see <https://www.gnu.org/licenses/>.
+-#}
+{% from "osviz/_copy.html" import copy_button %}
+{% from "osviz/_console.html" import console_link %}
+{% set instance_tool = osviz_tools | selectattr("slug", "equalto", "instance") | list %}
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <link rel="icon" type="image/svg+xml" href="{{ url_for('static', filename='logo.svg') }}">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% if query %}{{ query }} · {% endif %}Bare Metal · OpenStack Visualiser</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='osviz.css') }}">
+  <link rel="stylesheet" href="{{ url_for('baremetal.static', filename='baremetal.css') }}">
+  <script>document.documentElement.classList.add("js");</script>
+</head>
+<body>
+  {% include "osviz/_nav.html" %}
+  {% include "baremetal/_search.html" %}
+
+  <main>
+    {% if error %}<div class="alert">{{ error }}</div>{% endif %}
+    {% if query and rows %}
+      <h2 class="page-title">{{ rows|length }} nodes match “{{ query }}”</h2>
+    {% elif not query %}
+      <p class="intro">Every Ironic node. Open one for its card: the hardware it really is, its management
+        controller (BMC) with a link to the BMC's web interface, its state, the instance on it and the switch
+        ports it is cabled to. Search by node name or UUID, the UUID of the instance on it, a MAC address of one
+        of its ports, or its BMC address.</p>
+    {% endif %}
+    {% if totals %}
+    <p class="totals">
+      <span><strong>{{ rows|length }}</strong> node{{ "" if rows|length == 1 else "s" }}</span>
+      {% for state, n in totals.states %}<span><strong>{{ n }}</strong> {{ state }}</span>{% endfor %}
+      <span><strong>{{ totals.with_instance }}</strong> with an instance</span>
+      {% if totals.maintenance %}<span class="t-warn"><strong>{{ totals.maintenance }}</strong> in maintenance</span>{% endif %}
+    </p>
+    {% endif %}
+    {% if rows %}
+    <div class="table-scroll">
+      <table class="grid nodes">
+        <thead><tr>
+          <th>Node</th><th>State</th><th>Instance</th><th>BMC</th><th>Resource class</th><th>Vendor</th>
+          <th>Conductor</th><th>Driver</th>{% if query %}<th>Matched by</th>{% endif %}
+        </tr></thead>
+        <tbody>
+          {% for r in rows %}
+          <tr class="st-{{ r.status }}">
+            <td><a class="node-name" href="{{ url_for('baremetal.node', node_id=r.uuid) }}"
+                   data-loading="Reading {{ r.name or r.uuid }} from Ironic…">{{ r.name or r.uuid }}</a>
+              <div class="mono muted small nowrap">{{ copy_button(r.uuid, "node UUID") }}{{ r.uuid }}</div>
+              {% if r.last_error %}<div class="small error-text" title="{{ r.last_error }}">{{ r.last_error | truncate(90) }}</div>{% endif %}</td>
+            <td><span class="badges">{% for b in r.badges %}<span class="badge b-{{ b.status }}">{{ b.text }}</span>{% endfor %}</span></td>
+            <td class="mono small nowrap">{% if r.instance %}{{ copy_button(r.instance, "instance ID") }}{{ console_link(r.instance) }}
+              {%- if instance_tool %}<a href="{{ url_for('instance.index', q=r.instance) }}"
+                 data-loading="Querying Nova, Neutron and Cinder…">{{ r.instance }}</a>{% else %}{{ r.instance }}{% endif %}
+              {% else %}<span class="muted">—</span>{% endif %}</td>
+            <td class="nowrap">{% if r.bmc %}<span class="muted small">{{ r.bmc.protocol }}</span>
+              {% if r.bmc.web_url %}<a href="{{ r.bmc.web_url }}" target="_blank" rel="noopener noreferrer"
+                 data-no-loading class="mono">{{ r.bmc.host }} ↗</a>{% else %}<span class="mono">{{ r.bmc.host }}</span>{% endif %}
+              {% else %}<span class="muted">—</span>{% endif %}</td>
+            <td>{{ r.resource_class or "—" }}</td>
+            <td>{{ r.vendor or "—" }}</td>
+            <td class="nowrap">{{ r.conductor or "—" }}</td>
+            <td>{{ r.driver or "—" }}</td>
+            {% if query %}<td class="small">{{ r.matched_by }}</td>{% endif %}
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% elif not query and not error %}
+    <p class="empty">Ironic has no nodes (or none this credential can see).</p>
+    {% endif %}
+  </main>
+  <p id="copy-status" class="visually-hidden" aria-live="polite"></p>
+  <script src="{{ url_for('static', filename='copy.js') }}" defer></script>
+</body>
+</html>

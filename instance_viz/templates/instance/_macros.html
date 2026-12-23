@@ -13,6 +13,7 @@
 -#}
 {% from "osviz/_copy.html" import copy_button, cli_lines %}
 {% from "osviz/_console.html" import console_link %}
+{% from "osviz/_baremetal.html" import baremetal_link %}
 {# A diagram card: only kind, badges, title, subtitle and chips are on screen; the rest
    opens in the side panel on click (data-pop names a <template> rendered by pop()). #}
 {% macro card(n) -%}
@@ -36,7 +37,7 @@
 
 {% macro kv(rows) -%}
 <table class="kv">
-  {% for r in rows %}<tr><th>{{ r.key }}</th><td>{% if r.copy_text %}{{ copy_button(r.copy_text) }}{% endif %}{% if r.console_id %}{{ console_link(r.console_id) }}{% endif %}{% if r.pre %}<pre>{{ r.value }}</pre>{% else %}{{ r.value }}{% endif %}</td></tr>{% endfor %}
+  {% for r in rows %}<tr><th>{{ r.key }}</th><td>{% if r.copy_text %}{{ copy_button(r.copy_text) }}{% endif %}{% if r.console_id %}{{ console_link(r.console_id) }}{% endif %}{% if r.baremetal_id %}{{ baremetal_link(r.baremetal_id) }}{% endif %}{% if r.pre %}<pre>{{ r.value }}</pre>{% else %}{{ r.value }}{% endif %}</td></tr>{% endfor %}
 </table>
 {%- endmacro %}
 
@@ -68,6 +69,8 @@
   </div>
   {% endif %}
   {% endfor %}
+  {% if p.baremetal_node and osviz_baremetal %}<p class="pop-links">{{ baremetal_link(p.baremetal_node) }}<a
+     href="{{ url_for('baremetal.node', node_id=p.baremetal_node) }}" data-loading="Reading the bare metal node from Ironic…">Open the bare metal node card</a></p>{% endif %}
   {% if p.links %}<p class="pop-links">{% for l in p.links %}<a href="{{ l.href }}" target="_blank" rel="noopener">{{ l.label }} ↗</a>{% endfor %}</p>{% endif %}
 </template>
 {%- endmacro %}
